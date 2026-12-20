@@ -1,80 +1,115 @@
 # spice2x-linux
 
-Companion Linux runtime, PipeWire audio bridge, and optional Wine DLL plugins for **unmodified upstream [spice2x](https://github.com/spice2x/spice2x.github.io)**.
+Run **beatmania IIDX**, **SOUND VOLTEX**, and **pop'n music** on Linux with **unmodified [spice2x](https://github.com/spice2x/spice2x.github.io)** — without polluting your Windows game folders.
 
-## Design goals (Windows + Linux coexistence)
+### What it does for you
+- **Low-latency PipeWire audio** out of the box (custom PipeWire ASIO bridge for IIDX, SDVX, and Pop'n — no JACK or WineASIO setup needed).
+- **Working DirectSound FX & IIDX keysounds** under Wine (drop-in `dsdmo.dll` for IIDX Effector / SDVX FX, plus `SpiceWMA.dll` for clean WMAv2 keysounds).
+- **Smooth 120 Hz display sync & rotation** on KDE Plasma (automatically switches your main monitor to 120 Hz and rotates portrait games during play, restoring your desktop on exit).
+- **Optional 120 FPS IIDX Play Video recording** on AMD/Intel GPUs (`--software-recorder`).
+- **Dual-boot friendly** — DXVK, DirectX June 2010, and Wine plugins live in `~/.local/share/spice2x-linux/` and are symlinked into isolated per-game Wine prefixes, keeping your game folder 100% Windows-clean.
 
-* **One shared game folder for dual-boot Windows and Linux.** This project never overwrites `spice64.exe`, `d3d9.dll`, or `stubs/64/` inside your game directory. Keep stock upstream `spice64.exe` in the game folder; all Linux-only DLLs (DXVK, verified DirectX June 2010 libraries, stubs, optional plugins) live in `~/.local/share/spice2x-linux/runtime/` and are wired into the Wine prefix automatically.
-* **No hidden overrides or prefix hijacking.** Respects `$WINEPREFIX`, `$SPICE2X_WINE`, your `prop/ea3-config.xml` service URL, real touchscreens, and `spicetools.xml` preferences.
-* **Works with unmodified `spice2x`.** Talks to stock `spice64.exe` via standard Spice2x flags (`-iidxasio`, `-sdvxasio`, `-asioconvert`, `-popnwsubsize`, etc.).
-* **Distro-agnostic PC/SC.** Uses your system `pcscd` socket so *any* PC/SC smart card reader (ACR122U, ACR1252U, Sony PaSoRi, etc.) works without bundling Arch binaries or `bwrap` sandboxes.
+---
 
-## Quick start
+## Quick Start (No Compiling Required)
+
+### 1. Install system requirements
+Install these once through your distro's package manager:
+- **Wine** 10.1 or newer (64-bit)
+- **Vulkan** drivers for your GPU
+- **PipeWire** and **Python 3.10+**
+- *(For IIDX BGA videos)* GStreamer plugins: `gst-plugins-good`, `gst-plugins-bad`, `gst-plugins-libav`
+
+### 2. Download & install `spice2x-linux`
+1. Download the latest `spice2x-linux-*-linux-x86_64.tar.gz` from the **[Releases](../../releases)** page.
+2. Extract it and run the installer:
+   ```bash
+   tar -xf spice2x-linux-*-linux-x86_64.tar.gz
+   cd spice2x-linux-*
+   ./install.sh
+   ```
+3. Download a 64-bit **DXVK** `d3d9.dll` (from [DXVK releases](https://github.com/doitsujin/dxvk/releases)) and place it at:
+   ```text
+   ~/.local/share/spice2x-linux/runtime/dxvk/d3d9.dll
+   ```
+   *(If you have Steam installed, DirectX June 2010 DLLs for IIDX/SDVX are detected automatically. Otherwise pass `--dx-redist DIR` once.)*
+
+### 3. Add `spice64.exe` and play
+Put official `spice64.exe` (and `spicecfg.exe`) into your game folder just like on Windows, check your setup, and launch:
 
 ```bash
-# Build native PipeWire bridge and run tests
-make all test
+# Check that Wine, Vulkan, DXVK, PipeWire, and your card reader are detected
+spice2x-linux --game /path/to/game --check
 
-# Inspect setup for a game folder (read-only)
-./bin/spice2x-linux --game /path/to/game --check
+# Open SpiceCfg to bind your controller
+spice2x-linux --game /path/to/game -- -cfg
 
-# Configure inputs/options
-./bin/spice2x-linux --game /path/to/game -- -cfg
-
-# Launch
-./bin/spice2x-linux --game /path/to/game
+# Launch!
+spice2x-linux --game /path/to/game
 ```
 
-## Runtime layout (`~/.local/share/spice2x-linux/runtime/`)
+> **Note:** For dynamic `-scard`, Wine HID buttons 11+, Pop'n `-popnwsub*`/panel pacing, and IIDX TDJ subscreen touch, use a `spice64.exe` build with the companion Wine compatibility patches (upstream PRs in progress).
 
-Place optional Linux-side libraries here instead of inside your Windows game folder:
+---
 
-```text
-~/.local/share/spice2x-linux/runtime/
-├── bin/
-│   └── spice2x-pipewire           # Built by `make pipewire`
-├── dxvk/
-│   └── d3d9.dll                   # 64-bit DXVK D3D9 (symlinked into prefix system32)
-├── directx/                       # Auto-cached verified d3dx9_43.dll & d3dcompiler_43.dll
-├── stubs64/                       # Optional nvcuda/nvcuvid/nvEncodeAPI64 stubs for Radeon
-└── plugins/
-    ├── SpicePipeWireASIO.dll      # Built by `make asio-dll` (requires mingw-w64)
-    ├── dsdmo.dll                  # Built by `make dsdmo-dll` (drop-in DirectSound FX DMOs)
-    ├── SpiceWMA.dll               # Built by `make wma-dll` (optional IIDX WMAv2 decoder)
-    └── record/
-        └── nvEncodeAPI64.dll      # Built by `make play-video-dll` (optional IIDX Play Video)
-```
+## Recommended Launch Flags by Game
 
-## Smart card readers (`-scard`) on Linux
+All standard Spice2x flags (`-scard`, `-url`, `-p`, `-ea`, etc.) pass straight through to `spice64.exe`:
 
-No special wrapper or bundled `libccid.so` is required when using `spice2x` with dynamic `winscard.dll` support:
+| Game | Example command |
+| --- | --- |
+| **beatmania IIDX (Lightning)** | `spice2x-linux --game /path/to/iidx -iidxtdj -scard -scardflip` |
+| **beatmania IIDX + Play Video** | `spice2x-linux --game /path/to/iidx --software-recorder -iidxtdj -scard -scardflip` |
+| **SOUND VOLTEX (Portrait)** | `spice2x-linux --game /path/to/sdvx -scard -autoorientation 1` |
+| **pop'n music High Cheers!!** | `spice2x-linux --game /path/to/popn -scard` |
 
-1. Install your distro's `pcsc-lite` and `ccid` packages and enable the socket:
+### Useful options
+- `--setup` — Opens a simple KDialog/Zenity menu to inspect checks and tune PipeWire/ASIO buffer sizes.
+- `--gpu-profile standard|peak|auto` — Holds stable AMDGPU clocks during play (`standard` for lighter games, `peak` for heavy IIDX charts / Play Video, `auto` for default dynamic clocks).
+- `--keep-refresh` — Stay on your desktop refresh rate instead of temporarily switching to 120 Hz on KDE.
+- `--audio auto|pipewire|wineasio|wasapi` — Override the audio backend (default `auto` uses the built-in PipeWire ASIO bridge).
+- `--wine-effects` / `--wine-keysounds` — Fall back to Wine's built-in `dsdmo.dll` or WMA decoder.
+- `--fps` — Show the DXVK FPS overlay.
+
+---
+
+## Smart Card Readers (`-scard`)
+
+`spice2x-linux` uses your distro's standard `pcscd` service, so any PC/SC reader (ACR122U, ACR1252U, Sony PaSoRi, etc.) works cleanly:
+
+1. Install `pcsclite` and `ccid`, then enable the socket:
    ```bash
    sudo systemctl enable --now pcscd.socket
    ```
-2. If you use an **ACR122U** (`072f:2200`), blacklist the conflicting kernel driver once:
+2. **ACR122U users only:** blacklist the conflicting kernel NFC driver once:
    ```bash
-   printf 'blacklist pn533_usb\nblacklist pn533\nblacklist nfc\n' | sudo tee /etc/modprobe.d/blacklist-acr122u.conf
+   printf 'blacklist pn533\nblacklist pn533_usb\nblacklist nfc\n' | sudo tee /etc/modprobe.d/blacklist-pn533.conf
+   sudo modprobe -r pn533_usb pn533 nfc
    ```
-3. Run `./bin/spice2x-linux --game /path/to/game --check` to verify your reader appears under `PC/SC readers`, then pass `-scard`.
+3. Confirm your reader shows up under `PC/SC readers` with `spice2x-linux --game /path/to/game --check`.
 
-## Audio backends (`--audio`)
+---
 
-| Mode | Behavior |
-| --- | --- |
-| `--audio auto` (default) | Uses `Spice2x PipeWire` ASIO bridge if built (`spice2x-pipewire` + `SpicePipeWireASIO.dll`) for ASIO titles, otherwise shared WASAPI via PipeWire ALSA. |
-| `--audio pipewire` | Uses `Spice2x PipeWire` for any game (via `-iidxasio`, `-sdvxasio`, or `-asioconvert`). |
-| `--audio wineasio` | Selects `WineASIO` (via PipeWire-JACK) for any ASIO title. |
-| `--audio wasapi` | Uses Wine shared WASAPI (`-wasapishared`) through PipeWire ALSA. |
+<details>
+<summary><strong>Building from source (developers & packagers)</strong></summary>
 
-## Optional Wine DLL plugins
+Requirements: `gcc`/`g++`, `make`, `pkg-config`, `libpipewire-0.3-dev`, `python3`, and (for the Windows DLL plugins) `x86_64-w64-mingw32-g++` (POSIX threads), `nasm`, `curl`, `tar`.
 
-* **PipeWire ASIO COM driver (`audio/asio_dll.cpp`)**: Implements standard `DllRegisterServer`/`DllUnregisterServer` (`regsvr32`) so registration is idempotent and recovers cleanly after crashes or lingering `wineserver` sessions. Works at 44.1 kHz or 48 kHz for any game.
-* **IIDX Play Video (`plugins/play_video/`)**: Drop-in x264 + FFmpeg AAC/MP4 `nvEncodeAPI64.dll` using generic Media Foundation IAT hooks (`MFStartup`, `MFTEnumEx`, `MFCreateMPEG4MediaSink`) instead of hardcoded per-build DLL offsets. Opt-in via `--software-recorder`.
-* **DirectSound FX DMOs (`plugins/dsdmo/`)**: Standalone drop-in `dsdmo.dll` COM server implementing all 9 `GUID_DSFX_STANDARD_*` effects (ParamEq, Compressor, Gargle, Chorus, Flanger, Echo, Distortion, WavesReverb, I3DL2Reverb) where Wine's built-in `dsdmo.dll` returns `E_NOTIMPL`. Symlinked into prefix `system32` with `dsdmo=n,b` (opt out with `--wine-effects`).
-* **IIDX WMAv2 keysounds (`plugins/wma_keysounds/`)**: Standalone memory-backed ASF/WMAv2 decoder DLL built against verified upstream FFmpeg, auto-injected via `-k SpiceWMA.dll`.
+```bash
+# Build native PipeWire daemon and run unit tests
+make pipewire test
+
+# Build all Wine DLL plugins (SpicePipeWireASIO, dsdmo, SpiceWMA, Play Video)
+make plugins
+
+# Install into ~/.local/share/spice2x-linux and ~/.local/bin/spice2x-linux
+make install
+```
+
+Individual plugin targets: `make asio-dll`, `make dsdmo-dll`, `make wma-dll`, `make play-video-dll`.
+
+</details>
 
 ## License
 
-Licensed under GPLv3 (see `LICENSE`). `plugins/play_video/nvenc.cpp` adapts MIT-licensed `nvencoder-amf`.
+Licensed under GPLv3 (see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).

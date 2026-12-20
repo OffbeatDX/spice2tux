@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & Test (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc g++ make pkg-config libpipewire-0.3-dev \
+            g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix \
+            nasm curl ca-certificates tar xz-utils python3
+          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+
+      - name: Cache static FFmpeg & x264 builds
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/spice2x-linux-plugins
+          key: plugins-ubuntu24-${{ hashFiles('plugins/wma_keysounds/build.sh', 'plugins/play_video/build.sh') }}
+
+      - name: Build native PipeWire daemon & run tests
+        run: make pipewire test
+
+      - name: Build Wine DLL plugins
+        run: make plugins
+
+      - name: Verify install.sh into temporary XDG root
+        run: |
+          tmp=$(mktemp -d)
+          XDG_DATA_HOME="$tmp/share" SPICE2X_LINUX_BIN_DIR="$tmp/bin" bash install.sh
+          "$tmp/bin/spice2x-linux" --help >/dev/null
+          test -x "$tmp/share/spice2x-linux/runtime/bin/spice2x-pipewire"
+          test -f "$tmp/share/spice2x-linux/runtime/plugins/SpicePipeWireASIO.dll"
+          test -f "$tmp/share/spice2x-linux/runtime/plugins/dsdmo.dll"
+          test -f "$tmp/share/spice2x-linux/runtime/plugins/SpiceWMA.dll"
+          test -f "$tmp/share/spice2x-linux/runtime/plugins/record/nvEncodeAPI64.dll"
+          rm -rf "$tmp"

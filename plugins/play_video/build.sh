@@ -6,7 +6,7 @@ set -euo pipefail
 script_dir=$(cd "$(dirname "$0")" && pwd)
 build_dir=${1:-"${XDG_CACHE_HOME:-$HOME/.cache}/spice2x-linux-plugins"}
 out_dir=${2:-"$script_dir/../../out/plugins/record"}
-spice_root=${SPICE2X_SRC:-"$script_dir/../../../spice2x.github.io/src/spice2x"}
+nvenc_root=${SPICE2X_SRC:-"$script_dir"}
 jobs=${SPICE_BUILD_JOBS:-$(nproc)}
 cross=${CROSS_PREFIX:-x86_64-w64-mingw32-}
 
@@ -17,8 +17,8 @@ for tool in "${cross}g++" nasm curl tar; do
     fi
 done
 
-if [[ ! -f "$spice_root/external/nvenc/nvEncodeAPI.h" ]]; then
-    echo "Set SPICE2X_SRC to a directory containing external/nvenc/nvEncodeAPI.h" >&2
+if [[ ! -f "$nvenc_root/external/nvenc/nvEncodeAPI.h" ]]; then
+    echo "Missing external/nvenc/nvEncodeAPI.h under $nvenc_root" >&2
     exit 1
 fi
 
@@ -79,7 +79,7 @@ ff="$build_dir/ffmpeg-rec-$ff_ver"
 x264="$build_dir/x264-$x264_ver"
 
 "${cross}g++" -std=c++20 -D_WIN32_WINNT=0x0602 -O2 -Wall -Wextra -Werror -shared -static -s \
-    -I"$spice_root" -I"$x264" -I"$ff" \
+    -I"$nvenc_root" -I"$x264" -I"$ff" \
     "$script_dir/nvenc.cpp" "$script_dir/aac.cpp" "$script_dir/mp4.cpp" "$script_dir/mf_hooks.cpp" \
     -o "$out_dir/nvEncodeAPI64.dll" \
     "$x264/libx264.a" "$ff/libswscale/libswscale.a" "$ff/libavformat/libavformat.a" \

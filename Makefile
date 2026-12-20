@@ -10,7 +10,7 @@ PW_LIBS := $(shell pkg-config --libs libpipewire-0.3 2>/dev/null)
 
 OUT := out
 
-.PHONY: all pipewire asio-dll dsdmo-dll wma-dll play-video-dll test clean
+.PHONY: all pipewire asio-dll dsdmo-dll wma-dll play-video-dll plugins install test clean
 
 all: pipewire
 
@@ -41,6 +41,11 @@ wma-dll:
 
 play-video-dll:
 	bash plugins/play_video/build.sh
+
+plugins: asio-dll dsdmo-dll wma-dll play-video-dll
+
+install:
+	bash install.sh
 
 test: | $(OUT)
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Iaudio audio/test_pcm.c -o $(OUT)/test_pcm
