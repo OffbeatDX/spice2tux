@@ -35,7 +35,7 @@ Linux options:
   --wine-effects          Use Wine's built-in dsdmo.dll instead of spice2x-linux's dsdmo.dll
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
   --software-recorder     Enable optional standalone x264/FFmpeg nvEncodeAPI64.dll for IIDX
-  --gpu-profile MODE      AMDGPU clock policy during play (`auto` or `standard`)
+  --gpu-profile MODE      AMDGPU clock policy during play (`auto`, `standard`, or `peak`)
   --guest                 Enable Spice's local guest server (`-ea`) even without `-url`
   --fps                   Show DXVK FPS HUD
   --no-profile            Skip automatic game-specific window/audio defaults
@@ -74,8 +74,8 @@ def parse_cli(argv: list[str]) -> tuple[dict, list[str]]:
                 raise ValueError(f"{name} expects one of {', '.join(config.SIZES[key])}")
             if key == "audio" and val not in ("auto", "pipewire", "wineasio", "wasapi"):
                 raise ValueError("--audio expects auto, pipewire, wineasio, or wasapi")
-            if key == "gpu-profile" and val not in ("auto", "standard"):
-                raise ValueError("--gpu-profile expects auto or standard")
+            if key == "gpu-profile" and val not in ("auto", "standard", "peak"):
+                raise ValueError("--gpu-profile expects auto, standard, or peak")
             if key == "controller-mode" and val not in ("raw", "mapped"):
                 raise ValueError("--controller-mode expects raw or mapped")
             opts[key] = val
@@ -108,7 +108,7 @@ def resolve_gpu_profile(opts: dict, state_dir: Path) -> str:
         saved = (state_dir / "gpu-profile").read_text(encoding="ascii").strip()
     except (OSError, UnicodeError):
         return "auto"
-    return saved if saved == "standard" else "auto"
+    return saved if saved in ("standard", "peak") else "auto"
 
 
 def strip_orientation_args(args: list[str]) -> list[str]:
@@ -440,8 +440,9 @@ def check_setup(
             if wma.is_file() and not opts.get("wine-keysounds")
             else "IIDX WMA decoder  Wine built-in"
         )
-    if resolve_gpu_profile(opts, state_dir) == "standard":
-        lines.append("AMDGPU clocks     standard (saved or --gpu-profile)")
+    gpu_profile = resolve_gpu_profile(opts, state_dir)
+    if gpu_profile in ("standard", "peak"):
+        lines.append(f"AMDGPU clocks     {gpu_profile} (saved or --gpu-profile)")
 
     if buffers:
         buf_summary = ", ".join(f"{b.label} {b.requested}f" for b in buffers.values())
@@ -564,9 +565,10 @@ def run(opts: dict, spice_args: list[str]) -> int:
         if request_120:
             monitors = display.list_monitors() or monitors
 
-        if windowed and resolve_gpu_profile(opts, state_dir) == "standard":
+        gpu_profile = resolve_gpu_profile(opts, state_dir)
+        if windowed and gpu_profile in ("standard", "peak"):
             try:
-                stack.enter_context(amdgpu.hold_standard_pstate(log))
+                stack.enter_context(amdgpu.hold_pstate(gpu_profile, log))
             except (OSError, AttributeError, RuntimeError) as err:
                 print(f"AMDGPU: {err}; continuing with default clocks.", file=log, flush=True)
 

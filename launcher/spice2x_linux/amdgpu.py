@@ -8,6 +8,12 @@ GET_STABLE_PSTATE = 5
 SET_STABLE_PSTATE = 6
 PSTATE_NONE = 0
 PSTATE_STANDARD = 1
+PSTATE_PEAK = 4
+
+PROFILES = {
+    "standard": PSTATE_STANDARD,
+    "peak": PSTATE_PEAK,
+}
 
 
 def find_render_node() -> Path:
@@ -45,7 +51,10 @@ def _check(status: int) -> None:
 
 
 @contextmanager
-def hold_standard_pstate(log):
+def hold_pstate(profile: str, log):
+    target = PROFILES.get(profile)
+    if target is None:
+        raise ValueError(f"Unsupported AMDGPU pstate profile: {profile}")
     with ExitStack() as stack:
         node = find_render_node()
         lib = _load_libdrm()
@@ -61,11 +70,15 @@ def hold_standard_pstate(log):
         _check(lib.amdgpu_cs_ctx_stable_pstate(ctx, GET_STABLE_PSTATE, 0, byref(previous)))
         if previous.value != PSTATE_NONE:
             raise RuntimeError("AMDGPU profiling context is already active")
-        _check(lib.amdgpu_cs_ctx_stable_pstate(ctx, SET_STABLE_PSTATE, PSTATE_STANDARD, None))
+        _check(lib.amdgpu_cs_ctx_stable_pstate(ctx, SET_STABLE_PSTATE, target, None))
         try:
-            print(f"AMDGPU: holding standard profiling clocks on {node}", file=log, flush=True)
+            print(f"AMDGPU: holding {profile} profiling clocks on {node}", file=log, flush=True)
             yield
         finally:
             rc = lib.amdgpu_cs_ctx_stable_pstate(ctx, SET_STABLE_PSTATE, PSTATE_NONE, None)
             if rc:
                 print(f"AMDGPU: profile release returned {rc}", file=log, flush=True)
+
+
+def hold_standard_pstate(log):
+    return hold_pstate("standard", log)
