@@ -1,13 +1,13 @@
 # spice2x-linux
 
-Run **beatmania IIDX**, **SOUND VOLTEX**, and **pop'n music** on Linux with **unmodified [spice2x](https://github.com/spice2x/spice2x.github.io)** — without polluting your Windows game folders.
+Run **spice2x games** on Linux with **unmodified [spice2x](https://github.com/spice2x/spice2x.github.io)** — without polluting your Windows game folders.
 
 ### What it does for you
-- **Low-latency PipeWire audio** out of the box (custom PipeWire ASIO bridge for IIDX, SDVX, and Pop'n — no JACK or WineASIO setup needed).
-- **Working DirectSound FX & IIDX keysounds** under Wine (drop-in `dsdmo.dll` for IIDX Effector / SDVX FX, plus `SpiceWMA.dll` for clean WMAv2 keysounds).
-- **Smooth 120 Hz display sync & rotation** on KDE Plasma (automatically switches your main monitor to 120 Hz and rotates portrait games during play, restoring your desktop on exit).
-- **Optional 120 FPS IIDX Play Video recording** on AMD/Intel GPUs (`--software-recorder`).
-- **Dual-boot friendly** — DXVK, DirectX June 2010, and Wine plugins live in `~/.local/share/spice2x-linux/` and are symlinked into isolated per-game Wine prefixes, keeping your game folder 100% Windows-clean.
+- **Low-latency PipeWire audio** out of the box (built-in PipeWire ASIO bridge for ASIO and exclusive-WASAPI spice2x games — no JACK or WineASIO setup needed).
+- **Working DirectSound FX & WMAv2 audio decoding** under Wine (drop-in `dsdmo.dll` and `SpiceWMA.dll` plugins).
+- **Smooth 120 Hz display sync & portrait rotation** on KDE Plasma (automatically switches your main monitor to 120 Hz and rotates portrait games during play, restoring your desktop on exit).
+- **Optional software video recording** on AMD/Intel GPUs (`--software-recorder`).
+- **Dual-boot friendly** — DXVK, DirectX June 2010, and Wine plugins live in `~/.local/share/spice2x-linux/` and are symlinked into isolated per-game Wine prefixes, keeping your game folders 100% Windows-clean.
 
 ---
 
@@ -18,7 +18,7 @@ Install these once through your distro's package manager:
 - **Wine** 10.1 or newer (64-bit)
 - **Vulkan** drivers for your GPU
 - **PipeWire** and **Python 3.10+**
-- *(For IIDX BGA videos)* GStreamer plugins: `gst-plugins-good`, `gst-plugins-bad`, `gst-plugins-libav`
+- *(For in-game H.264 video playback)* GStreamer plugins: `gst-plugins-good`, `gst-plugins-bad`, `gst-plugins-libav`
 
 ### 2. Download & install `spice2x-linux`
 1. Download the latest `spice2x-linux-*-linux-x86_64.tar.gz` from the **[Releases](../../releases)** page.
@@ -32,10 +32,10 @@ Install these once through your distro's package manager:
    ```text
    ~/.local/share/spice2x-linux/runtime/dxvk/d3d9.dll
    ```
-   *(If you have Steam installed, DirectX June 2010 DLLs for IIDX/SDVX are detected automatically. Otherwise pass `--dx-redist DIR` once.)*
+   *(If you have Steam installed, DirectX June 2010 DLLs are detected automatically. Otherwise pass `--dx-redist DIR` once.)*
 
 ### 3. Add `spice64.exe` and play
-Put official `spice64.exe` (and `spicecfg.exe`) into your game folder just like on Windows, check your setup, and launch:
+Put official `spice64.exe` (and `spicecfg.exe`) into your game folder just like on Windows, verify your setup, and launch:
 
 ```bash
 # Check that Wine, Vulkan, DXVK, PipeWire, and your card reader are detected
@@ -44,32 +44,26 @@ spice2x-linux --game /path/to/game --check
 # Open SpiceCfg to bind your controller
 spice2x-linux --game /path/to/game -- -cfg
 
-# Launch!
-spice2x-linux --game /path/to/game
+# Launch (pass any normal spice2x flags after your Linux options)
+spice2x-linux --game /path/to/game [your spice2x flags]
 ```
 
-> **Note:** For dynamic `-scard`, Wine HID buttons 11+, Pop'n `-popnwsub*`/panel pacing, and IIDX TDJ subscreen touch, use a `spice64.exe` build with the companion Wine compatibility patches (upstream PRs in progress).
+> **Note:** For dynamic `-scard`, Wine HID buttons 11+, and windowed subscreen/touch improvements under Wine, use a `spice64.exe` build with the companion Wine compatibility patches (upstream PRs in progress).
 
 ---
 
-## Recommended Launch Flags by Game
+## Useful Options
 
-All standard Spice2x flags (`-scard`, `-url`, `-p`, `-ea`, etc.) pass straight through to `spice64.exe`:
+All standard spice2x flags (`-scard`, `-url`, `-p`, `-ea`, `-autoorientation`, etc.) pass straight through to `spice64.exe`:
 
-| Game | Example command |
-| --- | --- |
-| **beatmania IIDX (Lightning)** | `spice2x-linux --game /path/to/iidx -iidxtdj -scard -scardflip` |
-| **beatmania IIDX + Play Video** | `spice2x-linux --game /path/to/iidx --software-recorder -iidxtdj -scard -scardflip` |
-| **SOUND VOLTEX (Portrait)** | `spice2x-linux --game /path/to/sdvx -scard -autoorientation 1` |
-| **pop'n music High Cheers!!** | `spice2x-linux --game /path/to/popn -scard` |
-
-### Useful options
-- `--setup` — Opens a simple KDialog/Zenity menu to inspect checks and tune PipeWire/ASIO buffer sizes.
-- `--gpu-profile standard|peak|auto` — Holds stable AMDGPU clocks during play (`standard` for lighter games, `peak` for heavy IIDX charts / Play Video, `auto` for default dynamic clocks).
+- `--setup` — Opens a KDialog/Zenity menu to inspect checks and tune PipeWire/ASIO buffer sizes.
+- `--gpu-profile standard|peak|auto` — Holds stable AMDGPU clocks during play (`standard` for lighter titles, `peak` for heavier workloads / recording, `auto` for default dynamic clocks).
+- `--software-recorder` — Enables the standalone x264/FFmpeg software NVENC shim for supported recording features on non-NVIDIA GPUs.
 - `--keep-refresh` — Stay on your desktop refresh rate instead of temporarily switching to 120 Hz on KDE.
 - `--audio auto|pipewire|wineasio|wasapi` — Override the audio backend (default `auto` uses the built-in PipeWire ASIO bridge).
 - `--wine-effects` / `--wine-keysounds` — Fall back to Wine's built-in `dsdmo.dll` or WMA decoder.
 - `--fps` — Show the DXVK FPS overlay.
+- `--version` — Print the installed `spice2x-linux` version (`YYYY.M.D.count`).
 
 ---
 
@@ -99,7 +93,7 @@ Requirements: `gcc`/`g++`, `make`, `pkg-config`, `libpipewire-0.3-dev`, `python3
 # Build native PipeWire daemon and run unit tests
 make pipewire test
 
-# Build all Wine DLL plugins (SpicePipeWireASIO, dsdmo, SpiceWMA, Play Video)
+# Build all Wine DLL plugins (SpicePipeWireASIO, dsdmo, SpiceWMA, software recorder)
 make plugins
 
 # Install into ~/.local/share/spice2x-linux and ~/.local/bin/spice2x-linux

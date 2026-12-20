@@ -182,6 +182,11 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(opts.get("keep-refresh"))
         self.assertEqual(rest, ["-scard"])
 
+    def test_version_cli_flag_parsed(self):
+        opts, rest = cli.parse_cli(["--version"])
+        self.assertTrue(opts.get("version"))
+        self.assertEqual(rest, [])
+
     def test_wine_effects_forces_builtin_dsdmo_override(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

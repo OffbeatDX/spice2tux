@@ -41,6 +41,7 @@ Linux options:
   --no-profile            Skip automatic game-specific window/audio defaults
   --check                 Print detected setup and diagnostics without launching
   --setup                 Open optional KDialog/Zenity setup menu
+  --version               Show version and exit
   --help                  Show this help
 """
 
@@ -52,7 +53,7 @@ VALUE_FLAGS = {
 BOOL_FLAGS = {
     "--refresh-120", "--keep-refresh", "--wine-effects", "--wine-keysounds",
     "--software-recorder", "--guest", "--fps",
-    "--no-profile", "--check", "--setup", "--help",
+    "--no-profile", "--check", "--setup", "--version", "--help",
 }
 
 
@@ -475,9 +476,23 @@ def check_setup(
     return "\n".join(lines), not errors
 
 
+def app_version() -> str:
+    root = Path(__file__).resolve().parents[2]
+    try:
+        ver = (root / "VERSION").read_text(encoding="ascii").strip()
+        if ver:
+            return ver
+    except (OSError, UnicodeError):
+        pass
+    return "dev"
+
+
 def run(opts: dict, spice_args: list[str]) -> int:
     if opts.get("help"):
         print(HELP, end="")
+        return 0
+    if opts.get("version"):
+        print(f"spice2x-linux {app_version()}")
         return 0
 
     game_dir = Path(opts.get("game") or ".").expanduser().resolve()

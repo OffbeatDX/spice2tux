@@ -18,6 +18,9 @@ install -m 755 "$src_dir/bin/spice2x-linux" "$install_root/bin/spice2x-linux"
 rm -rf "$install_root/launcher/spice2x_linux"
 cp -a "$src_dir/launcher/spice2x_linux" "$install_root/launcher/spice2x_linux"
 find "$install_root/launcher/spice2x_linux" -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true
+if [[ -f "$src_dir/VERSION" ]]; then
+    install -m 644 "$src_dir/VERSION" "$install_root/VERSION"
+fi
 
 # Copy runtime binaries & DLLs (supports release `runtime/` or source `out/` layout)
 copy_if_present() {

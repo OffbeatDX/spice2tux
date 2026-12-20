@@ -1,46 +1,79 @@
+# Release workflow using CalVer (YYYY.M.D.count, no leading zeros), matching
+# MarqueeLauncher and MarqueePlayer.
+#
+# - Tag push (`v2026.12.21.1`): validates the release number, builds & tests on
+#   ubuntu-24.04, uploads artifacts, and creates/updates a DRAFT GitHub Release
+#   named `spice2x-linux 2026.12.21.1` (published releases are never modified).
+# - Manual run (Actions > Release > Run workflow): builds and uploads workflow
+#   artifacts without creating a GitHub Release; empty input uses today's UTC .1.
 name: Release
 
 on:
   push:
     tags:
-      - 'v*'
+      - "v[0-9][0-9][0-9][0-9].[0-9]*.[0-9]*.[0-9]*"
   workflow_dispatch:
     inputs:
-      tag:
-        description: 'Release tag name (e.g. v0.1.0)'
-        required: true
+      release-number:
+        description: "Release number (YYYY.M.D.count, no leading zeros); empty: today's (UTC) .1"
         type: string
-      prerelease:
-        description: 'Mark as pre-release'
-        required: false
-        default: true
-        type: boolean
+        default: ""
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  release:
-    name: Build & Publish Release
+  number:
+    name: Release number
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      expected: ${{ steps.n.outputs.expected }}
+    steps:
+      - id: n
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT: ${{ inputs.release-number }}
+        run: |
+          want=""
+          if [ "$REF_TYPE" = tag ]; then want=${REF_NAME#v}; else want=$INPUT; fi
+          today=$(date -u +%Y.%-m.%-d)
+          if [ -z "$want" ]; then
+            want=$today.1
+            echo "No release number given: using today's (UTC) .1 ($want)."
+          fi
+          if ! [[ "$want" =~ ^([0-9]{4}\.[1-9][0-9]?\.[1-9][0-9]?)\.([1-9][0-9]{0,4})$ ]] || [ "${BASH_REMATCH[2]}" -gt 65535 ]; then
+            echo "::error::$want is not a valid release number (YYYY.M.D.count, no leading zeros)"; exit 1
+          fi
+          day=${BASH_REMATCH[1]}
+          yesterday=$(date -u -d yesterday +%Y.%-m.%-d)
+          tomorrow=$(date -u -d tomorrow +%Y.%-m.%-d)
+          if [ "$day" != "$today" ] && [ "$day" != "$yesterday" ] && [ "$day" != "$tomorrow" ]; then
+            echo "::error::$want is not dated today ($today, UTC), yesterday, or tomorrow"; exit 1
+          fi
+          echo "expected=$want" >> "$GITHUB_OUTPUT"
+          echo "This release is $want."
+
+  build:
+    name: Build & Package (Linux x86_64)
+    needs: number
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ needs.number.outputs.expected }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Determine release version
-        id: meta
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
-          INPUT_PRE: ${{ inputs.prerelease }}
-        run: |
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            tag="${INPUT_TAG}"
-            prerelease="${INPUT_PRE}"
-          else
-            tag="${GITHUB_REF_NAME}"
-            if [[ "$tag" == *-* ]]; then prerelease=true; else prerelease=false; fi
-          fi
-          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-          echo "prerelease=${prerelease}" >> "$GITHUB_OUTPUT"
+        with:
+          persist-credentials: false
 
       - name: Install build dependencies
         run: |
@@ -58,17 +91,18 @@ jobs:
           path: ~/.cache/spice2x-linux-plugins
           key: plugins-ubuntu24-${{ hashFiles('plugins/wma_keysounds/build.sh', 'plugins/play_video/build.sh') }}
 
-      - name: Build all binaries, Wine DLLs, and run tests
+      - name: Build binaries, Wine DLLs, and run tests
         run: make pipewire plugins test
 
       - name: Package release tarball
         env:
-          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ needs.number.outputs.expected }}
         run: |
-          pkg="spice2x-linux-${TAG}-linux-x86_64"
+          pkg="spice2x-linux-${VERSION}-linux-x86_64"
           stage="dist/${pkg}"
           mkdir -p "$stage/bin" "$stage/launcher" "$stage/runtime/bin" "$stage/runtime/plugins/record"
 
+          printf '%s\n' "$VERSION" > "$stage/VERSION"
           install -m 755 install.sh "$stage/install.sh"
           install -m 755 bin/spice2x-linux "$stage/bin/spice2x-linux"
           cp -a launcher/spice2x_linux "$stage/launcher/spice2x_linux"
@@ -83,37 +117,71 @@ jobs:
 
           install -m 644 LICENSE THIRD_PARTY_NOTICES.md README.md "$stage/"
 
+          # Verify staged release installs cleanly and reports exact VERSION
+          tmp=$(mktemp -d)
+          XDG_DATA_HOME="$tmp/share" SPICE2X_LINUX_BIN_DIR="$tmp/bin" bash "$stage/install.sh"
+          got=$("$tmp/bin/spice2x-linux" --version)
+          if [ "$got" != "spice2x-linux $VERSION" ]; then
+            echo "::error::expected version 'spice2x-linux $VERSION', got '$got'"; exit 1
+          fi
+          rm -rf "$tmp"
+
           (
             cd "$stage"
-            find . -type f ! -name SHA256SUMS -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS
+            find . -type f ! -name SHA256SUMS.txt -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS.txt
           )
 
-          tar -C dist -czf "dist/${pkg}.tar.gz" "$pkg"
+          mkdir -p packages
+          tar -C dist -czf "packages/${pkg}.tar.gz" "$pkg"
 
-          # Attach matching upstream GPL/LGPL source archives for bundled static libs
-          cp ~/.cache/spice2x-linux-plugins/packages/ffmpeg-*.tar.xz dist/
-          cp ~/.cache/spice2x-linux-plugins/packages/x264_*.orig.tar.xz dist/
+          # Include matching upstream GPL/LGPL source archives for bundled static libs
+          cp ~/.cache/spice2x-linux-plugins/packages/ffmpeg-*.tar.xz packages/
+          cp ~/.cache/spice2x-linux-plugins/packages/x264_*.orig.tar.xz packages/
 
-          (
-            cd dist
-            sha256sum "${pkg}.tar.gz" ffmpeg-*.tar.xz x264_*.orig.tar.xz > SHA256SUMS
-          )
+      - name: Upload packaged artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: spice2x-linux-${{ needs.number.outputs.expected }}
+          path: packages/*
+          if-no-files-found: error
 
-      - name: Publish GitHub Release
+  publish:
+    name: Draft GitHub release
+    needs: [number, build]
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download release packages
+        uses: actions/download-artifact@v4
+        with:
+          name: spice2x-linux-${{ needs.number.outputs.expected }}
+          path: packages
+
+      - name: Draft release
+        working-directory: packages
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.meta.outputs.tag }}
-          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.number.outputs.expected }}
         run: |
-          pkg="spice2x-linux-${TAG}-linux-x86_64"
-          flags=(--title "spice2x-linux ${TAG}" --generate-notes)
-          if [[ "$PRERELEASE" == "true" ]]; then
-            flags+=(--prerelease)
-          fi
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" --clobber \
-              "dist/${pkg}.tar.gz" dist/SHA256SUMS dist/ffmpeg-*.tar.xz dist/x264_*.orig.tar.xz
+          pkg="spice2x-linux-${VERSION}-linux-x86_64.tar.gz"
+          [ -f "$pkg" ] || { echo "::error::$pkg is missing"; exit 1; }
+          files=("$pkg" ffmpeg-*.tar.xz x264_*.orig.tar.xz)
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          files+=(SHA256SUMS.txt)
+
+          if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$draft" != true ]; then
+              echo "::error::release $TAG is published already; leaving its files unchanged"; exit 1
+            fi
+            gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            echo "Updated draft release $TAG."
           else
-            gh release create "$TAG" "${flags[@]}" \
-              "dist/${pkg}.tar.gz" dist/SHA256SUMS dist/ffmpeg-*.tar.xz dist/x264_*.orig.tar.xz
+            gh release create "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag --title "spice2x-linux $VERSION" --generate-notes
+            echo "Draft release $TAG created: publish it from the repository's Releases page."
           fi
+          echo "Draft release: spice2x-linux $VERSION ($TAG), not yet public." >> "$GITHUB_STEP_SUMMARY"
