@@ -1,0 +1,599 @@
+"""CLI entry point for spice2x-linux: wraps stock upstream spice64.exe without touching the game folder."""
+import contextlib
+import ctypes
+import fcntl
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess as sp
+import sys
+
+from . import amdgpu, audio, config, directx, display, game, gui, pcsc
+
+HELP = """spice2x-linux [Linux options] [--] [Spice2x arguments...]
+
+Runs stock upstream spice64.exe (or spice.exe) under Wine while keeping all
+Linux-specific DLLs (DXVK, DirectX June 2010, stubs, optional plugins) in a
+separate runtime directory/prefix so Windows and Linux can share one game folder.
+
+Linux options:
+  --game DIR              Game folder containing spice64.exe (default: current directory)
+  --exe NAME              Spice executable in game folder (default: spice64.exe)
+  --runtime DIR           Linux runtime directory for DXVK/stubs/plugins
+  --wine EXE              Wine executable (default: $SPICE2X_WINE or `wine`)
+  --wine-prefix DIR       Wine prefix (default: $WINEPREFIX or per-game prefix)
+  --controller-mode MODE  Save WineBus `Map Controllers` (`raw` or `mapped`) in prefix
+  --audio MODE            `auto` (PipeWire ASIO if built, else WASAPI), `pipewire`, `wineasio`, or `wasapi`
+  --pw-quantum N          PipeWire quantum request (16, 32, 64, 128, 256, 512, 1024)
+  --asio-buffer N         ASIO callback block size (32, 64, 128, 256, 512, 1024)
+  --panel OUTPUT          XRandR output name for secondary touch panel
+  --refresh-120           Request 120 Hz on KDE during play (restored on exit)
+  --dx-redist DIR         Local directory containing DirectX June 2010 x64 .cab files
+  --software-recorder     Enable optional standalone x264/FFmpeg nvEncodeAPI64.dll for IIDX
+  --gpu-profile MODE      AMDGPU clock policy during play (`auto` or `standard`)
+  --guest                 Enable Spice's local guest server (`-ea`) even without `-url`
+  --fps                   Show DXVK FPS HUD
+  --no-profile            Skip automatic game-specific window/audio defaults
+  --check                 Print detected setup and diagnostics without launching
+  --setup                 Open optional KDialog/Zenity setup menu
+  --help                  Show this help
+"""
+
+VALUE_FLAGS = {
+    "--game", "--exe", "--runtime", "--wine", "--wine-prefix",
+    "--controller-mode", "--audio", "--pw-quantum", "--asio-buffer",
+    "--panel", "--dx-redist", "--gpu-profile",
+}
+BOOL_FLAGS = {
+    "--refresh-120", "--software-recorder", "--guest", "--fps",
+    "--no-profile", "--check", "--setup", "--help",
+}
+
+
+def parse_cli(argv: list[str]) -> tuple[dict, list[str]]:
+    opts: dict = {}
+    forwarded: list[str] = []
+    it = iter(argv)
+    for arg in it:
+        if arg == "--":
+            forwarded.extend(it)
+            break
+        name, sep, value = arg.partition("=")
+        if name in VALUE_FLAGS:
+            val = value if sep else next(it, "")
+            if not val:
+                raise ValueError(f"{name} requires a value")
+            key = name[2:]
+            if key in config.SIZES and val not in config.SIZES[key]:
+                raise ValueError(f"{name} expects one of {', '.join(config.SIZES[key])}")
+            if key == "audio" and val not in ("auto", "pipewire", "wineasio", "wasapi"):
+                raise ValueError("--audio expects auto, pipewire, wineasio, or wasapi")
+            if key == "gpu-profile" and val not in ("auto", "standard"):
+                raise ValueError("--gpu-profile expects auto or standard")
+            if key == "controller-mode" and val not in ("raw", "mapped"):
+                raise ValueError("--controller-mode expects raw or mapped")
+            opts[key] = val
+        elif arg in BOOL_FLAGS:
+            opts[arg[2:]] = True
+        else:
+            forwarded.append(arg)
+    return opts, forwarded
+
+
+def choose_prefix(opts: dict, state_dir: Path) -> tuple[Path, str]:
+    if opts.get("wine-prefix"):
+        return Path(opts["wine-prefix"]).expanduser().resolve(), "--wine-prefix"
+    if os.environ.get("WINEPREFIX"):
+        return Path(os.environ["WINEPREFIX"]).expanduser().resolve(), "WINEPREFIX"
+    return (state_dir / "prefix").resolve(), "per-game default"
+
+
+def has_configured_server(info: game.GameInfo) -> bool:
+    if not info.options.keys().isdisjoint({"url", "smartea", "ea"}):
+        return True
+    url = info.ea3_service_url.strip().lower()
+    return bool(url) and not url.startswith(("http://localhost", "http://127.0.0.1"))
+
+
+def build_spice_args(
+    user_args: list[str],
+    info: game.GameInfo,
+    monitors: dict[str, display.Monitor],
+    *,
+    panel: str | None = None,
+    asio_driver: str | None = None,
+    use_wasapi_shared: bool = False,
+    guest_fallback: bool = False,
+) -> list[str]:
+    """Compose Spice2x arguments without clobbering user settings or ea3-config.xml servers."""
+    given = info.options.keys()
+    defaults: list[str] = []
+
+    def add(flag: str, *values: str) -> None:
+        if flag not in given:
+            defaults.extend(("-" + flag, *values))
+
+    if guest_fallback and not has_configured_server(info):
+        add("ea")
+
+    if info.profile and "cfg" not in given:
+        add("w")
+        add("windowborder", "1")
+        if asio_driver:
+            if info.profile == "LDJ":
+                add("iidxasio", asio_driver)
+            elif info.profile == "KFC":
+                add("sdvxasio", asio_driver)
+            else:
+                add("asioconvert", asio_driver)
+            add("asiodownmix", "front")
+        elif use_wasapi_shared:
+            add("wasapishared")
+
+        if monitors:
+            main_name = next(iter(monitors))
+            mon = monitors[main_name]
+            w, h, x, y = mon.width, mon.height, mon.x, mon.y
+            if info.profile == "KFC" and w > h and "sdvxlandscape" not in given:
+                fitted = display.fit_workarea(mon)
+                w, h, x, y = fitted.width, fitted.height, fitted.x, fitted.y
+                width = h * 9 // 16
+                x += (w - width) // 2
+                w = width
+            add("windowsize", f"{w},{h}")
+            add("windowpos", f"{x},{y}")
+
+            if panel and (panel == main_name or panel not in monitors):
+                raise ValueError(f"Unknown secondary display: {panel}")
+            sub_name = panel or next((m for m in monitors if m != main_name), None)
+            if sub_name:
+                sub = monitors[sub_name]
+                prefix = {"LDJ": "iidx", "KFC": "sdvx", "M39": "popn"}[info.profile]
+                add(prefix + "wsubsize", f"{sub.width},{sub.height}")
+                add(prefix + "wsubpos", f"{sub.x},{sub.y}")
+                add(prefix + "wsubborderless")
+
+    return defaults + user_args
+
+
+def _wine_path(p: Path) -> str:
+    return "Z:" + str(p.resolve()).replace("/", "\\")
+
+
+def _link_prefix_dlls(prefix: Path, dlls: dict[str, Path], log) -> list[str]:
+    """Symlink Linux-only DLLs into prefix system32 without touching the game folder."""
+    sys32 = prefix / "drive_c/windows/system32"
+    linked: list[str] = []
+    if not sys32.is_dir():
+        return linked
+    for name, src in dlls.items():
+        if not src.is_file():
+            continue
+        target = sys32 / f"{name}.dll"
+        try:
+            if target.is_symlink() and target.resolve() == src.resolve():
+                linked.append(name)
+                continue
+            if target.is_symlink():
+                target.unlink()
+            elif target.exists():
+                # Preserve non-symlink system32 DLLs by moving to .wine-orig once.
+                backup = sys32 / f"{name}.dll.wine-orig"
+                if not backup.exists():
+                    target.rename(backup)
+                else:
+                    target.unlink()
+            target.symlink_to(src.resolve())
+            linked.append(name)
+        except OSError as err:
+            print(f"Runtime DLL {name}: {err}", file=log, flush=True)
+    return linked
+
+
+def build_environment(
+    opts: dict,
+    prefix: Path,
+    log_dir: Path,
+    runtime: Path,
+    info: game.GameInfo,
+    *,
+    linked_dlls: list[str],
+    software_recorder: bool,
+    synced_120hz: bool,
+    host_rotated: bool,
+    asio_ring_path: str | None = None,
+) -> dict[str, str]:
+    env = os.environ.copy()
+    env["WINEPREFIX"] = str(prefix)
+    env["DXVK_LOG_PATH"] = str(log_dir)
+    env.setdefault("WINEDEBUG", "-all")
+
+    overrides = ["winemenubuilder.exe=d", "mscoree,mshtml="]
+    for name in linked_dlls:
+        overrides.insert(0, f"{name}=n,b")
+
+    winepath_parts: list[str] = []
+    if software_recorder:
+        rec_dir = runtime / "plugins/record"
+        if (rec_dir / "nvEncodeAPI64.dll").is_file():
+            env["SPICE_IIDX_RECORD"] = "1"
+            winepath_parts.append(_wine_path(rec_dir))
+            overrides.insert(0, "nvencodeapi64=n,b")
+    else:
+        env.pop("SPICE_IIDX_RECORD", None)
+
+    if env.get("WINEPATH"):
+        winepath_parts.append(env["WINEPATH"])
+
+    stubs = runtime / "stubs64"
+    if info.profile in ("LDJ", "KFC") and stubs.is_dir():
+        winepath_parts.append(_wine_path(stubs))
+
+    if winepath_parts:
+        env["WINEPATH"] = ";".join(winepath_parts)
+
+    existing_overrides = env.get("WINEDLLOVERRIDES", "")
+    env["WINEDLLOVERRIDES"] = ";".join(filter(None, [*overrides, existing_overrides]))
+
+    alsa_conf = audio.find_alsa_conf(runtime)
+    if alsa_conf and info.profile:
+        env.setdefault("ALSA_CONFIG_PATH", str(alsa_conf))
+        env.setdefault("PIPEWIRE_LATENCY", "128/48000")
+
+    if asio_ring_path:
+        env["SPICE_ASIO_RING"] = asio_ring_path
+    else:
+        env.pop("SPICE_ASIO_RING", None)
+
+    if host_rotated:
+        env["SPICE2X_HOST_ORIENTATION"] = "1"
+    else:
+        env.pop("SPICE2X_HOST_ORIENTATION", None)
+
+    if info.profile and "cfg" not in info.options:
+        env.setdefault("DXVK_CONFIG", display.dxvk_config(synced_120hz))
+
+    if opts.get("fps"):
+        env["DXVK_HUD"] = "fps"
+    return env
+
+
+def set_controller_mode(wine: str, env: dict[str, str], mode: str, game_dir: Path, log) -> None:
+    value = "0" if mode == "raw" else "1"
+    sp.run(
+        [wine, "reg", "add", r"HKLM\System\CurrentControlSet\Services\winebus",
+         "/v", "Map Controllers", "/t", "REG_DWORD", "/d", value, "/f"],
+        cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT, check=True,
+    )
+    server = env.get("WINESERVER") or str(Path(wine).with_name("wineserver"))
+    with contextlib.suppress(OSError, sp.SubprocessError):
+        sp.run([server, "-w"], env=env, stdout=log, stderr=sp.STDOUT, timeout=6, check=True)
+
+
+def prepare_prefix(wine: str, env: dict[str, str], prefix: Path, default_prefix: Path,
+                   profile: str | None, game_dir: Path, controller_mode: str | None, log) -> None:
+    if (prefix / "user.reg").is_file():
+        if controller_mode:
+            set_controller_mode(wine, env, controller_mode, game_dir, log)
+        return
+    prefix.mkdir(mode=0o700, parents=True, exist_ok=True)
+    sp.run([wine, "wineboot", "-u"], env=env, cwd=game_dir, stdout=log, stderr=sp.STDOUT, check=True)
+    if profile:
+        for key, val in (("Graphics", "x11"), ("Audio", "alsa")):
+            sp.run(
+                [wine, "reg", "add", r"HKCU\Software\Wine\Drivers", "/v", key,
+                 "/t", "REG_SZ", "/d", val, "/f"],
+                cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT, check=True,
+            )
+    if controller_mode or (profile and prefix == default_prefix):
+        set_controller_mode(wine, env, controller_mode or "raw", game_dir, log)
+
+
+def _has_lib(name: str) -> bool:
+    try:
+        ctypes.CDLL(name)
+        return True
+    except OSError:
+        return False
+
+
+def _wine_version(wine_exe: str) -> str:
+    try:
+        res = sp.run([wine_exe, "--version"], capture_output=True, text=True, timeout=5)
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip().splitlines()[0]
+    except (OSError, sp.SubprocessError):
+        pass
+    return ""
+
+
+def check_setup(
+    game_dir: Path,
+    exe_name: str,
+    runtime: Path,
+    state_dir: Path,
+    info: game.GameInfo,
+    wine: str,
+    prefix: Path,
+    prefix_source: str,
+    monitors: dict[str, display.Monitor],
+    opts: dict,
+    buffers: dict,
+) -> tuple[str, bool]:
+    lines = [
+        f"Game folder       {game_dir}",
+        f"Spice executable  {game_dir / exe_name}",
+        f"Profile           {info.display_name}",
+        f"Wine prefix       {prefix} ({prefix_source})",
+        f"Linux runtime     {runtime}",
+        f"Logs              {state_dir / 'logs'}",
+        "",
+    ]
+    errors: list[str] = []
+    notes: list[str] = []
+
+    if not (game_dir / exe_name).is_file():
+        errors.append(f"Missing {exe_name} in {game_dir}. Download stock upstream Spice2x into the game folder.")
+
+    wine_exe = shutil.which(wine)
+    if not wine_exe:
+        errors.append(f"Cannot find {wine}. Install 64-bit Wine or pass --wine PATH.")
+    else:
+        ver = _wine_version(wine_exe)
+        lines.append(f"Wine              {wine_exe} ({ver})")
+        m = re.match(r"wine-(\d+)\.(\d+)", ver)
+        if m and tuple(map(int, m.groups())) < (10, 1):
+            notes.append("DXVK 3 requires Wine 10.1 or later.")
+
+    if not _has_lib("libvulkan.so.1"):
+        errors.append("Install the 64-bit Vulkan loader and your GPU Vulkan driver.")
+    else:
+        dxvk = runtime / "dxvk/d3d9.dll"
+        if dxvk.is_file():
+            lines.append(f"DXVK              {dxvk} (prefix-linked, game folder untouched)")
+        elif (game_dir / "d3d9.dll").is_file():
+            lines.append(f"DXVK              {game_dir / 'd3d9.dll'} (game folder)")
+        else:
+            notes.append(f"No d3d9.dll DXVK found in {dxvk} or game folder; WineD3D will be used.")
+
+    if monitors:
+        desc = ", ".join(
+            f"{k} ({m.width}x{m.height}" + (f" @ {m.refresh_hz:.0f}Hz)" if m.refresh_hz else ")")
+            for k, m in monitors.items()
+        )
+        lines.append(f"Displays          {desc}")
+    else:
+        notes.append("No XRandR displays detected (Wayland native Wine or missing xrandr).")
+
+    pw_daemon = audio.find_pipewire_daemon(runtime)
+    asio_dll = audio.find_asio_dll(runtime)
+    audio_mode = opts.get("audio", "auto")
+    if audio_mode == "wineasio":
+        lines.append("Audio             WineASIO")
+    elif pw_daemon and asio_dll and audio_mode in ("auto", "pipewire"):
+        lines.append(f"Audio             PipeWire ASIO bridge ({pw_daemon})")
+    else:
+        lines.append("Audio             Wine ALSA/PipeWire WASAPI" + ("" if _has_lib("libpipewire-0.3.so.0") else " (libpipewire missing)"))
+
+    if buffers:
+        buf_summary = ", ".join(f"{b.label} {b.requested}f" for b in buffers.values())
+        lines.append(f"Audio buffers     {buf_summary}")
+
+    if info.profile in ("LDJ", "KFC"):
+        dx_found = directx.available(game_dir, runtime / "directx", opts.get("dx-redist"))
+        missing = [f"{lib}.dll" for lib in directx.LIBS if lib not in dx_found]
+        if missing:
+            notes.append("Optional DirectX June 2010 missing for Live2D/shaders: " + ", ".join(missing))
+        else:
+            lines.append("DirectX Jun2010   available")
+
+    sc = pcsc.inspect()
+    if sc.pn533_conflict:
+        notes.append("ACR122U is bound to pn533_usb. Blacklist pn533_usb in /etc/modprobe.d/ and enable pcscd.socket.")
+    elif sc.socket_present:
+        lines.append("PC/SC readers     " + (", ".join(sc.readers) if sc.readers else "pcscd running, no reader connected"))
+    else:
+        lines.append(f"PC/SC             system pcscd not active ({sc.socket_path}); optional for -scard")
+
+    if info.ea3_service_url:
+        lines.append(f"EA3 service URL   configured in prop/ (not overridden unless --guest or -url)")
+
+    if errors or notes:
+        lines.append("")
+    lines.extend("Fix   " + e for e in errors)
+    lines.extend("Note  " + n for n in notes)
+    lines.append("Setup needs attention." if errors else "Basic checks passed.")
+    return "\n".join(lines), not errors
+
+
+def run(opts: dict, spice_args: list[str]) -> int:
+    if opts.get("help"):
+        print(HELP, end="")
+        return 0
+
+    game_dir = Path(opts.get("game") or ".").expanduser().resolve()
+    exe_name = opts.get("exe") or "spice64.exe"
+    runtime = Path(opts["runtime"]).expanduser().resolve() if opts.get("runtime") else config.runtime_dir()
+    state_dir = config.game_state_dir(game_dir)
+    log_dir = state_dir / "logs"
+    prefix, prefix_source = choose_prefix(opts, state_dir)
+    default_prefix = (state_dir / "prefix").resolve()
+
+    info = game.resolve_game(game_dir, prefix, spice_args, use_profiles=not opts.get("no-profile"))
+    buffers = config.buffer_prefs(state_dir, info.profile, opts)
+    wine = os.path.expanduser(opts.get("wine") or os.environ.get("SPICE2X_WINE") or "wine")
+    monitors = display.list_monitors()
+
+    if opts.get("check") or opts.get("setup"):
+        report, ok = check_setup(
+            game_dir, exe_name, runtime, state_dir, info, wine, prefix, prefix_source, monitors, opts, buffers
+        )
+        if opts.get("check"):
+            print(report)
+            return 0 if ok else 1
+        action = gui.show_menu(info.display_name, report, ok, buffers)
+        if action not in ("play", "config"):
+            return 0 if ok else 1
+        if action == "config":
+            spice_args = ["-cfg", *spice_args]
+            info = game.resolve_game(game_dir, prefix, spice_args, use_profiles=not opts.get("no-profile"))
+
+    if not (game_dir / exe_name).is_file():
+        raise RuntimeError(f"Missing {exe_name} in {game_dir}")
+    resolved_wine = shutil.which(wine)
+    if not resolved_wine:
+        raise RuntimeError(f"Cannot find Wine executable: {wine}")
+    wine = os.path.abspath(resolved_wine)
+
+    state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    log_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+
+    with contextlib.ExitStack() as stack:
+        lock_file = stack.enter_context((state_dir / "launch.lock").open("a"))
+        try:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError(f"Spice2x is already running for {game_dir}") from None
+
+        log = stack.enter_context((log_dir / "launcher.log").open("w"))
+        print(f"Game folder: {game_dir} ({info.display_name})", file=log, flush=True)
+        print(f"Wine prefix: {prefix}", file=log, flush=True)
+
+        # Prepare prefix first so system32 exists for non-destructive DLL symlinking.
+        boot_env = os.environ.copy()
+        boot_env["WINEPREFIX"] = str(prefix)
+        boot_env.setdefault("WINEDEBUG", "-all")
+        boot_env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d;mscoree,mshtml="
+        prepare_prefix(wine, boot_env, prefix, default_prefix, info.profile, game_dir,
+                       opts.get("controller-mode"), log)
+
+        # Collect Linux-only DLL overlays strictly inside prefix/runtime (never touch game_dir).
+        prefix_dlls: dict[str, Path] = {}
+        if not (game_dir / "d3d9.dll").is_file() and (runtime / "dxvk/d3d9.dll").is_file():
+            prefix_dlls["d3d9"] = runtime / "dxvk/d3d9.dll"
+        if info.profile in ("LDJ", "KFC"):
+            dx = directx.prepare(game_dir, runtime / "directx", opts.get("dx-redist"), log)
+            for lib_name, dll_path in dx.items():
+                if dll_path.parent != game_dir:
+                    prefix_dlls[lib_name] = dll_path
+        linked = _link_prefix_dlls(prefix, prefix_dlls, log)
+
+        windowed = bool(info.profile) and "cfg" not in info.options
+        host_rotated = False
+        if windowed:
+            orient = display.requested_orientation(info.options)
+            if orient is not None:
+                monitors, host_rotated = stack.enter_context(
+                    display.temporary_orientation(monitors, orient, display.list_monitors, log)
+                )
+
+        synced_120 = stack.enter_context(
+            display.temporary_refresh_120(monitors, windowed and bool(opts.get("refresh-120")))
+        )
+        if opts.get("refresh-120"):
+            monitors = display.list_monitors() or monitors
+
+        if windowed and opts.get("gpu-profile") == "standard":
+            try:
+                stack.enter_context(amdgpu.hold_standard_pstate(log))
+            except (OSError, AttributeError, RuntimeError) as err:
+                print(f"AMDGPU: {err}; continuing with default clocks.", file=log, flush=True)
+
+        # Optional PipeWire ASIO bridge or WineASIO (talks to unmodified spice64.exe via standard ASIO flags).
+        audio_mode = opts.get("audio", "auto")
+        asio_driver: str | None = None
+        asio_ring_path: str | None = None
+        use_wasapi_shared = False
+
+        if windowed and audio.use_bridge(audio_mode, info.options):
+            if audio_mode == "wineasio":
+                asio_driver = "WineASIO"
+            else:
+                pw_bin = audio.find_pipewire_daemon(runtime)
+                asio_dll = audio.find_asio_dll(runtime)
+                if pw_bin and asio_dll and (audio_mode == "pipewire" or info.profile in ("LDJ", "KFC")):
+                    if audio.register_asio_dll(wine, boot_env, asio_dll, log):
+                        block = (
+                            buffers["asio-buffer"].requested
+                            if "asio-buffer" in buffers
+                            else config.ASIO_DEFAULTS.get(info.profile or "", "64")
+                        )
+                        quantum = buffers["pw-quantum"].requested
+                        rate = game.GAMES[info.profile].default_rate if info.profile in game.GAMES else 44100
+                        node_name = f"spice2x.{(info.profile or 'audio').lower()}"
+                        try:
+                            asio_ring_path = stack.enter_context(
+                                audio.run_pipewire_daemon(
+                                    pw_bin,
+                                    quantum=quantum,
+                                    block=block,
+                                    rate=rate,
+                                    node_name=node_name,
+                                    label=info.display_name,
+                                    measure_delay=(info.profile == "LDJ"),
+                                    log=log,
+                                )
+                            )
+                            asio_driver = "Spice2x PipeWire"
+                        except (OSError, RuntimeError) as err:
+                            print(f"PipeWire ASIO: {err}; falling back to WASAPI.", file=log, flush=True)
+                if asio_driver is None:
+                    use_wasapi_shared = True
+
+        software_recorder = bool(opts.get("software-recorder")) and info.profile == "LDJ" and "iidxnorec" not in info.options
+        if software_recorder and any(p.name.casefold() == "nvencodeapi64.dll" for p in game_dir.iterdir() if p.is_file()):
+            software_recorder = False
+
+        env = build_environment(
+            opts, prefix, log_dir, runtime, info,
+            linked_dlls=linked,
+            software_recorder=software_recorder,
+            synced_120hz=synced_120,
+            host_rotated=host_rotated,
+            asio_ring_path=asio_ring_path,
+        )
+        final_args = build_spice_args(
+            spice_args, info, monitors,
+            panel=opts.get("panel"),
+            asio_driver=asio_driver,
+            use_wasapi_shared=use_wasapi_shared,
+            guest_fallback=bool(opts.get("guest")),
+        )
+        cmd = [wine, exe_name, *final_args]
+        print("Launching:", " ".join(cmd), file=log, flush=True)
+
+        proc = sp.Popen(cmd, cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT)
+        try:
+            rc = proc.wait()
+            if rc:
+                print(f"Spice2x exited with status {rc}. See {log_dir / 'launcher.log'}", file=sys.stderr)
+            return rc if rc >= 0 else 128 - rc
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=6)
+                except sp.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+
+def _on_signal(signum, _frame):
+    raise SystemExit(128 + signum)
+
+
+def main(argv: list[str] | None = None) -> int:
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, _on_signal)
+    opts, spice_args = parse_cli(sys.argv[1:] if argv is None else argv)
+    return run(opts, spice_args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, RuntimeError, sp.SubprocessError) as err:
+        print(f"spice2x-linux: {err}", file=sys.stderr)
+        sys.exit(1)

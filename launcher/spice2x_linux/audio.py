@@ -1,0 +1,122 @@
+"""PipeWire bridge daemon and Wine ASIO driver lifecycle."""
+import contextlib
+import os
+from pathlib import Path
+import select
+import shutil
+import struct
+import subprocess as sp
+import tempfile
+import time
+
+from . import config
+
+
+def find_pipewire_daemon(runtime: Path) -> Path | None:
+    candidates = [
+        runtime / "bin/spice2x-pipewire",
+        Path(__file__).resolve().parents[2] / "out/spice2x-pipewire",
+        shutil.which("spice2x-pipewire"),
+    ]
+    for cand in candidates:
+        if cand and Path(cand).is_file() and os.access(cand, os.X_OK):
+            return Path(cand)
+    return None
+
+
+def find_asio_dll(runtime: Path) -> Path | None:
+    candidates = [
+        runtime / "plugins/SpicePipeWireASIO.dll",
+        Path(__file__).resolve().parents[2] / "out/SpicePipeWireASIO.dll",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def find_alsa_conf(runtime: Path) -> Path | None:
+    candidates = [
+        runtime / "alsa.conf",
+        Path(__file__).resolve().parents[2] / "audio/alsa.conf",
+    ]
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return None
+
+
+def register_asio_dll(wine: str, env: dict[str, str], dll_path: Path, log) -> bool:
+    """Idempotently register SpicePipeWireASIO.dll inside the Wine prefix."""
+    win_path = "Z:" + str(dll_path.resolve()).replace("/", "\\")
+    res = sp.run(
+        [wine, "regsvr32", "/s", win_path],
+        env=env, stdout=log, stderr=sp.STDOUT, timeout=20,
+    )
+    if res.returncode != 0:
+        print(f"PipeWire ASIO: regsvr32 failed ({res.returncode})", file=log, flush=True)
+        return False
+    return True
+
+
+def use_bridge(audio_mode: str, spice_options: dict[str, str]) -> bool:
+    if audio_mode == "wasapi":
+        return False
+    explicit_conflict = {
+        "iidxasio", "sdvxasio", "iidxsounddevice", "audiohookdisable",
+        "audiobackend", "audiodummy", "asiodriverid", "asioconvert",
+        "wasapishared", "lowlatencysharedaudio", "exclusivebuffer",
+        "downmix", "resample",
+    }
+    return explicit_conflict.isdisjoint(spice_options)
+
+
+@contextlib.contextmanager
+def run_pipewire_daemon(
+    daemon_bin: Path,
+    *,
+    quantum: str,
+    block: str,
+    rate: int,
+    node_name: str,
+    label: str,
+    measure_delay: bool,
+    log,
+):
+    """Spawn spice2x-pipewire backed by a private tmpfs ring and yield its Wine Z: path."""
+    with tempfile.TemporaryDirectory(prefix="spice2x-pcm-", dir=os.getenv("XDG_RUNTIME_DIR")) as folder:
+        ring_path = Path(folder) / "stereo.pcm"
+        with ring_path.open("w+b") as ring:
+            ring.truncate(65536)
+            cmd = [
+                str(daemon_bin),
+                "--fd", str(ring.fileno()),
+                "--quantum", str(quantum),
+                "--block", str(block),
+                "--rate", str(rate),
+                "--latency-rate", str(rate),
+                "--name", node_name,
+                "--label", label,
+            ]
+            if measure_delay:
+                cmd.append("--measure-delay")
+            proc = sp.Popen(cmd, pass_fds=(ring.fileno(),), stdout=sp.PIPE, stderr=log)
+            try:
+                assert proc.stdout is not None
+                if not select.select([proc.stdout], [], [], 3.0)[0] or proc.stdout.readline().strip() != b"ready":
+                    raise RuntimeError("PipeWire stream did not reach streaming state")
+                time.sleep(0.1)
+                callbacks, frames = struct.unpack("<II", os.pread(ring.fileno(), 8, 76))
+                if not callbacks or not (0 < frames <= 1024) or proc.poll() is not None:
+                    raise RuntimeError(f"PipeWire callbacks stalled or unsupported period ({frames} frames)")
+                yield "Z:" + str(ring_path)
+            finally:
+                if proc.stdout:
+                    proc.stdout.close()
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=2)
+                    except sp.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()

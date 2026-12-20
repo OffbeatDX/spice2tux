@@ -1,0 +1,150 @@
+#pragma once
+
+#include <windows.h>
+#include <d3d9.h>
+#include <algorithm>
+#include <cstdint>
+#include <vector>
+
+extern "C" {
+#include <x264.h>
+#include <libswscale/swscale.h>
+}
+
+namespace play_video {
+    struct Frame {
+        std::vector<uint8_t> bytes;
+        uint64_t pts = 0;
+        bool idr = false;
+    };
+
+    // Zero-latency x264 encoder reading back D3D9 ARGB surfaces.
+    class Video {
+        x264_t *codec = nullptr;
+        x264_picture_t picture {};
+        SwsContext *scale = nullptr;
+        IDirect3DSurface9 *staging = nullptr;
+        unsigned width = 0, height = 0;
+        int64_t frame = 0;
+        std::vector<uint8_t> headers;
+
+    public:
+        Video() = default;
+        Video(const Video &) = delete;
+        Video &operator=(const Video &) = delete;
+
+        ~Video() {
+            if (staging) {
+                staging->Release();
+            }
+            if (codec) {
+                x264_encoder_close(codec);
+            }
+            if (picture.img.plane[0]) {
+                x264_picture_clean(&picture);
+            }
+            sws_freeContext(scale);
+        }
+
+        bool init(unsigned w, unsigned h, unsigned num, unsigned den, unsigned qp, unsigned gop) {
+            if (codec || picture.img.plane[0] || !w || !h || ((w | h) & 1) ||
+                    w > 4096 || h > 4096 || !num || !den || num / den > 240) {
+                return false;
+            }
+            x264_param_t p {};
+            if (x264_param_default_preset(&p, "ultrafast", "zerolatency") < 0) {
+                return false;
+            }
+            p.i_width = static_cast<int>(width = w);
+            p.i_height = static_cast<int>(height = h);
+            p.i_csp = X264_CSP_I420;
+            p.i_fps_num = p.i_timebase_den = num;
+            p.i_fps_den = p.i_timebase_num = den;
+            p.b_vfr_input = 0;
+            p.i_threads = 4;
+            p.b_sliced_threads = 1;
+            p.analyse.b_transform_8x8 = 1;
+            p.b_repeat_headers = 1;
+            p.b_annexb = 1;
+            p.i_keyint_max = static_cast<int>(gop && gop < 100000 ? gop : std::max(1u, 2 * num / den));
+            p.rc.i_rc_method = X264_RC_CQP;
+            p.rc.i_qp_constant = static_cast<int>(qp && qp <= 51 ? qp : 30);
+            p.i_log_level = X264_LOG_ERROR;
+            if (x264_param_apply_profile(&p, "high") < 0 ||
+                    x264_picture_alloc(&picture, X264_CSP_I420, static_cast<int>(w), static_cast<int>(h)) < 0) {
+                return false;
+            }
+            scale = sws_getContext(static_cast<int>(w), static_cast<int>(h), AV_PIX_FMT_BGRA,
+                    static_cast<int>(w), static_cast<int>(h), AV_PIX_FMT_YUV420P,
+                    SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
+            codec = x264_encoder_open(&p);
+            if (!codec || !scale) {
+                return false;
+            }
+            x264_nal_t *nal = nullptr;
+            int n = 0;
+            if (x264_encoder_headers(codec, &nal, &n) <= 0) {
+                return false;
+            }
+            for (int i = 0; i < n; ++i) {
+                if (nal[i].i_type == NAL_SPS || nal[i].i_type == NAL_PPS) {
+                    headers.insert(headers.end(), nal[i].p_payload, nal[i].p_payload + nal[i].i_payload);
+                }
+            }
+            return !headers.empty();
+        }
+
+        const std::vector<uint8_t> &sequence() const { return headers; }
+
+        bool convert(const uint8_t *bgra, int stride) {
+            if (!scale || !bgra || stride < static_cast<int>(width * 4)) {
+                return false;
+            }
+            const uint8_t *pixels[] = { bgra, nullptr, nullptr, nullptr };
+            int strides[] = { stride, 0, 0, 0 };
+            return sws_scale(scale, pixels, strides, 0, static_cast<int>(height),
+                    picture.img.plane, picture.img.i_stride) == static_cast<int>(height);
+        }
+
+        bool read(IDirect3DDevice9 *device, IDirect3DSurface9 *source) {
+            D3DSURFACE_DESC d {};
+            if (!device || !source || FAILED(source->GetDesc(&d)) || d.Width != width || d.Height != height ||
+                    (d.Format != D3DFMT_A8R8G8B8 && d.Format != D3DFMT_X8R8G8B8)) {
+                return false;
+            }
+            if (!staging && FAILED(device->CreateOffscreenPlainSurface(
+                    width, height, d.Format, D3DPOOL_SYSTEMMEM, &staging, nullptr))) {
+                return false;
+            }
+            if (FAILED(device->GetRenderTargetData(source, staging))) {
+                return false;
+            }
+            D3DLOCKED_RECT map {};
+            if (FAILED(staging->LockRect(&map, nullptr, D3DLOCK_READONLY))) {
+                return false;
+            }
+            const bool ok = convert(static_cast<const uint8_t *>(map.pBits), map.Pitch);
+            staging->UnlockRect();
+            return ok;
+        }
+
+        bool encode(Frame &out, uint64_t pts, bool force) {
+            if (!codec) {
+                return false;
+            }
+            picture.i_pts = frame++;
+            picture.i_type = force ? X264_TYPE_IDR : X264_TYPE_AUTO;
+            x264_picture_t result {};
+            x264_nal_t *nal = nullptr;
+            int count = 0;
+            const int bytes = x264_encoder_encode(codec, &nal, &count, &picture, &result);
+            if (bytes <= 0 || !count) {
+                return false;
+            }
+            out.bytes.assign(nal[0].p_payload, nal[0].p_payload + bytes);
+            out.pts = pts;
+            out.idr = result.b_keyframe != 0;
+            return true;
+        }
+    };
+}

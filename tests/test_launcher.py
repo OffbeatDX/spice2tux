@@ -1,0 +1,144 @@
+"""Unit tests verifying improved spice2x-linux launcher behavior and bug fixes."""
+import io
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest import mock
+
+from spice2x_linux import __main__ as cli
+from spice2x_linux import config, display, game, pcsc
+
+
+class LauncherTests(unittest.TestCase):
+    def test_parse_spice_args_preserves_negative_windowpos(self):
+        parsed = game.parse_spice_args(["-windowpos", "-1920,0", "-w", "-sp2x-iidxtdjw"])
+        self.assertEqual(parsed["windowpos"], "-1920,0")
+        self.assertIn("w", parsed)
+        self.assertIn("iidxtdjw", parsed)
+        self.assertNotIn("1920,0", parsed)
+
+    def test_ea3_configured_server_not_hijacked_by_ea(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "prop").mkdir()
+            (root / "modules").mkdir()
+            (root / "modules/popn.dll").write_bytes(b"MZ")
+            (root / "modules/libaio-iob2_video.dll").write_bytes(b"MZ")
+            (root / "prop/ea3-config.xml").write_text(
+                "<ea3><soft><model>M39</model><spec>D</spec></soft>"
+                "<network><services>https://example.network/services</services></network></ea3>"
+            )
+            info = game.resolve_game(root, root / "prefix", [])
+            self.assertEqual(info.profile, "M39")
+            self.assertTrue(cli.has_configured_server(info))
+
+            args = cli.build_spice_args([], info, {}, guest_fallback=True)
+            self.assertNotIn("-ea", args)
+            self.assertNotIn("-cmdoverride", args)
+            self.assertNotIn("-s", args)
+
+    def test_popn_uses_popnwsub_not_sdvxwsub(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "prop").mkdir()
+            (root / "modules").mkdir()
+            (root / "modules/popn.dll").write_bytes(b"MZ")
+            (root / "modules/libaio-iob2_video.dll").write_bytes(b"MZ")
+            (root / "prop/ea3-config.xml").write_text(
+                "<ea3><soft><model>M39</model><spec>D</spec></soft></ea3>"
+            )
+            info = game.resolve_game(root, root / "prefix", [])
+            monitors = {
+                "DP-1": display.Monitor(1920, 1080, 0, 0, 120.0),
+                "HDMI-1": display.Monitor(1280, 720, 1920, 0, 60.0),
+            }
+            args = cli.build_spice_args([], info, monitors)
+            self.assertIn("-popnwsubsize", args)
+            self.assertIn("1280,720", args)
+            self.assertIn("-popnwsubpos", args)
+            self.assertIn("-popnwsubborderless", args)
+            self.assertNotIn("-sdvxwsubsize", args)
+
+    def test_non_kde_120hz_monitor_detected_via_xrandr(self):
+        lm = (
+            "Monitors: 1\n"
+            " 0: +*DP-1 1920/527x1080/296+0+0  DP-1\n"
+        )
+        query = (
+            "DP-1 connected primary 1920x1080+0+0\n"
+            "   1920x1080     60.00    119.98*+\n"
+        )
+        monitors = display.parse_xrandr_monitors(lm, query)
+        self.assertIn("DP-1", monitors)
+        self.assertAlmostEqual(monitors["DP-1"].refresh_hz, 119.98)
+        with mock.patch("shutil.which", return_value=None):
+            with display.temporary_refresh_120(monitors, request_switch=False) as synced:
+                self.assertTrue(synced)
+        self.assertEqual(display.dxvk_config(True), "d3d9.maxFrameLatency = 1")
+
+    def test_failed_orientation_does_not_claim_host_rotated(self):
+        monitors = {"DP-1": display.Monitor(1920, 1080, 0, 0, 120.0)}
+        log = io.StringIO()
+        with mock.patch("shutil.which", return_value=None):
+            with display.temporary_orientation(monitors, "0", lambda: monitors, log) as (out, handled):
+                self.assertFalse(handled)
+                self.assertEqual(out, monitors)
+
+    def test_runtime_dlls_symlinked_in_prefix_never_game_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game_dir = root / "game"
+            runtime = root / "runtime"
+            prefix = root / "prefix"
+            (game_dir).mkdir()
+            (runtime / "dxvk").mkdir(parents=True)
+            (prefix / "drive_c/windows/system32").mkdir(parents=True)
+            dxvk = runtime / "dxvk/d3d9.dll"
+            dxvk.write_bytes(b"DXVK")
+
+            log = io.StringIO()
+            linked = cli._link_prefix_dlls(prefix, {"d3d9": dxvk}, log)
+            self.assertEqual(linked, ["d3d9"])
+            self.assertFalse((game_dir / "d3d9.dll").exists())
+            target = prefix / "drive_c/windows/system32/d3d9.dll"
+            self.assertTrue(target.is_symlink())
+            self.assertEqual(target.resolve(), dxvk.resolve())
+
+    def test_respects_user_wineprefix_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            custom = Path(tmp) / "custom-pfx"
+            with mock.patch.dict(os.environ, {"WINEPREFIX": str(custom)}):
+                chosen, source = cli.choose_prefix({}, Path(tmp) / "state")
+                self.assertEqual(chosen, custom.resolve())
+                self.assertEqual(source, "WINEPREFIX")
+
+    def test_buffer_pref_atomic_save_and_reset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pref = config.BufferPref(Path(tmp) / "pw-quantum", "PipeWire", "32", None)
+            self.assertEqual(pref.saved, "32")
+            pref.save("128")
+            self.assertEqual(pref.saved, "128")
+            pref.save("32")
+            self.assertFalse(pref.path.exists())
+            self.assertEqual(pref.saved, "32")
+
+    def test_pn533_conflict_detection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sys_usb = Path(tmp)
+            dev = sys_usb / "1-2"
+            iface = dev / "1-2:1.0"
+            driver_dir = sys_usb / "drivers/pn533_usb"
+            iface.mkdir(parents=True)
+            driver_dir.mkdir(parents=True)
+            (dev / "idVendor").write_text("072f\n")
+            (dev / "idProduct").write_text("2200\n")
+            (iface / "driver").symlink_to(driver_dir)
+            self.assertTrue(pcsc.has_pn533_usb_conflict(sys_usb))
+
+            (iface / "driver").unlink()
+            self.assertFalse(pcsc.has_pn533_usb_conflict(sys_usb))
+
+
+if __name__ == "__main__":
+    unittest.main()

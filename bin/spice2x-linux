@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+"""Entry point for running spice2x-linux directly from a source checkout."""
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "launcher"))
+
+from spice2x_linux.__main__ import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())
