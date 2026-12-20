@@ -172,6 +172,11 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(cli.resolve_gpu_profile({}, state), "standard")
             self.assertEqual(cli.resolve_gpu_profile({"gpu-profile": "auto"}, state), "auto")
 
+    def test_keep_refresh_cli_flag_parsed(self):
+        opts, rest = cli.parse_cli(["--keep-refresh", "-scard"])
+        self.assertTrue(opts.get("keep-refresh"))
+        self.assertEqual(rest, ["-scard"])
+
 
 if __name__ == "__main__":
     unittest.main()

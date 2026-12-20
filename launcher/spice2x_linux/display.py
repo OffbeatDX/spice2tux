@@ -106,7 +106,7 @@ def _kde_set_mode(name: str, mode_id: str) -> None:
 
 
 @contextlib.contextmanager
-def temporary_refresh_120(monitors: dict[str, Monitor], request_switch: bool):
+def temporary_refresh_120(monitors: dict[str, Monitor], request_switch: bool, log=None):
     """Yield whether the primary display is running at ~120 Hz.
 
     Works on ALL desktops (not just KDE): on non-KDE desktops, reads the actual
@@ -121,19 +121,21 @@ def temporary_refresh_120(monitors: dict[str, Monitor], request_switch: bool):
         return
 
     old_mode = target_mode = None
+    old_hz = None
     errors = (OSError, sp.SubprocessError, ValueError, KeyError, TypeError, StopIteration)
     try:
         output = _kde_output(primary_name)
         if output:
             old_mode = output["currentModeId"]
             current = next(m for m in output["modes"] if m["id"] == old_mode)
+            old_hz = current.get("refreshRate")
             target_mode = next(
                 (m["id"] for m in (current, *output["modes"])
                  if m["size"] == current["size"] and abs(m["refreshRate"] - 120.0) < 0.1),
                 None,
             )
     except errors as err:
-        print(f"Keeping desktop refresh rate ({err}).", file=sys.stderr)
+        print(f"Keeping desktop refresh rate ({err}).", file=log or sys.stderr, flush=True)
 
     changed = target_mode is not None and target_mode != old_mode
     synced = (target_mode is not None and old_mode == target_mode) or is_refresh_120(primary_mon)
@@ -143,9 +145,12 @@ def temporary_refresh_120(monitors: dict[str, Monitor], request_switch: bool):
                 _kde_set_mode(primary_name, target_mode)
                 now = _kde_output(primary_name)
                 synced = now is not None and now["currentModeId"] == target_mode
+                if synced and log is not None:
+                    hz_label = f"{old_hz:.0f}Hz" if isinstance(old_hz, (int, float)) else str(old_mode)
+                    print(f"Refresh rate: {primary_name} {hz_label} -> 120Hz", file=log, flush=True)
             except errors as err:
                 changed = False
-                print(f"Could not switch to 120 Hz ({err}); continuing with desktop mode.", file=sys.stderr)
+                print(f"Could not switch to 120 Hz ({err}); continuing with desktop mode.", file=log or sys.stderr, flush=True)
         yield synced
     finally:
         if changed and old_mode is not None:
@@ -153,8 +158,11 @@ def temporary_refresh_120(monitors: dict[str, Monitor], request_switch: bool):
                 now = _kde_output(primary_name)
                 if now and now["currentModeId"] == target_mode:
                     _kde_set_mode(primary_name, old_mode)
+                    if log is not None:
+                        hz_label = f"{old_hz:.0f}Hz" if isinstance(old_hz, (int, float)) else str(old_mode)
+                        print(f"Refresh rate: restored {primary_name} -> {hz_label}", file=log, flush=True)
             except errors as err:
-                print(f"Could not restore desktop refresh rate ({err}).", file=sys.stderr)
+                print(f"Could not restore desktop refresh rate ({err}).", file=log or sys.stderr, flush=True)
 
 
 class KScreenLayout(NamedTuple):

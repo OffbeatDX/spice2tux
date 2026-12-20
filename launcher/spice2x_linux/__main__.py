@@ -29,7 +29,8 @@ Linux options:
   --pw-quantum N          PipeWire quantum request (16, 32, 64, 128, 256, 512, 1024)
   --asio-buffer N         ASIO callback block size (32, 64, 128, 256, 512, 1024)
   --panel OUTPUT          XRandR output name for secondary touch panel
-  --refresh-120           Request 120 Hz on KDE during play (restored on exit)
+  --refresh-120           Switch primary monitor to 120 Hz on KDE during play (default for 120 Hz games)
+  --keep-refresh          Keep the desktop refresh rate instead of switching to 120 Hz
   --dx-redist DIR         Local directory containing DirectX June 2010 x64 .cab files
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
   --software-recorder     Enable optional standalone x264/FFmpeg nvEncodeAPI64.dll for IIDX
@@ -48,7 +49,7 @@ VALUE_FLAGS = {
     "--panel", "--dx-redist", "--gpu-profile",
 }
 BOOL_FLAGS = {
-    "--refresh-120", "--wine-keysounds", "--software-recorder", "--guest", "--fps",
+    "--refresh-120", "--keep-refresh", "--wine-keysounds", "--software-recorder", "--guest", "--fps",
     "--no-profile", "--check", "--setup", "--help",
 }
 
@@ -543,10 +544,11 @@ def run(opts: dict, spice_args: list[str]) -> int:
                     display.temporary_orientation(monitors, orient, display.list_monitors, log)
                 )
 
+        request_120 = windowed and not opts.get("keep-refresh")
         synced_120 = stack.enter_context(
-            display.temporary_refresh_120(monitors, windowed and bool(opts.get("refresh-120")))
+            display.temporary_refresh_120(monitors, request_120, log=log)
         )
-        if opts.get("refresh-120"):
+        if request_120:
             monitors = display.list_monitors() or monitors
 
         if windowed and resolve_gpu_profile(opts, state_dir) == "standard":
