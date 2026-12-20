@@ -10,7 +10,7 @@ PW_LIBS := $(shell pkg-config --libs libpipewire-0.3 2>/dev/null)
 
 OUT := out
 
-.PHONY: all pipewire asio-dll wma-dll play-video-dll test clean
+.PHONY: all pipewire asio-dll dsdmo-dll wma-dll play-video-dll test clean
 
 all: pipewire
 
@@ -28,6 +28,13 @@ $(OUT)/plugins/SpicePipeWireASIO.dll: audio/asio_dll.cpp audio/asio_driver.h aud
 	mkdir -p $(OUT)/plugins
 	$(MINGW_CXX) -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s -Iaudio \
 		audio/asio_dll.cpp -o $@ -luuid -lole32
+
+dsdmo-dll: $(OUT)/plugins/dsdmo.dll
+
+$(OUT)/plugins/dsdmo.dll: plugins/dsdmo/dsdmo.cpp plugins/dsdmo/dsdmo_dsp.h
+	mkdir -p $(OUT)/plugins
+	$(MINGW_CXX) -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s -Iplugins/dsdmo \
+		plugins/dsdmo/dsdmo.cpp -o $@ -luuid -lole32 -ldmoguids -lstrmiids
 
 wma-dll:
 	bash plugins/wma_keysounds/build.sh

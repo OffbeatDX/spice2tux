@@ -177,6 +177,23 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(opts.get("keep-refresh"))
         self.assertEqual(rest, ["-scard"])
 
+    def test_wine_effects_forces_builtin_dsdmo_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            info = game.GameInfo("LDJ", "D", "LDJ", root / "m", {"iidxtdj": ""}, "")
+            env_default = cli.build_environment(
+                {}, root / "pfx", root / "logs", root / "rt", info,
+                linked_dlls=["d3d9", "dsdmo"], software_recorder=False,
+                synced_120hz=True, host_rotated=False,
+            )
+            self.assertIn("dsdmo=n,b", env_default["WINEDLLOVERRIDES"])
+            env_builtin = cli.build_environment(
+                {"wine-effects": True}, root / "pfx", root / "logs", root / "rt", info,
+                linked_dlls=["d3d9"], software_recorder=False,
+                synced_120hz=True, host_rotated=False,
+            )
+            self.assertIn("dsdmo=b", env_builtin["WINEDLLOVERRIDES"])
+
 
 if __name__ == "__main__":
     unittest.main()

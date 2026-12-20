@@ -39,6 +39,7 @@ Place optional Linux-side libraries here instead of inside your Windows game fol
 ├── stubs64/                       # Optional nvcuda/nvcuvid/nvEncodeAPI64 stubs for Radeon
 └── plugins/
     ├── SpicePipeWireASIO.dll      # Built by `make asio-dll` (requires mingw-w64)
+    ├── dsdmo.dll                  # Built by `make dsdmo-dll` (drop-in DirectSound FX DMOs)
     ├── SpiceWMA.dll               # Built by `make wma-dll` (optional IIDX WMAv2 decoder)
     └── record/
         └── nvEncodeAPI64.dll      # Built by `make play-video-dll` (optional IIDX Play Video)
@@ -71,7 +72,8 @@ No special wrapper or bundled `libccid.so` is required when using `spice2x` with
 
 * **PipeWire ASIO COM driver (`audio/asio_dll.cpp`)**: Implements standard `DllRegisterServer`/`DllUnregisterServer` (`regsvr32`) so registration is idempotent and recovers cleanly after crashes or lingering `wineserver` sessions. Works at 44.1 kHz or 48 kHz for any game.
 * **IIDX Play Video (`plugins/play_video/`)**: Drop-in x264 + FFmpeg AAC/MP4 `nvEncodeAPI64.dll` using generic Media Foundation IAT hooks (`MFStartup`, `MFTEnumEx`, `MFCreateMPEG4MediaSink`) instead of hardcoded per-build DLL offsets. Opt-in via `--software-recorder`.
-* **IIDX WMAv2 keysounds (`plugins/wma_keysounds/`)**: Standalone memory-backed ASF/WMAv2 decoder DLL built against verified upstream FFmpeg.
+* **DirectSound FX DMOs (`plugins/dsdmo/`)**: Standalone drop-in `dsdmo.dll` COM server implementing all 9 `GUID_DSFX_STANDARD_*` effects (ParamEq, Compressor, Gargle, Chorus, Flanger, Echo, Distortion, WavesReverb, I3DL2Reverb) where Wine's built-in `dsdmo.dll` returns `E_NOTIMPL`. Symlinked into prefix `system32` with `dsdmo=n,b` (opt out with `--wine-effects`).
+* **IIDX WMAv2 keysounds (`plugins/wma_keysounds/`)**: Standalone memory-backed ASF/WMAv2 decoder DLL built against verified upstream FFmpeg, auto-injected via `-k SpiceWMA.dll`.
 
 ## License
 

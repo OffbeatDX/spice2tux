@@ -32,6 +32,7 @@ Linux options:
   --refresh-120           Switch primary monitor to 120 Hz on KDE during play (default for 120 Hz games)
   --keep-refresh          Keep the desktop refresh rate instead of switching to 120 Hz
   --dx-redist DIR         Local directory containing DirectX June 2010 x64 .cab files
+  --wine-effects          Use Wine's built-in dsdmo.dll instead of spice2x-linux's dsdmo.dll
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
   --software-recorder     Enable optional standalone x264/FFmpeg nvEncodeAPI64.dll for IIDX
   --gpu-profile MODE      AMDGPU clock policy during play (`auto` or `standard`)
@@ -49,7 +50,8 @@ VALUE_FLAGS = {
     "--panel", "--dx-redist", "--gpu-profile",
 }
 BOOL_FLAGS = {
-    "--refresh-120", "--keep-refresh", "--wine-keysounds", "--software-recorder", "--guest", "--fps",
+    "--refresh-120", "--keep-refresh", "--wine-effects", "--wine-keysounds",
+    "--software-recorder", "--guest", "--fps",
     "--no-profile", "--check", "--setup", "--help",
 }
 
@@ -252,6 +254,8 @@ def build_environment(
     env.setdefault("WINEDEBUG", "-all")
 
     overrides = ["winemenubuilder.exe=d", "mscoree,mshtml="]
+    if opts.get("wine-effects"):
+        overrides.insert(0, "dsdmo=b")
     for name in linked_dlls:
         overrides.insert(0, f"{name}=n,b")
 
@@ -422,6 +426,13 @@ def check_setup(
     else:
         lines.append("Audio             Wine ALSA/PipeWire WASAPI" + ("" if _has_lib("libpipewire-0.3.so.0") else " (libpipewire missing)"))
 
+    if info.profile in ("LDJ", "KFC"):
+        dsdmo = runtime / "plugins/dsdmo.dll"
+        lines.append(
+            f"DirectSound FX    {dsdmo} (prefix-linked)"
+            if dsdmo.is_file() and not opts.get("wine-effects")
+            else "DirectSound FX    Wine built-in"
+        )
     if info.profile == "LDJ":
         wma = runtime / "plugins/SpiceWMA.dll"
         lines.append(
@@ -528,6 +539,8 @@ def run(opts: dict, spice_args: list[str]) -> int:
         prefix_dlls: dict[str, Path] = {}
         if not (game_dir / "d3d9.dll").is_file() and (runtime / "dxvk/d3d9.dll").is_file():
             prefix_dlls["d3d9"] = runtime / "dxvk/d3d9.dll"
+        if not opts.get("wine-effects") and (runtime / "plugins/dsdmo.dll").is_file():
+            prefix_dlls["dsdmo"] = runtime / "plugins/dsdmo.dll"
         if info.profile in ("LDJ", "KFC"):
             dx = directx.prepare(game_dir, runtime / "directx", opts.get("dx-redist"), log)
             for lib_name, dll_path in dx.items():
