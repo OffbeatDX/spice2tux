@@ -8,13 +8,13 @@ Prebuilt binary releases and plugin builds include or adapt the following third-
 - **Upstream:** https://ffmpeg.org/
 - **Version:** `8.1.4` (`ffmpeg-8.1.4.tar.xz`, SHA-256 `8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac`)
 - **License:** LGPL-2.1-or-later (built without `--enable-gpl`; linked statically into GPLv3 binaries)
-- Matching source tarball is attached to every GitHub Release.
+- Matching source tarball is hosted under the [`third-party-sources`](https://github.com/OffbeatDX/spice2x-linux/releases/tag/third-party-sources) GitHub Release.
 
 ## x264 (`record/nvEncodeAPI64.dll`)
 - **Upstream:** https://www.videolan.org/developers/x264.html
 - **Version:** `0.165.3223+git20250910.0480cb0` (`x264_0.165.3223+git20250910.0480cb0.orig.tar.xz`, SHA-256 `de68ca43d0c6e09baeb86a38ed5cde86b0a84a21d6babcc569804201dc9df133`)
 - **License:** GPL-2.0-or-later
-- Matching source tarball is attached to every GitHub Release.
+- Matching source tarball is hosted under the [`third-party-sources`](https://github.com/OffbeatDX/spice2x-linux/releases/tag/third-party-sources) GitHub Release.
 
 ## nvencoder-amf (`plugins/play_video/nvenc.cpp`)
 - **License:** MIT License

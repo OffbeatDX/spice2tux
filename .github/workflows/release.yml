@@ -2,8 +2,9 @@
 # MarqueeLauncher and MarqueePlayer.
 #
 # - Tag push (`v2026.12.21.1`): validates the release number, builds & tests on
-#   ubuntu-24.04, uploads artifacts, and creates/updates a DRAFT GitHub Release
-#   named `spice2x-linux 2026.12.21.1` (published releases are never modified).
+#   ubuntu-24.04, uploads artifacts, ensures the shared `third-party-sources`
+#   release has matching FFmpeg/x264 tarballs (GPLv3 §6), and creates/updates a
+#   clean 2-file DRAFT GitHub Release (`spice2x-linux 2026.12.21.1`).
 # - Manual run (Actions > Release > Run workflow): builds and uploads workflow
 #   artifacts without creating a GitHub Release; empty input uses today's UTC .1.
 name: Release
@@ -131,18 +132,24 @@ jobs:
             find . -type f ! -name SHA256SUMS.txt -printf '%P\n' | sort | xargs sha256sum > SHA256SUMS.txt
           )
 
-          mkdir -p packages
+          mkdir -p packages third-party-sources
           tar -C dist -czf "packages/${pkg}.tar.gz" "$pkg"
 
-          # Include matching upstream GPL/LGPL source archives for bundled static libs
-          cp ~/.cache/spice2x-linux-plugins/packages/ffmpeg-*.tar.xz packages/
-          cp ~/.cache/spice2x-linux-plugins/packages/x264_*.orig.tar.xz packages/
+          cp ~/.cache/spice2x-linux-plugins/packages/ffmpeg-*.tar.xz third-party-sources/
+          cp ~/.cache/spice2x-linux-plugins/packages/x264_*.orig.tar.xz third-party-sources/
 
-      - name: Upload packaged artifacts
+      - name: Upload release package artifact
         uses: actions/upload-artifact@v4
         with:
           name: spice2x-linux-${{ needs.number.outputs.expected }}
           path: packages/*
+          if-no-files-found: error
+
+      - name: Upload third-party source archives artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: third-party-sources-${{ needs.number.outputs.expected }}
+          path: third-party-sources/*
           if-no-files-found: error
 
   publish:
@@ -154,11 +161,45 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download release packages
+      - name: Download release package
         uses: actions/download-artifact@v4
         with:
           name: spice2x-linux-${{ needs.number.outputs.expected }}
           path: packages
+
+      - name: Download third-party source archives
+        uses: actions/download-artifact@v4
+        with:
+          name: third-party-sources-${{ needs.number.outputs.expected }}
+          path: third-party-sources
+
+      - name: Sync shared third-party-sources release (GPLv3 §6)
+        working-directory: third-party-sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sources=(ffmpeg-*.tar.xz x264_*.orig.tar.xz)
+          if gh release view third-party-sources --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            existing=$(gh release view third-party-sources --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            missing=()
+            for f in "${sources[@]}"; do
+              if ! printf '%s\n' "$existing" | grep -Fxq "$f"; then
+                missing+=("$f")
+              fi
+            done
+            if [ ${#missing[@]} -gt 0 ]; then
+              gh release upload third-party-sources "${missing[@]}" --repo "$GITHUB_REPOSITORY"
+              echo "Uploaded new third-party source archive(s): ${missing[*]}"
+            else
+              echo "third-party-sources already contains all current archives."
+            fi
+          else
+            gh release create third-party-sources "${sources[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --latest=false \
+              --title "Third-Party Corresponding Sources (FFmpeg / x264)" \
+              --notes "Upstream corresponding source archives for the static FFmpeg (LGPL-2.1+) and x264 (GPL-2.0+) libraries linked into \`SpiceWMA.dll\` and \`record/nvEncodeAPI64.dll\`. See \`THIRD_PARTY_NOTICES.md\` for exact SHA-256 checksums."
+          fi
 
       - name: Draft release
         working-directory: packages
@@ -169,9 +210,9 @@ jobs:
         run: |
           pkg="spice2x-linux-${VERSION}-linux-x86_64.tar.gz"
           [ -f "$pkg" ] || { echo "::error::$pkg is missing"; exit 1; }
-          files=("$pkg" ffmpeg-*.tar.xz x264_*.orig.tar.xz)
-          sha256sum "${files[@]}" > SHA256SUMS.txt
-          files+=(SHA256SUMS.txt)
+          sha256sum "$pkg" > SHA256SUMS.txt
+          files=("$pkg" SHA256SUMS.txt)
+          notes="Corresponding GPL/LGPL source archives for bundled static FFmpeg and x264 libraries are hosted under the [\`third-party-sources\`](https://github.com/${GITHUB_REPOSITORY}/releases/tag/third-party-sources) release."
 
           if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null); then
             if [ "$draft" != true ]; then
@@ -181,7 +222,8 @@ jobs:
             echo "Updated draft release $TAG."
           else
             gh release create "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
-              --draft --verify-tag --title "spice2x-linux $VERSION" --generate-notes
+              --draft --verify-tag --title "spice2x-linux $VERSION" \
+              --notes "$notes" --generate-notes
             echo "Draft release $TAG created: publish it from the repository's Releases page."
           fi
           echo "Draft release: spice2x-linux $VERSION ($TAG), not yet public." >> "$GITHUB_STEP_SUMMARY"
