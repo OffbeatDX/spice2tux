@@ -150,6 +150,11 @@ def build_spice_args(
     if guest_fallback and not has_configured_server(info):
         add("ea")
 
+    # Wine 11+ split-token UAC makes is_running_as_admin() return false, which
+    # causes spice64.exe to fork-and-exit via ShellExecuteW("runas"), breaking
+    # PipeWire daemon lifetime, display restoration, and launch locks.
+    add("runas", "user")
+
     if info.profile and "cfg" not in given:
         add("w")
         add("windowborder", "1")
@@ -190,7 +195,7 @@ def build_spice_args(
                 add(prefix + "wsubborderless")
 
     forwarded = strip_orientation_args(user_args) if host_rotated else list(user_args)
-    return defaults + forwarded
+    return forwarded + defaults
 
 
 def _wine_path(p: Path) -> str:

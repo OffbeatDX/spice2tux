@@ -155,6 +155,14 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("Spice2x PipeWire", args)
         self.assertNotIn("-autoorientation", args)
         self.assertIn("-scard", args)
+        self.assertIn("-runas", args)
+        self.assertIn("user", args)
+
+    def test_respects_explicit_runas_flag(self):
+        info = game.GameInfo("M39", "D", "M39", Path("/tmp/m"), {"runas": "admin"}, "")
+        args = cli.build_spice_args(["-runas", "admin"], info, {})
+        self.assertEqual(args.count("-runas"), 1)
+        self.assertEqual(args[args.index("-runas") + 1], "admin")
 
     def test_gpu_profile_file_and_cli_override(self):
         with tempfile.TemporaryDirectory() as tmp:
