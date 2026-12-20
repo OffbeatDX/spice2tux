@@ -5,7 +5,7 @@ set -euo pipefail
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
 build_dir=${1:-"${XDG_CACHE_HOME:-$HOME/.cache}/spice2x-linux-plugins"}
-out_dir=${2:-"$script_dir/../../out/record"}
+out_dir=${2:-"$script_dir/../../out/plugins/record"}
 spice_root=${SPICE2X_SRC:-"$script_dir/../../../spice2x.github.io/src/spice2x"}
 jobs=${SPICE_BUILD_JOBS:-$(nproc)}
 cross=${CROSS_PREFIX:-x86_64-w64-mingw32-}

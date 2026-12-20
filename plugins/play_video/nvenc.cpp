@@ -13,23 +13,25 @@
 #include <new>
 
 namespace play_video {
-    bool install_mf_hooks(HMODULE target);
+    bool install_mf_hooks(HMODULE target, bool register_now);
 }
 
 namespace {
     using namespace play_video;
     std::atomic<bool> enabled { false };
 
+    bool env_enabled() {
+        wchar_t val[4] {};
+        return GetEnvironmentVariableW(L"SPICE_IIDX_RECORD", val, 4) == 1 && val[0] == L'1';
+    }
+
     bool recorder_enabled() {
         if (enabled.load(std::memory_order_relaxed)) {
             return true;
         }
-        wchar_t val[4] {};
-        if (GetEnvironmentVariableW(L"SPICE_IIDX_RECORD", val, 4) == 1 && val[0] == L'1') {
-            if (play_video::install_mf_hooks(nullptr)) {
-                enabled.store(true, std::memory_order_release);
-                return true;
-            }
+        if (env_enabled() && play_video::install_mf_hooks(nullptr, true)) {
+            enabled.store(true, std::memory_order_release);
+            return true;
         }
         return false;
     }
@@ -265,9 +267,21 @@ namespace {
 }
 
 extern "C" __declspec(dllexport) void WINAPI SpiceEnableRecorder() {
-    if (play_video::install_mf_hooks(nullptr)) {
+    if (play_video::install_mf_hooks(nullptr, true)) {
         enabled.store(true, std::memory_order_release);
     }
+}
+
+BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(inst);
+        if (env_enabled()) {
+            // Patch bm2dx.dll MF IAT entries before MFStartup/MFTEnumEx run,
+            // deferring MFT registration until outside the loader lock.
+            play_video::install_mf_hooks(nullptr, false);
+        }
+    }
+    return TRUE;
 }
 
 extern "C" __declspec(dllexport) NVENCSTATUS NVENCAPI NvEncodeAPIGetMaxSupportedVersion(uint32_t *v) {

@@ -128,31 +128,34 @@ namespace play_video {
     }
 
     // Install generic Media Foundation hooks into the target module (e.g. bm2dx.dll).
-    bool install_mf_hooks(HMODULE target) {
+    // When register_now is false (e.g. from DllMain under loader lock), only PE
+    // IAT entries are patched and AAC MFT registration is deferred to MFStartup/MFTEnumEx.
+    bool install_mf_hooks(HMODULE target, bool register_now) {
         std::lock_guard<std::mutex> lock(hook_mutex);
-        if (hooks_installed) {
-            return true;
+        if (!hooks_installed) {
+            if (!target) {
+                target = GetModuleHandleW(L"bm2dx.dll");
+            }
+            if (!target) {
+                return false;
+            }
+            // MFCreateMPEG4MediaSink is mandatory for Play Video muxing under Wine.
+            if (!patch_iat(target, "MFCreateMPEG4MediaSink",
+                    reinterpret_cast<void *>(MFCreateMPEG4MediaSink_hook),
+                    reinterpret_cast<void **>(&MFCreateMPEG4MediaSink_orig))) {
+                return false;
+            }
+            patch_iat(target, "MFStartup",
+                reinterpret_cast<void *>(MFStartup_hook),
+                reinterpret_cast<void **>(&MFStartup_orig));
+            patch_iat(target, "MFTEnumEx",
+                reinterpret_cast<void *>(MFTEnumEx_hook),
+                reinterpret_cast<void **>(&MFTEnumEx_orig));
+            hooks_installed = true;
         }
-        if (!target) {
-            target = GetModuleHandleW(L"bm2dx.dll");
+        if (register_now) {
+            ensure_aac_registered();
         }
-        if (!target) {
-            return false;
-        }
-        // MFCreateMPEG4MediaSink is mandatory for Play Video muxing under Wine.
-        if (!patch_iat(target, "MFCreateMPEG4MediaSink",
-                reinterpret_cast<void *>(MFCreateMPEG4MediaSink_hook),
-                reinterpret_cast<void **>(&MFCreateMPEG4MediaSink_orig))) {
-            return false;
-        }
-        patch_iat(target, "MFStartup",
-            reinterpret_cast<void *>(MFStartup_hook),
-            reinterpret_cast<void **>(&MFStartup_orig));
-        patch_iat(target, "MFTEnumEx",
-            reinterpret_cast<void *>(MFTEnumEx_hook),
-            reinterpret_cast<void **>(&MFTEnumEx_orig));
-        ensure_aac_registered();
-        hooks_installed = true;
         return true;
     }
 }
