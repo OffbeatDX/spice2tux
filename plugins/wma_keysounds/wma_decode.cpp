@@ -194,7 +194,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI SpiceDecodeWma(
     *out = nullptr;
     using WrapStream = HRESULT (WINAPI *)(IStream *, IMFByteStream **);
     static const auto wrap = reinterpret_cast<WrapStream>(
-        GetProcAddress(GetModuleHandleW(L"mfplat.dll"), "MFCreateMFByteStreamOnStream"));
+        reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"mfplat.dll"), "MFCreateMFByteStreamOnStream")));
     if (!wrap) {
         return E_NOTIMPL;
     }

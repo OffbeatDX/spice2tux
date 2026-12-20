@@ -192,6 +192,8 @@ namespace spice_pw_asio {
                 timestamp.store(ns, std::memory_order_relaxed);
                 ++sequence;
 
+                std::memset(planar[0][index], 0, block * sizeof(int32_t));
+                std::memset(planar[1][index], 0, block * sizeof(int32_t));
                 if (time_info) {
                     AsioTime info {};
                     getSamplePosition(&info.timeInfo.samplePosition, &info.timeInfo.systemTime);

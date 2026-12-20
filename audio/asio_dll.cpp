@@ -1,5 +1,6 @@
 #include "asio_driver.h"
 
+#include <olectl.h>
 #include <cwchar>
 #include <string>
 

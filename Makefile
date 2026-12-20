@@ -22,9 +22,10 @@ pipewire: $(OUT)/spice2x-pipewire
 $(OUT)/spice2x-pipewire: audio/pipewire_daemon.c audio/pcm_ring.h | $(OUT)
 	$(CC) $(CFLAGS) $(PW_CFLAGS) audio/pipewire_daemon.c $(PW_LIBS) -o $@
 
-asio-dll: $(OUT)/SpicePipeWireASIO.dll
+asio-dll: $(OUT)/plugins/SpicePipeWireASIO.dll
 
-$(OUT)/SpicePipeWireASIO.dll: audio/asio_dll.cpp audio/asio_driver.h audio/pcm_clock.h audio/pcm_ring.h | $(OUT)
+$(OUT)/plugins/SpicePipeWireASIO.dll: audio/asio_dll.cpp audio/asio_driver.h audio/pcm_clock.h audio/pcm_ring.h
+	mkdir -p $(OUT)/plugins
 	$(MINGW_CXX) -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s -Iaudio \
 		audio/asio_dll.cpp -o $@ -luuid -lole32
 

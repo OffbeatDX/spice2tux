@@ -14,6 +14,7 @@ SIZES = {
 ASIO_DEFAULTS = {
     "LDJ": "32",
     "KFC": "64",
+    "M39": "64",
 }
 
 

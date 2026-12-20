@@ -28,7 +28,7 @@ public:
     static void pause(bool full = false) {
         using DelayFn = LONG (NTAPI *)(BOOLEAN, PLARGE_INTEGER);
         static const auto delay = reinterpret_cast<DelayFn>(
-            GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtDelayExecution"));
+            reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtDelayExecution")));
         LARGE_INTEGER interval;
         interval.QuadPart = full ? -5500 : -2000;
         if (delay) {

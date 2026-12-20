@@ -27,7 +27,7 @@ def find_pipewire_daemon(runtime: Path) -> Path | None:
 def find_asio_dll(runtime: Path) -> Path | None:
     candidates = [
         runtime / "plugins/SpicePipeWireASIO.dll",
-        Path(__file__).resolve().parents[2] / "out/SpicePipeWireASIO.dll",
+        Path(__file__).resolve().parents[2] / "out/plugins/SpicePipeWireASIO.dll",
     ]
     for cand in candidates:
         if cand.is_file():
@@ -94,7 +94,7 @@ def run_pipewire_daemon(
                 "--quantum", str(quantum),
                 "--block", str(block),
                 "--rate", str(rate),
-                "--latency-rate", str(rate),
+                "--latency-rate", "48000",
                 "--name", node_name,
                 "--label", label,
             ]
