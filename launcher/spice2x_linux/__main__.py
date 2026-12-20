@@ -31,6 +31,7 @@ Linux options:
   --panel OUTPUT          XRandR output name for secondary touch panel
   --refresh-120           Request 120 Hz on KDE during play (restored on exit)
   --dx-redist DIR         Local directory containing DirectX June 2010 x64 .cab files
+  --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
   --software-recorder     Enable optional standalone x264/FFmpeg nvEncodeAPI64.dll for IIDX
   --gpu-profile MODE      AMDGPU clock policy during play (`auto` or `standard`)
   --guest                 Enable Spice's local guest server (`-ea`) even without `-url`
@@ -47,7 +48,7 @@ VALUE_FLAGS = {
     "--panel", "--dx-redist", "--gpu-profile",
 }
 BOOL_FLAGS = {
-    "--refresh-120", "--software-recorder", "--guest", "--fps",
+    "--refresh-120", "--wine-keysounds", "--software-recorder", "--guest", "--fps",
     "--no-profile", "--check", "--setup", "--help",
 }
 
@@ -97,6 +98,35 @@ def has_configured_server(info: game.GameInfo) -> bool:
     return bool(url) and not url.startswith(("http://localhost", "http://127.0.0.1"))
 
 
+def resolve_gpu_profile(opts: dict, state_dir: Path) -> str:
+    if "gpu-profile" in opts:
+        return opts["gpu-profile"]
+    try:
+        saved = (state_dir / "gpu-profile").read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return "auto"
+    return saved if saved == "standard" else "auto"
+
+
+def strip_orientation_args(args: list[str]) -> list[str]:
+    """Remove orientation flags once the host has already rotated the desktop."""
+    out: list[str] = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg.startswith("-"):
+            k = game.canonical_key(arg)
+            if k == "autoorientation":
+                i += 2 if i + 1 < len(args) and not args[i + 1].startswith("-") else 1
+                continue
+            if k == "adjustorientation":
+                i += 1
+                continue
+        out.append(arg)
+        i += 1
+    return out
+
+
 def build_spice_args(
     user_args: list[str],
     info: game.GameInfo,
@@ -106,6 +136,8 @@ def build_spice_args(
     asio_driver: str | None = None,
     use_wasapi_shared: bool = False,
     guest_fallback: bool = False,
+    host_rotated: bool = False,
+    inject_wma_hook: bool = False,
 ) -> list[str]:
     """Compose Spice2x arguments without clobbering user settings or ea3-config.xml servers."""
     given = info.options.keys()
@@ -121,6 +153,8 @@ def build_spice_args(
     if info.profile and "cfg" not in given:
         add("w")
         add("windowborder", "1")
+        if inject_wma_hook and info.profile == "LDJ":
+            defaults.extend(("-k", "SpiceWMA.dll"))
         if asio_driver:
             if info.profile == "LDJ":
                 add("iidxasio", asio_driver)
@@ -155,7 +189,8 @@ def build_spice_args(
                 add(prefix + "wsubpos", f"{sub.x},{sub.y}")
                 add(prefix + "wsubborderless")
 
-    return defaults + user_args
+    forwarded = strip_orientation_args(user_args) if host_rotated else list(user_args)
+    return defaults + forwarded
 
 
 def _wine_path(p: Path) -> str:
@@ -223,6 +258,10 @@ def build_environment(
             overrides.insert(0, "nvencodeapi64=n,b")
     else:
         env.pop("SPICE_IIDX_RECORD", None)
+
+    plugins_dir = runtime / "plugins"
+    if plugins_dir.is_dir():
+        winepath_parts.append(_wine_path(plugins_dir))
 
     if env.get("WINEPATH"):
         winepath_parts.append(env["WINEPATH"])
@@ -377,6 +416,16 @@ def check_setup(
     else:
         lines.append("Audio             Wine ALSA/PipeWire WASAPI" + ("" if _has_lib("libpipewire-0.3.so.0") else " (libpipewire missing)"))
 
+    if info.profile == "LDJ":
+        wma = runtime / "plugins/SpiceWMA.dll"
+        lines.append(
+            f"IIDX WMA decoder  {wma} (auto -k SpiceWMA.dll)"
+            if wma.is_file() and not opts.get("wine-keysounds")
+            else "IIDX WMA decoder  Wine built-in"
+        )
+    if resolve_gpu_profile(opts, state_dir) == "standard":
+        lines.append("AMDGPU clocks     standard (saved or --gpu-profile)")
+
     if buffers:
         buf_summary = ", ".join(f"{b.label} {b.requested}f" for b in buffers.values())
         lines.append(f"Audio buffers     {buf_summary}")
@@ -495,7 +544,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
         if opts.get("refresh-120"):
             monitors = display.list_monitors() or monitors
 
-        if windowed and opts.get("gpu-profile") == "standard":
+        if windowed and resolve_gpu_profile(opts, state_dir) == "standard":
             try:
                 stack.enter_context(amdgpu.hold_standard_pstate(log))
             except (OSError, AttributeError, RuntimeError) as err:
@@ -513,7 +562,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             else:
                 pw_bin = audio.find_pipewire_daemon(runtime)
                 asio_dll = audio.find_asio_dll(runtime)
-                if pw_bin and asio_dll and (audio_mode == "pipewire" or info.profile in ("LDJ", "KFC")):
+                if pw_bin and asio_dll and (audio_mode == "pipewire" or info.profile in ("LDJ", "KFC", "M39")):
                     if audio.register_asio_dll(wine, boot_env, asio_dll, log):
                         block = (
                             buffers["asio-buffer"].requested
@@ -546,6 +595,14 @@ def run(opts: dict, spice_args: list[str]) -> int:
         if software_recorder and any(p.name.casefold() == "nvencodeapi64.dll" for p in game_dir.iterdir() if p.is_file()):
             software_recorder = False
 
+        inject_wma = (
+            windowed
+            and info.profile == "LDJ"
+            and not opts.get("wine-keysounds")
+            and "audiohookdisable" not in info.options
+            and (runtime / "plugins/SpiceWMA.dll").is_file()
+        )
+
         env = build_environment(
             opts, prefix, log_dir, runtime, info,
             linked_dlls=linked,
@@ -560,6 +617,8 @@ def run(opts: dict, spice_args: list[str]) -> int:
             asio_driver=asio_driver,
             use_wasapi_shared=use_wasapi_shared,
             guest_fallback=bool(opts.get("guest")),
+            host_rotated=host_rotated,
+            inject_wma_hook=inject_wma,
         )
         cmd = [wine, exe_name, *final_args]
         print("Launching:", " ".join(cmd), file=log, flush=True)

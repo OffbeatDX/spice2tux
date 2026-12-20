@@ -139,6 +139,31 @@ class LauncherTests(unittest.TestCase):
             (iface / "driver").unlink()
             self.assertFalse(pcsc.has_pn533_usb_conflict(sys_usb))
 
+    def test_host_rotated_strips_orientation_flags_and_injects_wma_for_ldj(self):
+        info = game.GameInfo("LDJ", "A", "LDJ", Path("/tmp/m"), {"iidxtdj": ""}, "")
+        args = cli.build_spice_args(
+            ["-iidxtdj", "-autoorientation", "1", "-scard"],
+            info,
+            {},
+            asio_driver="Spice2x PipeWire",
+            host_rotated=True,
+            inject_wma_hook=True,
+        )
+        self.assertIn("-k", args)
+        self.assertIn("SpiceWMA.dll", args)
+        self.assertIn("-iidxasio", args)
+        self.assertIn("Spice2x PipeWire", args)
+        self.assertNotIn("-autoorientation", args)
+        self.assertIn("-scard", args)
+
+    def test_gpu_profile_file_and_cli_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            self.assertEqual(cli.resolve_gpu_profile({}, state), "auto")
+            (state / "gpu-profile").write_text("standard\n")
+            self.assertEqual(cli.resolve_gpu_profile({}, state), "standard")
+            self.assertEqual(cli.resolve_gpu_profile({"gpu-profile": "auto"}, state), "auto")
+
 
 if __name__ == "__main__":
     unittest.main()

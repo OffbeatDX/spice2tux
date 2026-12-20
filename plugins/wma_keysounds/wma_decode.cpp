@@ -2,13 +2,20 @@
 // Decodes seekable single-stream ASF/WMAv2 in memory via static FFmpeg into a
 // standard WAV IMFByteStream so Media Foundation reads it without late starts
 // or truncated tails.
+//
+// Works standalone with unmodified spice64.exe via `-k SpiceWMA.dll`: on attach
+// under Wine, patches bm2dx.dll's MFCreateSourceReaderFromByteStream IAT entry.
 #define _WIN32_WINNT 0x0602
 #include <windows.h>
 #include <mfobjects.h>
 #include <shlwapi.h>
 #include <algorithm>
+#include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <vector>
+
+struct IMFSourceReader;
 
 extern "C" {
 #include <libavformat/avformat.h>
@@ -229,4 +236,94 @@ extern "C" __declspec(dllexport) HRESULT WINAPI SpiceDecodeWma(
     } catch (...) {
         return E_OUTOFMEMORY;
     }
+}
+
+namespace {
+    using CreateSourceReaderFn = HRESULT (WINAPI *)(IMFByteStream *, IMFAttributes *, IMFSourceReader **);
+    CreateSourceReaderFn create_reader_orig = nullptr;
+    std::atomic<bool> logged_first { false };
+    std::atomic<bool> logged_fail { false };
+
+    HRESULT WINAPI hooked_create_source_reader(
+            IMFByteStream *source, IMFAttributes *attributes, IMFSourceReader **reader) {
+        IMFByteStream *wave = nullptr;
+        HRESULT conv = SpiceDecodeWma(source, &wave);
+        if (conv == S_OK && wave) {
+            conv = create_reader_orig(wave, attributes, reader);
+            wave->Release();
+            if (SUCCEEDED(conv)) {
+                if (!logged_first.exchange(true)) {
+                    std::fputs("SpiceWMA: decoding WMAv2 keysounds to PCM in memory\n", stderr);
+                }
+                return conv;
+            }
+        }
+        if (FAILED(conv) && !logged_fail.exchange(true)) {
+            std::fprintf(stderr, "SpiceWMA: conversion failed (0x%08lx), falling back to Wine\n",
+                    static_cast<unsigned long>(conv));
+        }
+        return create_reader_orig(source, attributes, reader);
+    }
+
+    bool patch_bm2dx_iat() {
+        const auto ntdll = GetModuleHandleW(L"ntdll.dll");
+        if (!ntdll || !GetProcAddress(ntdll, "wine_get_version")) {
+            return false;
+        }
+        HMODULE game = GetModuleHandleW(L"bm2dx.dll");
+        if (!game) {
+            return false;
+        }
+        auto *base = reinterpret_cast<unsigned char *>(game);
+        const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(base);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE) {
+            return false;
+        }
+        const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS64 *>(base + dos->e_lfanew);
+        if (nt->Signature != IMAGE_NT_SIGNATURE ||
+                nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+            return false;
+        }
+        const auto &dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        if (!dir.VirtualAddress) {
+            return false;
+        }
+        auto *desc = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR *>(base + dir.VirtualAddress);
+        for (; desc->Name; ++desc) {
+            if (!desc->OriginalFirstThunk || !desc->FirstThunk) {
+                continue;
+            }
+            auto *orig_thunk = reinterpret_cast<const IMAGE_THUNK_DATA64 *>(base + desc->OriginalFirstThunk);
+            auto *iat_thunk = reinterpret_cast<IMAGE_THUNK_DATA64 *>(base + desc->FirstThunk);
+            for (; orig_thunk->u1.AddressOfData; ++orig_thunk, ++iat_thunk) {
+                if (IMAGE_SNAP_BY_ORDINAL64(orig_thunk->u1.Ordinal)) {
+                    continue;
+                }
+                const auto *by_name = reinterpret_cast<const IMAGE_IMPORT_BY_NAME *>(
+                    base + orig_thunk->u1.AddressOfData);
+                if (std::strcmp(reinterpret_cast<const char *>(by_name->Name),
+                        "MFCreateSourceReaderFromByteStream") != 0) {
+                    continue;
+                }
+                DWORD old_protect = 0;
+                if (!VirtualProtect(&iat_thunk->u1.Function, sizeof(ULONGLONG), PAGE_READWRITE, &old_protect)) {
+                    return false;
+                }
+                create_reader_orig = reinterpret_cast<CreateSourceReaderFn>(iat_thunk->u1.Function);
+                iat_thunk->u1.Function = reinterpret_cast<ULONGLONG>(hooked_create_source_reader);
+                DWORD dummy = 0;
+                VirtualProtect(&iat_thunk->u1.Function, sizeof(ULONGLONG), old_protect, &dummy);
+                return true;
+            }
+        }
+        return false;
+    }
+}
+
+BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(inst);
+        patch_bm2dx_iat();
+    }
+    return TRUE;
 }
