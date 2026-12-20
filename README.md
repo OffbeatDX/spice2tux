@@ -54,7 +54,7 @@ spice2x-linux --game /path/to/game [your spice2x flags]
 
 ## Useful Options
 
-All standard spice2x flags (`-scard`, `-url`, `-p`, `-ea`, `-autoorientation`, etc.) pass straight through to `spice64.exe`:
+These are `spice2x-linux`'s own Linux options (any standard spice2x flags like `-scard`, `-url`, `-p`, `-ea`, `-autoorientation`, etc. pass straight through to `spice64.exe`):
 
 - `--setup` — Opens a KDialog/Zenity menu to inspect checks and tune PipeWire/ASIO buffer sizes.
 - `--gpu-profile standard|peak|auto` — Holds stable AMDGPU clocks during play (`standard` for lighter titles, `peak` for heavier workloads / recording, `auto` for default dynamic clocks).
