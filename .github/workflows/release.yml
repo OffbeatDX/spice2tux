@@ -110,6 +110,16 @@ jobs:
           cp -a launcher/spice2tux "$stage/launcher/spice2tux"
           find "$stage/launcher/spice2tux" -name '__pycache__' -exec rm -rf {} +
 
+          id="io.github.offbeatdx.spice2tux"
+          rel_date=$(printf '%s' "$VERSION" | awk -F. '{printf "%04d-%02d-%02d", $1, $2, $3}')
+          mkdir -p "$stage/share/metainfo" "$stage/share/icons"
+          install -Dm644 "packaging/linux/$id.desktop" "$stage/share/applications/$id.desktop"
+          sed -E "s|<release version=\"[^\"]+\" date=\"[^\"]+\"/>|<release version=\"$VERSION\" date=\"$rel_date\"/>|" \
+            "packaging/linux/$id.metainfo.xml" > "$stage/share/metainfo/$id.metainfo.xml"
+          chmod 644 "$stage/share/metainfo/$id.metainfo.xml"
+          cp -a packaging/linux/icons/hicolor "$stage/share/icons/hicolor"
+          install -Dm644 assets/spice2tux.svg "$stage/share/icons/hicolor/scalable/apps/$id.svg"
+
           install -m 755 out/spice2tux-pipewire "$stage/runtime/bin/spice2tux-pipewire"
           install -m 644 audio/alsa.conf "$stage/runtime/alsa.conf"
           install -m 755 out/plugins/SpicePipeWireASIO.dll "$stage/runtime/plugins/SpicePipeWireASIO.dll"

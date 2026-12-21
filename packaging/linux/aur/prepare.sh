@@ -3,21 +3,36 @@
 set -euo pipefail
 
 draft=false
-if [[ ${1:-} == --draft ]]; then
-    draft=true
-    shift
-fi
+pkgrel=1
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --draft)
+            draft=true
+            shift
+            ;;
+        --pkgrel)
+            pkgrel=${2:-}
+            shift 2
+            ;;
+        *)
+            break
+            ;;
+    esac
+done
 version=${1:-}
 version=${version#v}
 pattern='^[1-9][0-9]{3}\.([1-9]|1[0-2])\.([1-9]|[12][0-9]|3[01])\.[1-9][0-9]{0,4}$'
-if (( $# != 1 )) || [[ ! $version =~ $pattern ]] || (( ${version##*.} > 65535 )); then
-    echo "Usage: $0 [--draft] [v]YYYY.M.D.count" >&2
+if (( $# != 1 )) || [[ ! $version =~ $pattern ]] || (( ${version##*.} > 65535 )) || [[ ! $pkgrel =~ ^[1-9][0-9]*$ ]]; then
+    echo "Usage: $0 [--draft] [--pkgrel N] [v]YYYY.M.D.count" >&2
     exit 2
 fi
 
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../../.."
 out="$PWD/dist/aur/$version"
+if [[ $pkgrel != 1 ]]; then
+    out="$PWD/dist/aur/$version-$pkgrel"
+fi
 if [[ -e $out ]]; then
     echo "$out already exists. Move it aside before preparing this version again." >&2
     exit 1
@@ -59,7 +74,7 @@ pkg=spice2tux-bin
 mkdir "$work/recipes/$pkg"
 cd "$work/recipes/$pkg"
 cp "$here/$pkg/"{PKGBUILD,LICENSE} .
-sed -i -E "s/^pkgver=.*/pkgver=$version/; s/^pkgrel=.*/pkgrel=1/; /^sha256sums=/s/[a-f0-9]{64}/$archive_hash/" PKGBUILD
+sed -i -E "s/^pkgver=.*/pkgver=$version/; s/^pkgrel=.*/pkgrel=$pkgrel/; /^sha256sums=/s/[a-f0-9]{64}/$archive_hash/" PKGBUILD
 
 makepkg --verifysource
 makepkg --printsrcinfo > .SRCINFO

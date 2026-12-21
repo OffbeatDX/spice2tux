@@ -5,6 +5,7 @@ set -euo pipefail
 cd "${1:-$(dirname "$0")}"
 pkg=spice2tux-bin
 version=$(awk '$1 == "pkgver" {print $3}' "$pkg/.SRCINFO")
+id=io.github.offbeatdx.spice2tux
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -25,8 +26,15 @@ bsdtar -xf "$archive" -C "$work/$pkg" usr
     [[ bin/spice2tux -ef lib/spice2tux/bin/spice2tux ]]
     [[ bin/spice2tux-pipewire -ef lib/spice2tux/runtime/bin/spice2tux-pipewire ]]
 
-    desktop-file-validate share/applications/spice2tux.desktop
-    test -s share/icons/hicolor/scalable/apps/spice2tux.svg
+    desktop-file-validate "share/applications/$id.desktop"
+    appstreamcli validate --no-net "share/metainfo/$id.metainfo.xml"
+    grep -Fq "<release version=\"$version\"" "share/metainfo/$id.metainfo.xml"
+    test -s "share/icons/hicolor/scalable/apps/$id.svg"
+    [[ share/icons/hicolor/scalable/apps/spice2tux.svg -ef "share/icons/hicolor/scalable/apps/$id.svg" ]]
+    for size in 16 22 24 32 48 64 128 256 512; do
+        test -s "share/icons/hicolor/${size}x${size}/apps/$id.png"
+        [[ "share/icons/hicolor/${size}x${size}/apps/spice2tux.png" -ef "share/icons/hicolor/${size}x${size}/apps/$id.png" ]]
+    done
     test -s lib/spice2tux/assets/spice2tux.svg
     test -s lib/spice2tux/runtime/alsa.conf
     for dll in SpicePipeWireASIO.dll dsdmo.dll SpiceWMA.dll record/nvEncodeAPI64.dll; do

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.offbeatdx.spice2tux</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <url type="homepage">https://github.com/OffbeatDX/spice2tux</url>
+  <name>Spice2Tux</name>
+  <summary>Run Spice2x arcade games on Linux</summary>
+  <developer id="io.github.offbeatdx">
+    <name>Offbeat</name>
+  </developer>
+  <description>
+    <p>
+      Companion Linux launcher and Wine/PipeWire runtime manager for unmodified upstream
+      Spice2x. Keeps DXVK, DirectX June 2010 libraries, Wine prefixes, and plugins outside
+      your game directories so Windows and Linux can share the same folders cleanly.
+    </p>
+    <ul>
+      <li>Desktop launcher for managing saved games, settings, SpiceCfg, and shortcuts</li>
+      <li>Built-in low-latency PipeWire ASIO bridge for ASIO and exclusive-WASAPI games</li>
+      <li>Drop-in DirectSound FX (dsdmo.dll), WMAv2 keysound decoding, and optional software recording</li>
+      <li>Automatic 120 Hz display sync and portrait rotation across KDE, Hyprland, wlroots, GNOME, and X11</li>
+      <li>Per-game desktop menu entries and Steam shortcut integration</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.offbeatdx.spice2tux.desktop</launchable>
+  <icon type="stock">io.github.offbeatdx.spice2tux</icon>
+  <categories>
+    <category>Game</category>
+  </categories>
+  <provides>
+    <binary>spice2tux</binary>
+    <binary>spice2tux-pipewire</binary>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="2026.12.21.3" date="2026-12-21"/>
+  </releases>
+</component>
