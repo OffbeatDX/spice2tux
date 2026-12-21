@@ -35,7 +35,7 @@ Install these once through your distro's package manager:
    *(If you have Steam installed, DirectX June 2010 DLLs are detected automatically. Otherwise pass `--dx-redist DIR` once.)*
 
 ### 3. Add `spice64.exe` and play
-Put official `spice64.exe` (and `spicecfg.exe`) into your game folder just like on Windows, verify your setup, and launch:
+Download official **[spice2x `26-12-21` or newer](https://github.com/spice2x/spice2x.github.io/releases)** and put `spice64.exe` (and `spicecfg.exe`) into your game folder just like on Windows, verify your setup, and launch:
 
 ```bash
 # Check that Wine, Vulkan, DXVK, PipeWire, and your card reader are detected
@@ -47,8 +47,6 @@ spice2x-linux --game /path/to/game -- -cfg
 # Launch (pass any normal spice2x flags after your Linux options)
 spice2x-linux --game /path/to/game [your spice2x flags]
 ```
-
-> **Note:** For dynamic `-scard`, Wine HID buttons 11+, and windowed subscreen/touch improvements under Wine, use a `spice64.exe` build with the companion Wine compatibility patches (upstream PRs in progress).
 
 ---
 
