@@ -4,13 +4,12 @@ import ctypes
 import fcntl
 import os
 from pathlib import Path
-import re
 import shutil
 import signal
 import subprocess as sp
 import sys
 
-from . import amdgpu, audio, config, directx, display, game, gui, pcsc
+from . import amdgpu, audio, config, directx, display, game, gui, pcsc, runtime_setup
 
 HELP = """spice2x-linux [Linux options] [--] [Spice2x arguments...]
 
@@ -25,7 +24,7 @@ Linux options:
   --save-config           Save options and Spice2x arguments (continues with --check or --setup)
   --exe NAME              Spice executable in game folder (default: spice64.exe)
   --runtime DIR           Linux runtime directory for DXVK/stubs/plugins
-  --wine EXE              Wine executable (default: $SPICE2X_WINE or `wine`)
+  --wine EXE              Wine executable (default: $SPICE2X_WINE or auto-detect)
   --wine-prefix DIR       Wine prefix (default: $WINEPREFIX or per-game prefix)
   --controller-mode MODE  Save WineBus `Map Controllers` (`raw` or `mapped`) in prefix
   --audio MODE            `auto` (PipeWire ASIO if built, else WASAPI), `pipewire`, `wineasio`, or `wasapi`
@@ -36,6 +35,8 @@ Linux options:
   --refresh-120           Switch primary monitor to 120 Hz on KDE during play (default for 120 Hz games)
   --keep-refresh          Keep the desktop refresh rate instead of switching to 120 Hz
   --dx-redist DIR         Local directory containing DirectX June 2010 x64 .cab files
+  --install-dxvk          Download the latest DXVK x64 d3d9.dll into the runtime and exit
+  --install-directx       Download and verify DirectX June 2010 x64 libraries and exit
   --wine-effects          Use Wine's built-in dsdmo.dll instead of spice2x-linux's dsdmo.dll
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
   --software-recorder     Enable optional standalone x264/FFmpeg nvEncodeAPI64.dll for IIDX
@@ -57,7 +58,7 @@ VALUE_FLAGS = {
 BOOL_FLAGS = {
     "--save-config", "--list-games", "--add-game",
     "--refresh-120", "--keep-refresh", "--wine-effects", "--wine-keysounds",
-    "--software-recorder", "--guest", "--fps",
+    "--software-recorder", "--guest", "--fps", "--install-dxvk", "--install-directx",
     "--no-profile", "--check", "--setup", "--version", "--help",
 }
 
@@ -382,13 +383,7 @@ def _has_lib(name: str) -> bool:
 
 
 def _wine_version(wine_exe: str) -> str:
-    try:
-        res = sp.run([wine_exe, "--version"], capture_output=True, text=True, timeout=5)
-        if res.returncode == 0 and res.stdout.strip():
-            return res.stdout.strip().splitlines()[0]
-    except (OSError, sp.SubprocessError):
-        pass
-    return ""
+    return runtime_setup.wine_version(wine_exe)
 
 
 def check_setup(
@@ -425,20 +420,19 @@ def check_setup(
     else:
         ver = _wine_version(wine_exe)
         lines.append(f"Wine              {wine_exe} ({ver})")
-        m = re.match(r"wine-(\d+)\.(\d+)", ver)
-        if m and tuple(map(int, m.groups())) < (10, 1):
+        version = runtime_setup.parse_wine_version(ver)
+        if version and version < (10, 1):
             notes.append("DXVK 3 requires Wine 10.1 or later.")
 
     if not _has_lib("libvulkan.so.1"):
         errors.append("Install the 64-bit Vulkan loader and your GPU Vulkan driver.")
+    dxvk, source = runtime_setup.find_dxvk_d3d9(game_dir, runtime)
+    if dxvk:
+        lines.append(f"DXVK              {dxvk} ({source})")
+    elif (game_dir / "d3d9.dll").exists():
+        notes.append("Game d3d9.dll is not a valid x64 DLL and blocks DXVK overrides from --install-dxvk.")
     else:
-        dxvk = runtime / "dxvk/d3d9.dll"
-        if dxvk.is_file():
-            lines.append(f"DXVK              {dxvk} (prefix-linked, game folder untouched)")
-        elif (game_dir / "d3d9.dll").is_file():
-            lines.append(f"DXVK              {game_dir / 'd3d9.dll'} (game folder)")
-        else:
-            notes.append(f"No d3d9.dll DXVK found in {dxvk} or game folder; WineD3D will be used.")
+        notes.append("No DXVK d3d9.dll found. WineD3D will be used. Run --install-dxvk to install DXVK.")
 
     if monitors:
         desc = ", ".join(
@@ -485,7 +479,8 @@ def check_setup(
         dx_found = directx.available(game_dir, runtime / "directx", opts.get("dx-redist"))
         missing = [f"{lib}.dll" for lib in directx.LIBS if lib not in dx_found]
         if missing:
-            notes.append("Optional DirectX June 2010 missing for Live2D/shaders: " + ", ".join(missing))
+            notes.append("Optional DirectX June 2010 missing for Live2D/shaders: " + ", ".join(missing)
+                         + ". Run --install-directx to install.")
         else:
             lines.append("DirectX Jun2010   available")
 
@@ -539,6 +534,22 @@ def run(opts: dict, spice_args: list[str]) -> int:
         entry = config.find_registered_game(opts["game"])
         if entry:
             game_dir = Path(entry.path).resolve()
+    if opts.get("install-dxvk") or opts.get("install-directx"):
+        runtime = Path(opts["runtime"]).expanduser().resolve() if opts.get("runtime") else config.runtime_dir()
+        exe_name = opts.get("exe") or "spice64.exe"
+        if opts.get("game") or (game_dir / exe_name).is_file():
+            for component in ("dxvk", "directx"):
+                if opts.get(f"install-{component}") and (runtime / component).resolve().is_relative_to(game_dir):
+                    raise RuntimeError("Choose a --runtime outside the game folder.")
+        if opts.get("install-dxvk"):
+            print("Downloading DXVK...", flush=True)
+            dll, tag = runtime_setup.install_dxvk(runtime)
+            print(f"Installed DXVK {tag} at {dll}")
+        if opts.get("install-directx"):
+            print("Downloading and verifying DirectX June 2010...", flush=True)
+            installed = runtime_setup.install_directx(runtime)
+            print("Installed DirectX June 2010 libraries:", ", ".join(map(str, installed.values())))
+        return 0
     registering = opts.get("add-game") or opts.get("save-config")
     if registering and not game_dir.is_dir():
         raise RuntimeError(f"Game directory not found: {game_dir}")
@@ -558,7 +569,6 @@ def run(opts: dict, spice_args: list[str]) -> int:
 
     info = game.resolve_game(game_dir, prefix, spice_args, use_profiles=not opts.get("no-profile"))
     buffers = config.buffer_prefs(state_dir, info.profile, opts)
-
     if opts.get("save-config"):
         for key in vars(saved):
             flag = key.replace("_", "-")
@@ -583,7 +593,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             except OSError as err:
                 print(f"Could not update saved games: {err}", file=sys.stderr)
 
-    wine = os.path.expanduser(opts.get("wine") or os.environ.get("SPICE2X_WINE") or "wine")
+    wine, _ = runtime_setup.select_wine(opts.get("wine") or os.environ.get("SPICE2X_WINE"), runtime)
     monitors = display.list_monitors()
 
     if opts.get("check") or opts.get("setup"):
@@ -634,8 +644,9 @@ def run(opts: dict, spice_args: list[str]) -> int:
 
         # Collect Linux-only DLL overlays strictly inside prefix/runtime (never touch game_dir).
         prefix_dlls: dict[str, Path] = {}
-        if not (game_dir / "d3d9.dll").is_file() and (runtime / "dxvk/d3d9.dll").is_file():
-            prefix_dlls["d3d9"] = runtime / "dxvk/d3d9.dll"
+        dxvk, _ = runtime_setup.find_dxvk_d3d9(game_dir, runtime)
+        if dxvk and not (game_dir / "d3d9.dll").exists():
+            prefix_dlls["d3d9"] = dxvk
         if not opts.get("wine-effects") and (runtime / "plugins/dsdmo.dll").is_file():
             prefix_dlls["dsdmo"] = runtime / "plugins/dsdmo.dll"
         if info.model in ("LDJ", "KFC"):
