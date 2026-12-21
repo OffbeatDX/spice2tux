@@ -159,11 +159,12 @@ def build_spice_args(
     # PipeWire daemon lifetime, display restoration, and launch locks.
     add("runas", "user")
 
+    if "cfg" not in given and inject_wma_hook and info.model == "LDJ":
+        defaults.extend(("-k", "SpiceWMA.dll"))
+
     if info.profile and "cfg" not in given:
         add("w")
         add("windowborder", "1")
-        if inject_wma_hook and info.profile == "LDJ":
-            defaults.extend(("-k", "SpiceWMA.dll"))
         if asio_driver:
             if info.profile == "LDJ":
                 add("iidxasio", asio_driver)
@@ -278,7 +279,7 @@ def build_environment(
         winepath_parts.append(env["WINEPATH"])
 
     stubs = runtime / "stubs64"
-    if info.profile in ("LDJ", "KFC") and stubs.is_dir():
+    if info.model in ("LDJ", "KFC") and stubs.is_dir():
         winepath_parts.append(_wine_path(stubs))
 
     if winepath_parts:
@@ -427,14 +428,14 @@ def check_setup(
     else:
         lines.append("Audio             Wine ALSA/PipeWire WASAPI" + ("" if _has_lib("libpipewire-0.3.so.0") else " (libpipewire missing)"))
 
-    if info.profile in ("LDJ", "KFC"):
+    if info.model in ("LDJ", "KFC"):
         dsdmo = runtime / "plugins/dsdmo.dll"
         lines.append(
             f"DirectSound FX    {dsdmo} (prefix-linked)"
             if dsdmo.is_file() and not opts.get("wine-effects")
             else "DirectSound FX    Wine built-in"
         )
-    if info.profile == "LDJ":
+    if info.model == "LDJ":
         wma = runtime / "plugins/SpiceWMA.dll"
         lines.append(
             f"IIDX WMA decoder  {wma} (auto -k SpiceWMA.dll)"
@@ -548,8 +549,9 @@ def run(opts: dict, spice_args: list[str]) -> int:
         boot_env["WINEPREFIX"] = str(prefix)
         boot_env.setdefault("WINEDEBUG", "-all")
         boot_env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d;mscoree,mshtml="
-        prepare_prefix(wine, boot_env, prefix, default_prefix, info.profile, game_dir,
-                       opts.get("controller-mode"), log)
+        prepare_prefix(wine, boot_env, prefix, default_prefix,
+                       info.profile or (info.model if info.model in game.GAMES else None),
+                       game_dir, opts.get("controller-mode"), log)
 
         # Collect Linux-only DLL overlays strictly inside prefix/runtime (never touch game_dir).
         prefix_dlls: dict[str, Path] = {}
@@ -557,7 +559,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             prefix_dlls["d3d9"] = runtime / "dxvk/d3d9.dll"
         if not opts.get("wine-effects") and (runtime / "plugins/dsdmo.dll").is_file():
             prefix_dlls["dsdmo"] = runtime / "plugins/dsdmo.dll"
-        if info.profile in ("LDJ", "KFC"):
+        if info.model in ("LDJ", "KFC"):
             dx = directx.prepare(game_dir, runtime / "directx", opts.get("dx-redist"), log)
             for lib_name, dll_path in dx.items():
                 if dll_path.parent != game_dir:
@@ -628,13 +630,13 @@ def run(opts: dict, spice_args: list[str]) -> int:
                 if asio_driver is None:
                     use_wasapi_shared = True
 
-        software_recorder = bool(opts.get("software-recorder")) and info.profile == "LDJ" and "iidxnorec" not in info.options
+        software_recorder = bool(opts.get("software-recorder")) and info.model == "LDJ" and "iidxnorec" not in info.options
         if software_recorder and any(p.name.casefold() == "nvencodeapi64.dll" for p in game_dir.iterdir() if p.is_file()):
             software_recorder = False
 
         inject_wma = (
-            windowed
-            and info.profile == "LDJ"
+            "cfg" not in info.options
+            and info.model == "LDJ"
             and not opts.get("wine-keysounds")
             and "audiohookdisable" not in info.options
             and (runtime / "plugins/SpiceWMA.dll").is_file()
