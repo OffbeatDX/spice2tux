@@ -43,7 +43,7 @@ def show_menu(game_name: str, report: str, ok: bool, buffers: dict) -> str | Non
         print("\nInstall KDialog or Zenity for the interactive menu, or launch via CLI.")
         return None
 
-    title = f"Spice2x Linux  ·  {game_name}"
+    title = f"Spice2Tux  ·  {game_name}"
     while True:
         choices = [("play", "Start game"), ("config", "Configure controls and options (-cfg)")]
         for key, pref in buffers.items():

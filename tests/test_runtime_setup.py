@@ -11,8 +11,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from spice2x_linux import __main__ as cli
-from spice2x_linux import directx, game, runtime_setup as setup
+from spice2tux import __main__ as cli
+from spice2tux import directx, game, runtime_setup as setup
 
 
 def pe(machine=0x8664):
@@ -56,8 +56,8 @@ class WineTests(RuntimeTest):
         write(self.steam / "steamapps/libraryfolders.vdf", f'"path"  "{library}"'.encode())
         opt = self.home / "opt"
         expected = {
-            self.runtime / "wine/bin/wine": "spice2x-linux runtime",
-            self.runtime / "wine/custom/bin/wine": "spice2x-linux runtime",
+            self.runtime / "wine/bin/wine": "spice2tux runtime",
+            self.runtime / "wine/custom/bin/wine": "spice2tux runtime",
             self.home / "bin/wine": "system PATH",
             opt / "wine-devel/bin/wine": "WineHQ",
             self.steam / "steamapps/common/Proton 10/files/bin/wine": "Steam Proton",
@@ -182,7 +182,7 @@ class DxvkInstallTests(RuntimeTest):
         self.assertEqual(path.read_bytes(), pe())
         self.assertEqual(self.urlopen.call_args.args[0].full_url, self.url)
         for call in self.urlopen.call_args_list:
-            self.assertEqual(call.args[0].get_header("User-agent"), "spice2x-linux")
+            self.assertEqual(call.args[0].get_header("User-agent"), "spice2tux")
             self.assertEqual(call.kwargs["timeout"], 7)
 
     def test_reject_unsafe_or_invalid_dll_without_replacing_existing_copy(self):

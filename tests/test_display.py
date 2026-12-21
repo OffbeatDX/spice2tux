@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from spice2x_linux import display
+from spice2tux import display
 
 
 LANDSCAPE = {"DP-1": display.Monitor(1920, 1080, 0, 0, 59.94)}

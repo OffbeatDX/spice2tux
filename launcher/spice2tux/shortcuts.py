@@ -52,7 +52,7 @@ def _desktop_paths(game_dir: Path, name: str, applications_dir: Path | None) -> 
     if applications_dir is None:
         data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
         applications_dir = data_home / "applications"
-    filename = f"spice2x-linux-{slugify(name, game_dir)}.desktop"
+    filename = f"spice2tux-{slugify(name, game_dir)}.desktop"
     return applications_dir / filename, Path.home() / "Desktop" / filename
 
 
@@ -72,7 +72,7 @@ def create_desktop_shortcut(
 Type=Application
 Name={_desktop_value(display_name)} (Spice2x)
 Exec={desktop_exec_quote(base + (extra_args or []))}
-Icon=spice2x-linux
+Icon=spice2tux
 Categories=Game;
 Terminal=false
 StartupNotify=true
@@ -206,8 +206,8 @@ def _matches_game(entry: dict, game_dir: Path, exe: str) -> bool:
     fields = {key.lower(): value for key, value in entry.items()}
     tags = fields.get("tags", {})
     launcher = fields.get("exe", "")
-    tagged = isinstance(tags, dict) and "spice2x-linux" in tags.values()
-    if not tagged and launcher != exe and Path(str(launcher).strip('"')).name != "spice2x-linux":
+    tagged = isinstance(tags, dict) and "spice2tux" in tags.values()
+    if not tagged and launcher != exe and Path(str(launcher).strip('"')).name != "spice2tux":
         return False
 
     options = fields.get("launchoptions", "")
@@ -257,8 +257,8 @@ def _update_steam_entry(entries: dict, game_dir: Path, fields: dict) -> None:
     tags = entry.setdefault(keys.get("tags", "tags"), {})
     if not isinstance(tags, dict):
         raise ValueError("Invalid tags map in Steam shortcut")
-    if "spice2x-linux" not in tags.values():
-        tags[_next_key(tags)] = "spice2x-linux"
+    if "spice2tux" not in tags.values():
+        tags[_next_key(tags)] = "spice2tux"
 
 
 def add_to_steam(

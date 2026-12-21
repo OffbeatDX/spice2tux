@@ -104,7 +104,7 @@ static void on_state_changed(void *data, enum pw_stream_state old,
         fflush(stdout);
     }
     if (state == PW_STREAM_STATE_ERROR) {
-        fprintf(stderr, "spice2x-pipewire: %s\n", error ? error : "stream error");
+        fprintf(stderr, "spice2tux-pipewire: %s\n", error ? error : "stream error");
         pw_main_loop_quit(p->loop);
     }
 }
@@ -131,7 +131,7 @@ static uint32_t parse_u32(const char *text) {
 
 static void usage(void) {
     fputs(
-        "Usage: spice2x-pipewire --fd FD [options]\n"
+        "Usage: spice2tux-pipewire --fd FD [options]\n"
         "  --fd FD              Inherited ring buffer file descriptor (>= 3)\n"
         "  --quantum N          PipeWire quantum request (16..1024 power of 2, default 32)\n"
         "  --block N            Producer block size (32..1024 power of 2, default 64)\n"
@@ -193,14 +193,14 @@ int main(int argc, char **argv) {
 
     struct stat st;
     if (fstat(fd, &st) != 0 || st.st_size < (off_t)sizeof(struct pcm_ring)) {
-        fprintf(stderr, "spice2x-pipewire: invalid ring file descriptor %d\n", fd);
+        fprintf(stderr, "spice2tux-pipewire: invalid ring file descriptor %d\n", fd);
         return 1;
     }
 
     struct pcm_ring *r = mmap(NULL, sizeof(*r), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);
     if (r == MAP_FAILED) {
-        perror("spice2x-pipewire: mmap");
+        perror("spice2tux-pipewire: mmap");
         return 1;
     }
 
@@ -275,7 +275,7 @@ int main(int argc, char **argv) {
     pw_stream_destroy(p.stream);
     pw_main_loop_destroy(p.loop);
     pw_deinit();
-    fprintf(stderr, "spice2x-pipewire: %u callbacks, %u peak request, %u underruns (%u frames missing)\n",
+    fprintf(stderr, "spice2tux-pipewire: %u callbacks, %u peak request, %u underruns (%u frames missing)\n",
             pcm_load(&r->callbacks), pcm_load(&r->peak_request),
             pcm_load(&r->underruns), pcm_load(&r->missing));
     munmap(r, sizeof(*r));

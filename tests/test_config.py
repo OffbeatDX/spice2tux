@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from spice2x_linux import __main__ as cli
-from spice2x_linux import config
+from spice2tux import __main__ as cli
+from spice2tux import config
 
 
 class GameTestCase(unittest.TestCase):
@@ -20,7 +20,7 @@ class GameTestCase(unittest.TestCase):
         self.game = self.root / "Game Folder"
         self.game.mkdir()
         env = mock.patch.dict(os.environ, {
-            "XDG_DATA_HOME": str(self.root / "data"), "WINEPREFIX": "", "SPICE2X_LINUX_RUNTIME": "",
+            "XDG_DATA_HOME": str(self.root / "data"), "WINEPREFIX": "", "SPICE2TUX_RUNTIME": "",
         })
         env.start()
         self.addCleanup(env.stop)

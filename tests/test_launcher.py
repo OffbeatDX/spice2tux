@@ -1,4 +1,4 @@
-"""Unit tests verifying improved spice2x-linux launcher behavior and bug fixes."""
+"""Unit tests verifying improved spice2tux launcher behavior and bug fixes."""
 import io
 import os
 from pathlib import Path
@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from spice2x_linux import __main__ as cli
-from spice2x_linux import config, display, game, pcsc
+from spice2tux import __main__ as cli
+from spice2tux import config, display, game, pcsc
 
 
 class LauncherTests(unittest.TestCase):

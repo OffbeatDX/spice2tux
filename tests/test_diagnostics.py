@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-from spice2x_linux import __main__ as cli
-from spice2x_linux import diagnostics, directx, game, pcsc
+from spice2tux import __main__ as cli
+from spice2tux import diagnostics, directx, game, pcsc
 
 
 class DistroTests(unittest.TestCase):
@@ -363,7 +363,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             self.assertEqual(cli.entrypoint(["--audio", "invalid"]), 1)
             dialog.assert_called_once()
             _, message = dialog.call_args.args
-            self.assertTrue(message.startswith("spice2x-linux: "))
+            self.assertTrue(message.startswith("spice2tux: "))
             self.assertIn("--audio expects", message)
 
 

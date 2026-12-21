@@ -4,7 +4,7 @@
 # - Tag push (`v2026.12.21.1`): validates the release number, builds & tests on
 #   ubuntu-24.04, uploads artifacts, ensures the shared `third-party-sources`
 #   release has matching FFmpeg/x264 tarballs (GPLv3 §6), and creates/updates a
-#   clean 2-file DRAFT GitHub Release (`spice2x-linux 2026.12.21.1`).
+#   clean 2-file DRAFT GitHub Release (`spice2tux 2026.12.21.1`).
 # - Manual run (Actions > Release > Run workflow): builds and uploads workflow
 #   artifacts without creating a GitHub Release; empty input uses today's UTC .1.
 name: Release
@@ -89,7 +89,7 @@ jobs:
       - name: Cache static FFmpeg & x264 builds
         uses: actions/cache@v4
         with:
-          path: ~/.cache/spice2x-linux-plugins
+          path: ~/.cache/spice2tux-plugins
           key: plugins-ubuntu24-${{ hashFiles('plugins/wma_keysounds/build.sh', 'plugins/play_video/build.sh') }}
 
       - name: Build binaries, Wine DLLs, and run tests
@@ -99,18 +99,18 @@ jobs:
         env:
           VERSION: ${{ needs.number.outputs.expected }}
         run: |
-          pkg="spice2x-linux-${VERSION}-linux-x86_64"
+          pkg="spice2tux-${VERSION}-linux-x86_64"
           stage="dist/${pkg}"
           mkdir -p "$stage/bin" "$stage/launcher" "$stage/runtime/bin" "$stage/runtime/plugins/record"
 
           printf '%s\n' "$VERSION" > "$stage/VERSION"
           install -m 755 install.sh "$stage/install.sh"
-          install -m 755 bin/spice2x-linux "$stage/bin/spice2x-linux"
-          install -Dm644 assets/spice2x-linux.svg "$stage/assets/spice2x-linux.svg"
-          cp -a launcher/spice2x_linux "$stage/launcher/spice2x_linux"
-          find "$stage/launcher/spice2x_linux" -name '__pycache__' -exec rm -rf {} +
+          install -m 755 bin/spice2tux "$stage/bin/spice2tux"
+          install -Dm644 assets/spice2tux.svg "$stage/assets/spice2tux.svg"
+          cp -a launcher/spice2tux "$stage/launcher/spice2tux"
+          find "$stage/launcher/spice2tux" -name '__pycache__' -exec rm -rf {} +
 
-          install -m 755 out/spice2x-pipewire "$stage/runtime/bin/spice2x-pipewire"
+          install -m 755 out/spice2tux-pipewire "$stage/runtime/bin/spice2tux-pipewire"
           install -m 644 audio/alsa.conf "$stage/runtime/alsa.conf"
           install -m 755 out/plugins/SpicePipeWireASIO.dll "$stage/runtime/plugins/SpicePipeWireASIO.dll"
           install -m 755 out/plugins/dsdmo.dll "$stage/runtime/plugins/dsdmo.dll"
@@ -121,13 +121,13 @@ jobs:
 
           # Verify staged release installs cleanly and reports exact VERSION
           tmp=$(mktemp -d)
-          XDG_DATA_HOME="$tmp/share" SPICE2X_LINUX_BIN_DIR="$tmp/bin" bash "$stage/install.sh"
-          test -s "$tmp/share/applications/spice2x-linux.desktop"
-          test -s "$tmp/share/icons/hicolor/scalable/apps/spice2x-linux.svg"
-          test -s "$tmp/share/spice2x-linux/assets/spice2x-linux.svg"
-          got=$("$tmp/bin/spice2x-linux" --version)
-          if [ "$got" != "spice2x-linux $VERSION" ]; then
-            echo "::error::expected version 'spice2x-linux $VERSION', got '$got'"; exit 1
+          XDG_DATA_HOME="$tmp/share" SPICE2TUX_BIN_DIR="$tmp/bin" bash "$stage/install.sh"
+          test -s "$tmp/share/applications/spice2tux.desktop"
+          test -s "$tmp/share/icons/hicolor/scalable/apps/spice2tux.svg"
+          test -s "$tmp/share/spice2tux/assets/spice2tux.svg"
+          got=$("$tmp/bin/spice2tux" --version)
+          if [ "$got" != "spice2tux $VERSION" ]; then
+            echo "::error::expected version 'spice2tux $VERSION', got '$got'"; exit 1
           fi
           rm -rf "$tmp"
 
@@ -139,13 +139,13 @@ jobs:
           mkdir -p packages third-party-sources
           tar -C dist -czf "packages/${pkg}.tar.gz" "$pkg"
 
-          cp ~/.cache/spice2x-linux-plugins/packages/ffmpeg-*.tar.xz third-party-sources/
-          cp ~/.cache/spice2x-linux-plugins/packages/x264_*.orig.tar.xz third-party-sources/
+          cp ~/.cache/spice2tux-plugins/packages/ffmpeg-*.tar.xz third-party-sources/
+          cp ~/.cache/spice2tux-plugins/packages/x264_*.orig.tar.xz third-party-sources/
 
       - name: Upload release package artifact
         uses: actions/upload-artifact@v4
         with:
-          name: spice2x-linux-${{ needs.number.outputs.expected }}
+          name: spice2tux-${{ needs.number.outputs.expected }}
           path: packages/*
           if-no-files-found: error
 
@@ -168,7 +168,7 @@ jobs:
       - name: Download release package
         uses: actions/download-artifact@v4
         with:
-          name: spice2x-linux-${{ needs.number.outputs.expected }}
+          name: spice2tux-${{ needs.number.outputs.expected }}
           path: packages
 
       - name: Download third-party source archives
@@ -212,7 +212,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ needs.number.outputs.expected }}
         run: |
-          pkg="spice2x-linux-${VERSION}-linux-x86_64.tar.gz"
+          pkg="spice2tux-${VERSION}-linux-x86_64.tar.gz"
           [ -f "$pkg" ] || { echo "::error::$pkg is missing"; exit 1; }
           sha256sum "$pkg" > SHA256SUMS.txt
           files=("$pkg" SHA256SUMS.txt)
@@ -226,8 +226,8 @@ jobs:
             echo "Updated draft release $TAG."
           else
             gh release create "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
-              --draft --verify-tag --title "spice2x-linux $VERSION" \
+              --draft --verify-tag --title "spice2tux $VERSION" \
               --notes "$notes" --generate-notes
             echo "Draft release $TAG created: publish it from the repository's Releases page."
           fi
-          echo "Draft release: spice2x-linux $VERSION ($TAG), not yet public." >> "$GITHUB_STEP_SUMMARY"
+          echo "Draft release: spice2tux $VERSION ($TAG), not yet public." >> "$GITHUB_STEP_SUMMARY"

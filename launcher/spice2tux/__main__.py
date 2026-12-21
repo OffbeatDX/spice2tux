@@ -1,4 +1,4 @@
-"""CLI entry point for spice2x-linux: wraps stock upstream spice64.exe without touching the game folder."""
+"""CLI entry point for spice2tux: wraps stock upstream spice64.exe without touching the game folder."""
 import contextlib
 import ctypes
 import fcntl
@@ -11,7 +11,7 @@ import sys
 
 from . import amdgpu, audio, config, diagnostics, directx, display, game, gui, pcsc, runtime_setup, shortcuts
 
-HELP = """spice2x-linux [Linux options] [--] [Spice2x arguments...]
+HELP = """spice2tux [Linux options] [--] [Spice2x arguments...]
 
 Runs stock upstream spice64.exe (or spice.exe) under Wine while keeping all
 Linux-specific DLLs (DXVK, DirectX June 2010, stubs, optional plugins) in a
@@ -37,7 +37,7 @@ Linux options:
   --dx-redist DIR         Local directory containing DirectX June 2010 x64 .cab files
   --install-dxvk          Download the latest DXVK x64 d3d9.dll into the runtime and exit
   --install-directx       Download and verify DirectX June 2010 x64 libraries and exit
-  --wine-effects          Use Wine's built-in dsdmo.dll instead of spice2x-linux's dsdmo.dll
+  --wine-effects          Use Wine's built-in dsdmo.dll instead of spice2tux's dsdmo.dll
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
   --software-recorder     Enable optional standalone x264/FFmpeg nvEncodeAPI64.dll for IIDX
   --gpu-profile MODE      AMDGPU clock policy during play (`auto`, `standard`, or `peak`)
@@ -520,7 +520,7 @@ def check_setup(
         if distro.family == "void" and not sc.socket_present:
             notes.append("On Void, enable the pcscd service with runit.")
         else:
-            notes.append("Run spice2x-linux --fix-card-reader to configure PC/SC for -scard.")
+            notes.append("Run spice2tux --fix-card-reader to configure PC/SC for -scard.")
 
     if info.ea3_service_url:
         lines.append(f"EA3 service URL   configured in prop/ (not overridden unless --guest or -url)")
@@ -549,7 +549,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
         print(HELP, end="")
         return 0
     if opts.get("version"):
-        print(f"spice2x-linux {app_version()}")
+        print(f"spice2tux {app_version()}")
         return 0
     if opts.get("list-games"):
         entries = config.load_registry()
@@ -609,7 +609,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
 
     info = game.resolve_game(game_dir, prefix, spice_args, use_profiles=not opts.get("no-profile"))
     if opts.get("create-shortcut") or opts.get("add-to-steam"):
-        launcher = Path(__file__).resolve().parents[2] / "bin/spice2x-linux"
+        launcher = Path(__file__).resolve().parents[2] / "bin/spice2tux"
         name = info.display_name if info.model else game_dir.name
         extra_args = ["--", *spice_args] if spice_args else []
         if opts.get("create-shortcut"):
@@ -822,7 +822,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
     if rc:
         message = f"Spice2x exited with status {rc}."
         print(f"{message} See {log_dir / 'launcher.log'}", file=sys.stderr)
-        diagnostics.show_error_dialog("Spice2x Linux", message, log_dir / "launcher.log")
+        diagnostics.show_error_dialog("Spice2Tux", message, log_dir / "launcher.log")
     return rc if rc >= 0 else 128 - rc
 
 
@@ -848,9 +848,9 @@ def entrypoint(argv: list[str] | None = None) -> int:
     try:
         return main(argv)
     except (OSError, ValueError, RuntimeError, sp.SubprocessError) as err:
-        message = f"spice2x-linux: {err}"
+        message = f"spice2tux: {err}"
         print(message, file=sys.stderr)
-        diagnostics.show_error_dialog("Spice2x Linux", message)
+        diagnostics.show_error_dialog("Spice2Tux", message)
         return 1
 
 

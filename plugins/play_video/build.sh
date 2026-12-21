@@ -4,7 +4,7 @@
 set -euo pipefail
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
-build_dir=${1:-"${XDG_CACHE_HOME:-$HOME/.cache}/spice2x-linux-plugins"}
+build_dir=${1:-"${XDG_CACHE_HOME:-$HOME/.cache}/spice2tux-plugins"}
 out_dir=${2:-"$script_dir/../../out/plugins/record"}
 nvenc_root=${SPICE2X_SRC:-"$script_dir"}
 jobs=${SPICE_BUILD_JOBS:-$(nproc)}

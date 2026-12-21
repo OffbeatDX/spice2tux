@@ -32,7 +32,7 @@ except ImportError:
     shortcuts = None
 
 
-LAUNCHER_BIN = Path(__file__).resolve().parents[2] / "bin/spice2x-linux"
+LAUNCHER_BIN = Path(__file__).resolve().parents[2] / "bin/spice2tux"
 MAX_BODY = 64 * 1024
 BROWSERS = (
     "chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
@@ -359,7 +359,7 @@ class LauncherHandler(BaseHTTPRequestHandler):
             return False
         self.route, _, self.query = self.path.partition("?")
         if self.route.startswith("/api/"):
-            tokens = self.headers.get_all("X-Spice2x-Token", [])
+            tokens = self.headers.get_all("X-Spice2Tux-Token", [])
             if len(tokens) != 1 or not secrets.compare_digest(tokens[0].encode(), self.server.state.token.encode()):
                 self._json({"error": "Invalid session token."}, 403)
                 return False
@@ -396,7 +396,7 @@ class LauncherHandler(BaseHTTPRequestHandler):
     def _handle(self):
         try:
             if self.command == "GET" and self.route == "/favicon.svg":
-                icon = Path(__file__).resolve().parents[2] / "assets/spice2x-linux.svg"
+                icon = Path(__file__).resolve().parents[2] / "assets/spice2tux.svg"
                 if icon.is_file():
                     self._send(200, "image/svg+xml", icon.read_bytes())
                     return
@@ -404,8 +404,8 @@ class LauncherHandler(BaseHTTPRequestHandler):
             if self.command == "GET" and self.route == "/":
                 page = Path(__file__).with_name("gui_app.html").read_text(encoding="utf-8")
                 self.nonce = secrets.token_urlsafe(18)
-                page = page.replace("__SPICE2X_NONCE__", self.nonce)
-                page = page.replace("__SPICE2X_TOKEN__", json.dumps(self.server.state.token))
+                page = page.replace("__SPICE2TUX_NONCE__", self.nonce)
+                page = page.replace("__SPICE2TUX_TOKEN__", json.dumps(self.server.state.token))
                 self._send(200, "text/html; charset=utf-8", page.encode())
                 return
             self._json(self._get() if self.command == "GET" else self._post())
@@ -445,7 +445,7 @@ def open_ui_window(url: str) -> bool:
 def serve_gui(*, open_browser: bool = True, initial_game: Path | None = None) -> int:
     with LauncherServer(initial_game) as server:
         url = f"http://{server.host}/"
-        print(f"Spice2x Linux: {url}", flush=True)
+        print(f"Spice2Tux: {url}", flush=True)
         if open_browser:
             threading.Thread(target=open_ui_window, args=(url,), daemon=True).start()
         try:

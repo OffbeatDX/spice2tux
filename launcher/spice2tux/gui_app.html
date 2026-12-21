@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Spice2x Linux</title>
+<title>Spice2Tux</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
 :root {
@@ -190,7 +190,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
       <circle cx="18" cy="111" r="10.6" fill="#0d0d10" stroke="#e52222" stroke-width="2.2"/><circle cx="18" cy="111" r="7.8" fill="url(#logo-cone)" stroke="#9a9ca6" stroke-width=".9"/><circle cx="18" cy="111" r="3.2" fill="#18181d"/>
     </g>
   </defs>
-  <symbol id="spice2x-logo" viewBox="0 0 128 128">
+  <symbol id="spice2tux-logo" viewBox="0 0 128 128">
     <use href="#logo-spk"/><use href="#logo-spk" transform="translate(128) scale(-1 1)"/>
     <path d="M35 88l4-6h50l4 6v36H35Z" fill="url(#logo-cab)" stroke="#2c2c34" stroke-width="1.2" stroke-linejoin="round"/>
     <path d="M36 88h56" stroke="#52525c"/>
@@ -221,8 +221,8 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
 </svg>
 <aside>
   <div class="brand">
-    <svg viewBox="0 0 128 128" aria-hidden="true"><use href="#spice2x-logo"/></svg>
-    <div><strong>Spice2x Linux</strong><small id="version"></small></div>
+    <svg viewBox="0 0 128 128" aria-hidden="true"><use href="#spice2tux-logo"/></svg>
+    <div><strong>Spice2Tux</strong><small id="version"></small></div>
   </div>
   <button id="add"><svg><use href="#plus"/></svg>Add Game</button>
   <div class="spread library-label eyebrow">Library<span id="count"></span></div>
@@ -232,7 +232,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
 <main>
   <section id="welcome" hidden>
     <div>
-      <svg class="art" viewBox="0 0 128 128" aria-hidden="true"><use href="#spice2x-logo"/></svg>
+      <svg class="art" viewBox="0 0 128 128" aria-hidden="true"><use href="#spice2tux-logo"/></svg>
       <h1>Add your first game</h1>
       <p class="muted">Choose the folder containing <b>spice64.exe</b>. Linux settings and logs stay outside your game folder.</p>
       <button class="primary" id="first"><svg><use href="#plus"/></svg>Add Game</button>
@@ -342,9 +342,9 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
 </dialog>
 <div id="toast" role="status" hidden></div>
 <div id="closed" hidden><h1>Launcher closed</h1><p class="muted">You can close this window.</p></div>
-<script nonce="__SPICE2X_NONCE__">
+<script nonce="__SPICE2TUX_NONCE__">
 "use strict";
-const token = __SPICE2X_TOKEN__;
+const token = __SPICE2TUX_TOKEN__;
 const $ = id => document.getElementById(id);
 const fields = document.querySelectorAll("#settings [name]");
 let games = [], monitors = [], selected = null, toastTimer, closed = false;
@@ -353,7 +353,7 @@ const running = new Set(), stopping = new Set(), reports = new Map(), exits = ne
 async function api(route, body) {
   const response = await fetch("/api/" + route, {
     method: body === undefined ? "GET" : "POST",
-    headers: {"X-Spice2x-Token": token, "Content-Type": "application/json"},
+    headers: {"X-Spice2Tux-Token": token, "Content-Type": "application/json"},
     body: JSON.stringify(body)
   });
   const result = await response.json();
