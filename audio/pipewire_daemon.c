@@ -1,4 +1,4 @@
-// Generalized native PipeWire audio bridge for Spice2x under Wine.
+// Generalized native PipeWire audio bridge for spice2x under Wine.
 //
 // Consumes 32-bit stereo PCM from a shared memory ring mapped into Wine and
 // feeds PipeWire on its RT audio clock. Works for any game profile, sample
@@ -138,7 +138,7 @@ static void usage(void) {
         "  --rate HZ            Stream sample rate (44100 or 48000, default 44100)\n"
         "  --latency-rate HZ    Denominator for node.latency (default 48000)\n"
         "  --name NAME          PipeWire node name (default spice2x.audio)\n"
-        "  --label LABEL        Human-readable stream label (default Spice2x)\n"
+        "  --label LABEL        Human-readable stream label (default spice2x)\n"
         "  --measure-delay      Sample PipeWire downstream delay during preroll\n",
         stderr);
 }
@@ -150,7 +150,7 @@ int main(int argc, char **argv) {
     uint32_t rate = PCM_DEFAULT_RATE;
     uint32_t latency_rate = 48000u;
     const char *node_name = "spice2x.audio";
-    const char *label = "Spice2x";
+    const char *label = "spice2x";
     bool measure_delay = false;
 
     static const struct option long_opts[] = {

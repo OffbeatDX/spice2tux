@@ -11,7 +11,7 @@ import sys
 
 from . import amdgpu, audio, config, diagnostics, directx, display, game, gui, pcsc, runtime_setup, shortcuts
 
-HELP = """spice2tux [Linux options] [--] [Spice2x arguments...]
+HELP = """spice2tux [Linux options] [--] [spice2x arguments...]
 
 Runs stock upstream spice64.exe (or spice.exe) under Wine while keeping all
 Linux-specific DLLs (DXVK, DirectX June 2010, stubs, optional plugins) in a
@@ -21,8 +21,8 @@ Linux options:
   --game DIR|NAME         Game folder or saved game name (default: current directory)
   --add-game              Add the game to the saved library and exit
   --list-games            List saved games and exit
-  --save-config           Save options and Spice2x arguments (continues with --check or --setup)
-  --exe NAME              Spice executable in game folder (default: spice64.exe)
+  --save-config           Save options and spice2x arguments (continues with --check or --setup)
+  --exe NAME              spice2x executable in game folder (default: spice64.exe)
   --runtime DIR           Linux runtime directory for DXVK/stubs/plugins
   --wine EXE              Wine executable (default: $SPICE2X_WINE or auto-detect)
   --wine-prefix DIR       Wine prefix (default: $WINEPREFIX or per-game prefix)
@@ -41,7 +41,7 @@ Linux options:
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
   --software-recorder     Enable optional standalone x264/FFmpeg nvEncodeAPI64.dll for IIDX
   --gpu-profile MODE      AMDGPU clock policy during play (`auto`, `standard`, or `peak`)
-  --guest                 Enable Spice's local guest server (`-ea`) even without `-url`
+  --guest                 Enable spice2x's local guest server (`-ea`) even without `-url`
   --fps                   Show DXVK FPS HUD
   --no-profile            Skip automatic game-specific window/audio defaults
   --check                 Print detected setup and diagnostics without launching
@@ -181,7 +181,7 @@ def build_spice_args(
     host_rotated: bool = False,
     inject_wma_hook: bool = False,
 ) -> list[str]:
-    """Compose Spice2x arguments without clobbering user settings or ea3-config.xml servers."""
+    """Compose spice2x arguments without clobbering user settings or ea3-config.xml servers."""
     given = info.options.keys()
     defaults: list[str] = []
 
@@ -427,7 +427,7 @@ def check_setup(
 
     lines = [
         f"Game folder       {game_dir}",
-        f"Spice executable  {game_dir / exe_name}",
+        f"spice2x exe       {game_dir / exe_name}",
         f"Profile           {info.display_name}",
         f"Wine prefix       {prefix} ({prefix_source})",
         f"Linux runtime     {runtime}",
@@ -440,7 +440,7 @@ def check_setup(
         notes.append(profile_note)
 
     if not (game_dir / exe_name).is_file():
-        errors.append(f"Missing {exe_name} in {game_dir}. Download stock upstream Spice2x into the game folder.")
+        errors.append(f"Missing {exe_name} in {game_dir}. Download stock upstream spice2x into the game folder.")
 
     wine_exe = shutil.which(wine)
     if not wine_exe:
@@ -701,7 +701,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
         try:
             fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise RuntimeError(f"Spice2x is already running for {game_dir}") from None
+            raise RuntimeError(f"spice2x is already running for {game_dir}") from None
 
         log = stack.enter_context((log_dir / "launcher.log").open("w"))
         print(f"Game folder: {game_dir} ({info.display_name})", file=log, flush=True)
@@ -841,7 +841,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
                     proc.wait()
 
     if rc:
-        message = f"Spice2x exited with status {rc}."
+        message = f"spice2x exited with status {rc}."
         print(f"{message} See {log_dir / 'launcher.log'}", file=sys.stderr)
         diagnostics.show_error_dialog("Spice2Tux", message, log_dir / "launcher.log")
     return rc if rc >= 0 else 128 - rc

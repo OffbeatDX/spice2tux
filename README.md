@@ -3,7 +3,7 @@
 Run **spice2x games** on Linux with **unmodified [spice2x](https://github.com/spice2x/spice2x.github.io)** — without polluting your Windows game folders.
 
 ### What it does for you
-- **Desktop launcher & shortcuts** — Manage your games, tune settings in plain English, configure controls (`SpiceCfg`), and create desktop or Steam shortcuts without touching a terminal.
+- **Desktop launcher & shortcuts** — Manage your games, tune settings in plain English, configure controls (`spicecfg`), and create desktop or Steam shortcuts without touching a terminal.
 - **Zero-hassle runtime setup** — Auto-discovers Wine 10.1+ / Proton / Lutris runners and existing DXVK/DirectX caches, with one-click `--install-dxvk` and SHA-256-verified `--install-directx`.
 - **Low-latency PipeWire audio** out of the box (built-in PipeWire ASIO bridge for ASIO and exclusive-WASAPI spice2x games — no JACK or WineASIO setup needed).
 - **Working DirectSound FX & WMAv2 audio decoding** under Wine (drop-in `dsdmo.dll` and `SpiceWMA.dll` plugins).
@@ -37,7 +37,7 @@ Install these once through your distro's package manager:
 ### 3. Add `spice64.exe` and play
 Download official **[spice2x `26-12-21` or newer](https://github.com/spice2x/spice2x.github.io/releases)** and put `spice64.exe` (and `spicecfg.exe`) into your game folder just like on Windows.
 
-In the **Spice2Tux** launcher, click **Add Game**, select your game folder, use **Install DXVK** / **Install DirectX** if prompted, click **Configure Controls (SpiceCfg)**, and hit **Play**.
+In the **Spice2Tux** launcher, click **Add Game**, select your game folder, use **Install DXVK** / **Install DirectX** if prompted, click **Configure Controls (spicecfg)**, and hit **Play**.
 
 Or from the CLI:
 ```bash
@@ -48,7 +48,7 @@ spice2tux --install-directx
 # Check that Wine, Vulkan, DXVK, GStreamer, PipeWire, and your card reader are detected
 spice2tux --game /path/to/game --check
 
-# Open SpiceCfg to bind your controller
+# Open spicecfg to bind your controller
 spice2tux --game /path/to/game -- -cfg
 
 # Launch (pass any normal spice2x flags after your Linux options)
@@ -62,7 +62,7 @@ spice2tux --game /path/to/game [your spice2x flags]
 These are `spice2tux`'s own Linux options (any standard spice2x flags like `-scard`, `-url`, `-p`, `-ea`, `-iidxtdj`, `-autoorientation`, etc. pass straight through to `spice64.exe`):
 
 - `--gui` — Opens the desktop launcher (also the default when running `spice2tux` with no arguments on a desktop).
-- `--save-config` / `--add-game` / `--list-games` — Persist per-game options & Spice2x flags or manage your saved game library.
+- `--save-config` / `--add-game` / `--list-games` — Persist per-game options & spice2x flags or manage your saved game library.
 - `--install-dxvk` / `--install-directx` — Download and verify DXVK x64 `d3d9.dll` or DirectX June 2010 libraries into `~/.local/share/spice2tux/runtime/`.
 - `--create-shortcut` / `--add-to-steam` — Create a desktop app-menu shortcut or add a game to Steam (exit Steam first).
 - `--diagnostics` — Print a path-sanitized support report (OS, setup checks, recent log).

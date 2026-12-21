@@ -311,6 +311,6 @@ extern "C" __declspec(dllexport) HRESULT WINAPI SpiceRegisterAAC() {
     MFT_REGISTER_TYPE_INFO in {MFMediaType_Audio, MFAudioFormat_PCM};
     MFT_REGISTER_TYPE_INFO out {MFMediaType_Audio, MFAudioFormat_AAC};
     av_log_set_level(AV_LOG_ERROR);
-    return MFTRegisterLocal(&factory, MFT_CATEGORY_AUDIO_ENCODER, L"Spice2x AAC-LC",
+    return MFTRegisterLocal(&factory, MFT_CATEGORY_AUDIO_ENCODER, L"spice2x AAC-LC",
         MFT_ENUM_FLAG_SYNCMFT, 1, &in, 1, &out);
 }

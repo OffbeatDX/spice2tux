@@ -134,7 +134,7 @@ def profile_hint(info: game.GameInfo) -> str | None:
     if (info.model == "LDJ" and info.profile is None
             and info.options.keys().isdisjoint({"iidxtdj", "iidxtdjw"})):
         return ("For automatic PipeWire ASIO, WMA keysounds and 120 Hz sync in beatmania IIDX, "
-                "pass -iidxtdj or enable TDJ mode in SpiceCfg.")
+                "pass -iidxtdj or enable TDJ mode in spicecfg.")
     return None
 
 

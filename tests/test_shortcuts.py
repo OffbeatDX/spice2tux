@@ -90,7 +90,7 @@ class ShortcutTests(unittest.TestCase):
         self.assertRegex(path.name, r"^spice2tux-beat-mix-[a-f0-9]+\.desktop$")
         text = path.read_text(encoding="utf-8")
         base = f'Exec="{self.launcher}" --game "{self.game}"'
-        for line in ("[Desktop Entry]", "Type=Application", "Name=Beat Mix (Spice2x)",
+        for line in ("[Desktop Entry]", "Type=Application", "Name=Beat Mix (spice2x)",
                      base + " -- -w", "Icon=spice2tux", "Categories=Game;", "Terminal=false",
                      "StartupNotify=true", "Actions=Configure;Setup;"):
             self.assertIn(line, text.splitlines())
@@ -112,7 +112,7 @@ class ShortcutTests(unittest.TestCase):
             self.game, name, self.launcher, applications_dir=apps, desktop_copy=True,
         )
         self.assertEqual(path.parent, apps)
-        self.assertIn(r"Name=Mix\nExec=wrong (Spice2x)", path.read_text().splitlines())
+        self.assertIn(r"Name=Mix\nExec=wrong (spice2x)", path.read_text().splitlines())
         self.assertFalse((self.home / "Desktop").exists())
         self.assertTrue(shortcuts.remove_desktop_shortcut(self.game, name, applications_dir=apps))
 
@@ -262,7 +262,7 @@ class ShortcutTests(unittest.TestCase):
                 self.assertEqual(self.launcher.resolve(), install_root / "bin/spice2tux")
                 lines = (self.share / "applications/spice2tux.desktop").read_text().splitlines()
                 for line in ("[Desktop Entry]", "Type=Application", "Name=Spice2Tux",
-                             "Comment=Run Spice2x arcade games on Linux", f'Exec="{self.launcher}" --setup',
+                             "Comment=Run spice2x arcade games on Linux", f'Exec="{self.launcher}" --setup',
                              "Icon=spice2tux", "Categories=Game;Utility;", "Terminal=false"):
                     self.assertIn(line, lines)
                 icon = (self.share / "icons/hicolor/scalable/apps/spice2tux.svg").read_bytes()

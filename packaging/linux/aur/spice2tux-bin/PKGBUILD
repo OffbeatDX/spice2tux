@@ -2,7 +2,7 @@
 pkgname=spice2tux-bin
 pkgver=2026.12.21.3
 pkgrel=2
-pkgdesc="Linux launcher and PipeWire/Wine runtime companion for upstream Spice2x (prebuilt)"
+pkgdesc="Linux launcher and PipeWire/Wine runtime companion for upstream spice2x (prebuilt)"
 arch=('x86_64')
 url="https://github.com/OffbeatDX/spice2tux"
 license=('GPL-3.0-or-later')
@@ -69,8 +69,8 @@ package() {
 [Desktop Entry]
 Type=Application
 Name=Spice2Tux
-GenericName=Spice2x Launcher
-Comment=Run Spice2x arcade games on Linux
+GenericName=spice2x Launcher
+Comment=Run spice2x arcade games on Linux
 Exec=/usr/bin/spice2tux --setup
 Icon=$_id
 Categories=Game;
@@ -94,18 +94,18 @@ EOF
   <project_license>GPL-3.0-or-later</project_license>
   <url type="homepage">$url</url>
   <name>Spice2Tux</name>
-  <summary>Run Spice2x arcade games on Linux</summary>
+  <summary>Run spice2x arcade games on Linux</summary>
   <developer id="io.github.offbeatdx">
     <name>Offbeat</name>
   </developer>
   <description>
     <p>
       Companion Linux launcher and Wine/PipeWire runtime manager for unmodified upstream
-      Spice2x. Keeps DXVK, DirectX June 2010 libraries, Wine prefixes, and plugins outside
+      spice2x. Keeps DXVK, DirectX June 2010 libraries, Wine prefixes, and plugins outside
       your game directories so Windows and Linux can share the same folders cleanly.
     </p>
     <ul>
-      <li>Desktop launcher for managing saved games, settings, SpiceCfg, and shortcuts</li>
+      <li>Desktop launcher for managing saved games, settings, spicecfg, and shortcuts</li>
       <li>Built-in low-latency PipeWire ASIO bridge for ASIO and exclusive-WASAPI games</li>
       <li>Drop-in DirectSound FX (dsdmo.dll), WMAv2 keysound decoding, and optional software recording</li>
       <li>Automatic 120 Hz display sync and portrait rotation across KDE, Hyprland, wlroots, GNOME, and X11</li>

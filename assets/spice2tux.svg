@@ -31,7 +31,7 @@
     <path d="M-10.5 3.6c5.4-4.2 15.6-4.2 21 0-2.8 7.2-18.2 7.2-21 0Z" fill="#f59e0b" stroke="#b45309" stroke-width="1.3" stroke-linejoin="round"/>
     <path d="M-7.8 3.6c4.6 3 11 3 15.6 0" fill="none" stroke="#b45309" stroke-width="1.1" stroke-linecap="round"/>
   </g>
-  <!-- Sweeping glossy Spice2x red chili pepper -->
+  <!-- Sweeping glossy spice2x red chili pepper -->
   <path d="M18 42c2 18 20 29 44 28 20-1 31-19 41-27 6-4 13 0 15 8-7 19-26 37-55 37S13 70 18 42Z" fill="url(#p)" stroke="#8c0d0d" stroke-width="1.2" stroke-linejoin="round"/>
   <path d="M20 51c4 15 21 25 44 24 19-1 29-15 39-27" fill="none" stroke="#ff9688" stroke-width="2.6" stroke-linecap="round" opacity=".78"/>
   <path d="M33 76c11 5 28 7 43 3" fill="none" stroke="#ff6b5a" stroke-width="1.8" stroke-linecap="round" opacity=".58"/>

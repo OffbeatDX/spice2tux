@@ -6,7 +6,7 @@
 //
 // Symlinking this DLL into a prefix's system32 with WINEDLLOVERRIDES="dsdmo=n,b"
 // enables full in-place DirectSound FX processing for IIDX, SDVX, and any other
-// DirectSound DMO consumer under Wine with zero Spice2x hooks or registry edits.
+// DirectSound DMO consumer under Wine with zero spice2x hooks or registry edits.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif

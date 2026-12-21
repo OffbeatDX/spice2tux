@@ -109,7 +109,7 @@ def _edit_config(saved: config.GameConfig, changes: dict) -> None:
             if isinstance(value, str):
                 value = shlex.split(value)
             if not isinstance(value, list) or not all(isinstance(s, str) and "\0" not in s for s in value):
-                raise ValueError("Extra Spice2x flags must be text or a list of strings.")
+                raise ValueError("Extra spice2x flags must be text or a list of strings.")
         elif (not isinstance(value, type(getattr(saved, key)))
               or isinstance(value, str) and "\0" in value
               or key in config._CHOICES and value not in config._CHOICES[key]):

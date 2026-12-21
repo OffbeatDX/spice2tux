@@ -80,7 +80,7 @@ install -Dm644 /dev/stdin "$data_home/applications/spice2tux.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Spice2Tux
-Comment=Run Spice2x arcade games on Linux
+Comment=Run spice2x arcade games on Linux
 Exec=$setup_exec
 Icon=spice2tux
 Categories=Game;Utility;

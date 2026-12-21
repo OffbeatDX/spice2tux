@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Spice2Tux
-GenericName=Spice2x Launcher
-Comment=Run Spice2x arcade games on Linux
+GenericName=spice2x Launcher
+Comment=Run spice2x arcade games on Linux
 Exec=/usr/bin/spice2tux --setup
 Icon=io.github.offbeatdx.spice2tux
 Categories=Game;

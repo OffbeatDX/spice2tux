@@ -1,4 +1,4 @@
-"""Game detection, SpiceCfg inspection, and non-destructive option handling."""
+"""Game detection, spicecfg inspection, and non-destructive option handling."""
 import os
 from pathlib import Path, PureWindowsPath
 import pwd
@@ -19,7 +19,7 @@ GAMES = {
     "M39": Title("Pop'n Music", "pop'n music", "popn.dll", 44100),
 }
 
-# Canonicalize known Spice2x option aliases so host checks never miss user config.
+# Canonicalize known spice2x option aliases so host checks never miss user config.
 ALIASES = {
     "sp2x-iidxtdjw": "iidxtdjw",
     "sp2x-windowsize": "windowsize",

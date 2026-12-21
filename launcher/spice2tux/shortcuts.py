@@ -70,7 +70,7 @@ def create_desktop_shortcut(
     base = [str(launcher_bin), "--game", str(game_dir)]
     entry = f"""[Desktop Entry]
 Type=Application
-Name={_desktop_value(display_name)} (Spice2x)
+Name={_desktop_value(display_name)} (spice2x)
 Exec={desktop_exec_quote(base + (extra_args or []))}
 Icon=spice2tux
 Categories=Game;

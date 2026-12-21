@@ -105,7 +105,7 @@ class ProbeTests(unittest.TestCase):
     def test_iidx_generic_profile_hint(self):
         info = game.GameInfo("LDJ", "A", None, Path("modules"), {}, "")
         hint = diagnostics.profile_hint(info)
-        for text in ("beatmania IIDX", "-iidxtdj", "SpiceCfg", "PipeWire ASIO", "WMA keysounds", "120 Hz"):
+        for text in ("beatmania IIDX", "-iidxtdj", "spicecfg", "PipeWire ASIO", "WMA keysounds", "120 Hz"):
             self.assertIn(text, hint)
         for change in ({"model": "KFC"}, {"profile": "LDJ"},
                        {"options": {"iidxtdj": ""}}, {"options": {"iidxtdjw": ""}}):

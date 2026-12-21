@@ -13,7 +13,7 @@ import time
 from typing import Callable, NamedTuple
 
 
-# Match Spice2x graphics_orientation -> KScreen rotation bits and xrandr names.
+# Match spice2x graphics_orientation -> KScreen rotation bits and xrandr names.
 KSCREEN_ROTATION = {"0": 2, "1": 8, "2": 1, "3": 4}
 KSCREEN_NAMES = {1: "none", 2: "left", 4: "inverted", 8: "right"}
 XRANDR_ROTATION = {"0": "left", "1": "right", "2": "normal", "3": "inverted"}

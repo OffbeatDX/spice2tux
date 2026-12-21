@@ -249,7 +249,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
       <div class="row actions">
         <button id="play" class="primary"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l14-8Z"/></svg>Play</button>
         <button id="stop" hidden><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>Stop</button>
-        <button id="cfg"><svg><use href="#pad"/></svg>Configure Controls (SpiceCfg)</button>
+        <button id="cfg"><svg><use href="#pad"/></svg>Configure Controls (spicecfg)</button>
         <span id="launch-status" role="status"></span>
       </div>
     </header>
@@ -299,7 +299,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
         <label><input type="checkbox" name="wine_effects">Use Wine built-in audio effects</label>
         <label><input type="checkbox" name="wine_keysounds">Use Wine built-in WMA keysounds</label>
       </div>
-      <label>Extra Spice2x flags<input id="flags" name="extra_spice_args" placeholder="Separate flags with spaces. Quote values containing spaces." spellcheck="false" autocomplete="off"></label>
+      <label>Extra spice2x flags<input id="flags" name="extra_spice_args" placeholder="Separate flags with spaces. Quote values containing spaces." spellcheck="false" autocomplete="off"></label>
       <div class="row chips muted">Quick add
         <button type="button" data-flag="-scard">-scard</button>
         <button type="button" data-flag="-iidxtdj">-iidxtdj</button>
@@ -556,7 +556,7 @@ async function browse(path) {
       button.append(icon("folder"), document.createTextNode(dir.name));
       if (dir.has_spice) {
         const label = document.createElement("small");
-        label.textContent = "Spice2x found";
+        label.textContent = "spice2x found";
         button.append(label);
       }
       button.onclick = () => browse(dir.path);
