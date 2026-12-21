@@ -16,11 +16,23 @@ PROFILES = {
 }
 
 
-def find_render_node() -> Path:
-    nodes = [
+def _amdgpu_nodes() -> list[Path]:
+    return [
         node for node in Path("/sys/class/drm").glob("renderD*")
         if (node / "device/driver").exists() and (node / "device/driver").resolve().name == "amdgpu"
     ]
+
+
+def has_amdgpu() -> bool:
+    """Check the bound driver without opening a device or changing its power state."""
+    try:
+        return bool(_amdgpu_nodes())
+    except (OSError, RuntimeError):
+        return False
+
+
+def find_render_node() -> Path:
+    nodes = _amdgpu_nodes()
     if len(nodes) != 1:
         raise RuntimeError("expected exactly one AMD render device")
     node = nodes[0]

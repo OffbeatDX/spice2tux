@@ -1,5 +1,7 @@
 """Loopback-only desktop launcher. All game launches go through the normal CLI."""
 from dataclasses import asdict
+from functools import lru_cache
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -12,9 +14,10 @@ import sys
 import threading
 from urllib.parse import parse_qs
 import webbrowser
+import xml.etree.ElementTree as ET
 
 from . import __main__ as cli
-from . import config, display, game, pcsc
+from . import amdgpu, config, display, game, pcsc
 
 try:
     from . import runtime_setup
@@ -58,8 +61,11 @@ def capabilities() -> dict:
 
 def _path(value: object) -> Path:
     if not isinstance(value, str) or not value or "\0" in value:
-        raise ValueError("Choose a folder first.")
-    return Path(value).expanduser().resolve()
+        raise ValueError("Choose a game folder.")
+    try:
+        return Path(value).expanduser().resolve()
+    except (OSError, RuntimeError) as err:
+        raise ValueError("Choose a valid game folder.") from err
 
 
 def _outside_games(*destinations: Path, game_dir: Path | None = None) -> None:
@@ -69,7 +75,7 @@ def _outside_games(*destinations: Path, game_dir: Path | None = None) -> None:
     for dest in destinations:
         resolved = dest.resolve()
         if any(resolved.is_relative_to(folder) for folder in games):
-            raise ValueError(f"Keep Linux data outside game folders. Check the location of {dest}.")
+            raise ValueError(f"Keep launcher files outside game folders. Check the location of {dest}.")
 
 
 def _pick_folder() -> dict:
@@ -88,50 +94,153 @@ def _pick_folder() -> dict:
 
 
 def _list_folders(folder: Path) -> dict:
+    def describe(path: Path) -> dict:
+        detected = game.detect_game_data(path)
+        return {
+            "path": str(path),
+            "has_spice": any((path / exe).is_file() for exe in ("spice64.exe", "spice.exe")),
+            "has_game_data": detected is not None,
+            "detected_title": detected.title if detected else "",
+        }
+
     dirs = []
     for child in folder.iterdir():
         try:
             if child.is_dir():
-                has_spice = any((child / exe).is_file() for exe in ("spice64.exe", "spice.exe"))
-                dirs.append({"name": child.name, "path": str(child), "has_spice": has_spice})
+                dirs.append({"name": child.name, **describe(child)})
         except OSError:
             continue  # Inaccessible mount or broken link
     dirs.sort(key=lambda item: item["name"].casefold())
-    return {"path": str(folder), "parent": str(folder.parent), "dirs": dirs}
+    return {**describe(folder), "parent": str(folder.parent), "dirs": dirs}
 
 
 def _edit_config(saved: config.GameConfig, changes: dict) -> None:
     for key, value in changes.items():
         # Preserve CLI overrides without exposing a way to choose a host executable over HTTP.
         if key not in vars(saved) or (key in ("wine", "exe") and value != getattr(saved, key)):
-            raise ValueError(f"Unsupported setting: {key}")
+            raise ValueError(f"You can’t change {key} in the launcher.")
         if key == "extra_spice_args":
             if isinstance(value, str):
-                value = shlex.split(value)
+                try:
+                    value = shlex.split(value)
+                except ValueError as err:
+                    raise ValueError("Check the quotes and backslashes in Extra spice2x flags.") from err
             if not isinstance(value, list) or not all(isinstance(s, str) and "\0" not in s for s in value):
-                raise ValueError("Extra spice2x flags must be text or a list of strings.")
+                raise ValueError("Enter spice2x flags as text, separated by spaces.")
         elif (not isinstance(value, type(getattr(saved, key)))
               or isinstance(value, str) and "\0" in value
               or key in config._CHOICES and value not in config._CHOICES[key]):
-            raise ValueError(f"Invalid value for {key}")
+            raise ValueError(f"Check the value for {key.replace('_', ' ')}.")
         setattr(saved, key, value)
 
 
-def _game_data(entry: config.GameEntry) -> dict:
+def _state_file(path: Path, folder: Path, *roots: Path) -> bool:
+    # A -cfgpath override or a Wine symlink can lead back into the game directory.
+    try:
+        resolved = path.resolve()
+        return (not resolved.is_relative_to(folder) and any(resolved.is_relative_to(root) for root in roots)
+                and resolved.is_file())
+    except (OSError, RuntimeError):
+        return False
+
+
+def _has_spicecfg(folder: Path, state_dir: Path, prefix: Path, model: str, args: list[str]) -> bool:
+    opts = game.parse_spice_args(args)
+    path = game.spicecfg_path(folder, prefix, opts.get("cfgpath"))
+    if not _state_file(path, folder, prefix, state_dir.resolve()):
+        return False
+    try:
+        title = game.GAMES.get(model)
+        if not title:
+            return path.stat().st_size > 0
+        # A shared prefix may contain settings for other titles, or only bindings.
+        root = ET.parse(path).getroot()
+        return any(node.get("name") == title.settings_name for node in root.findall("game"))
+    except (OSError, ET.ParseError, ValueError, LookupError):
+        return False
+
+
+def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> dict:
     folder = Path(entry.path)
-    saved = config.load_game_config(config.game_state_dir(folder))
+    state_dir = config.game_state_dir(folder)
+    saved = config.load_game_config(state_dir)
+    prefix, _ = cli.choose_prefix({}, state_dir)
+    if info is None:
+        info = game.resolve_game(folder, prefix, saved.extra_spice_args)
     title = game.GAMES.get(entry.model)
+    detected = game.detect_game_data(folder)
     return {
         **asdict(entry), "config": asdict(saved),
         "title": title.display_name if title else entry.model,
         "has_spice_exe": (folder / (saved.exe or "spice64.exe")).is_file(),
+        "has_game_data": detected is not None,
+        "detected_title": detected.title if detected else "",
+        "detected_arch": detected.arch if detected else "",
+        "detected_spice_exe": detected.spice_exe if detected else "",
+        # The guest-mode note describes the EA3 service URL, independent of flags like -ea.
+        "has_ea3_server": cli.has_configured_server(info._replace(options={})),
+        "default_audio_buffer": config.ASIO_DEFAULTS.get(entry.profile, "64"),
+        "has_prefix": _state_file(prefix / "user.reg", folder, prefix),
+        "has_spicecfg": _has_spicecfg(folder, state_dir, prefix, entry.model, saved.extra_spice_args),
         "flags": shlex.join(saved.extra_spice_args),
     }
 
 
-def _register(folder: Path, changes: dict | None = None) -> dict:
+def _require_registered_game(folder: Path, *, status: int = 400) -> None:
+    if not any(entry.path == str(folder) for entry in config.load_registry()):
+        raise RequestError(status, "Select a game from your library.")
+
+
+def _file_version(path: Path) -> tuple[int, ...] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+@lru_cache(maxsize=32)
+def _watch_targets(folder: Path, state_dir: Path, _registry_version, _config_version) -> tuple[str, str | None]:
+    # Resolve membership and overrides only when the launcher's JSON files change.
+    # Atomic replacement changes the inode even if two writes have the same timestamp.
+    _require_registered_game(folder, status=404)
+    saved = config.load_game_config(state_dir)
+    return saved.exe, game.parse_spice_args(saved.extra_spice_args).get("cfgpath")
+
+
+def _fingerprint(folder: Path) -> str:
+    """Sample setup metadata without reading game files or running setup probes."""
+    state_dir = config.game_state_dir(folder)
+    exe, cfgpath = _watch_targets(folder, state_dir, _file_version(config.data_root() / "games.json"),
+                                  _file_version(state_dir / "config.json"))
+    prefix, _ = cli.choose_prefix({}, state_dir)
+    runtime = config.runtime_dir()
+    directories = (folder, folder / "modules", folder / "prop", runtime / "directx", runtime / "stubs64")
+    files = [
+        folder / "spice64.exe", folder / "spice.exe", folder / "d3d9.dll",
+        prefix / "user.reg", game.spicecfg_path(folder, prefix, cfgpath),
+        runtime / "dxvk/d3d9.dll",
+    ]
+    if exe:
+        files.append(folder / exe)
+
+    def stamp(path: Path, *, directory: bool = False) -> int | tuple[int, int] | None:
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        return stat.st_mtime_ns if directory else (stat.st_mtime_ns, stat.st_size)
+
+    markers = ([stamp(path, directory=True) for path in directories],
+               [stamp(path) for path in files], pcsc.default_socket().is_socket())
+    return hashlib.blake2s(repr(markers).encode()).hexdigest()
+
+
+def _register(folder: Path, changes: dict | None = None, *, refresh: bool = False) -> dict:
+    if refresh:
+        _require_registered_game(folder, status=404)
     if not folder.is_dir():
-        raise ValueError(f"Game directory not found: {folder}")
+        raise ValueError(f"Can’t find the game folder at {folder}.")
     state_dir = config.game_state_dir(folder)
     _outside_games(config.data_root(), state_dir, game_dir=folder)
     saved = config.load_game_config(state_dir)
@@ -139,14 +248,15 @@ def _register(folder: Path, changes: dict | None = None) -> dict:
         _edit_config(saved, changes)
     prefix, _ = cli.choose_prefix({}, state_dir)
     info = game.resolve_game(folder, prefix, saved.extra_spice_args)
-    name = saved.name
+    # On refresh, register_game preserves the library label and skips unchanged entries.
+    name = "" if refresh else saved.name
     if changes is not None:
         if "name" in changes and not name:
             title = game.GAMES.get(info.model)
             name = title.display_name if title else folder.name
         config.save_game_config(state_dir, saved)
     entries = config.register_game(folder, name, info.model, info.profile)
-    return _game_data(next(entry for entry in entries if entry.path == str(folder)))
+    return _game_data(next(entry for entry in entries if entry.path == str(folder)), info)
 
 
 def _check(folder: Path) -> dict:
@@ -159,27 +269,22 @@ def _check(folder: Path) -> dict:
     wine = saved.wine or os.getenv("SPICE2X_WINE")
     if runtime_setup is not None:
         wine, _ = runtime_setup.select_wine(wine, runtime)
-    report, ok = cli.check_setup(
+    report, ok, checks = cli.inspect_setup(
         folder, saved.exe or "spice64.exe", runtime, state_dir, info,
         os.path.expanduser(wine or "wine"), prefix, source, display.list_monitors(),
         opts, config.buffer_prefs(state_dir, info.profile, opts),
     )
     support = diagnostics.build_support_report(report, state_dir / "logs/launcher.log") if diagnostics else ""
-    lines = report.splitlines()
-    summary = next(
-        (line[6:] for line in lines if line.startswith("Fix   ")),
-        next(
-            (f"Basic checks passed. Note: {line[6:]}" for line in lines if line.startswith("Note  ")),
-            "Basic checks passed." if ok else "See the full report for details.",
-        ),
-    )
-    return {"ok": ok, "report": report, "support_report": support, "summary": summary}
+    return {
+        "ok": ok, "report": report, "support_report": support, "summary": checks.summary,
+        "status": checks.status, "items": checks.items,
+    }
 
 
 def _action(action: str, data: dict) -> dict:
     if action in ("install-dxvk", "install-directx"):
         if runtime_setup is None:
-            raise RequestError(501, "Runtime installation is unavailable in this build.")
+            raise RequestError(501, "This version of Spice2Tux can’t install runtime components.")
         runtime = config.runtime_dir()
         _outside_games(runtime / "dxvk", runtime / "directx")
         if action == "install-dxvk":
@@ -189,24 +294,30 @@ def _action(action: str, data: dict) -> dict:
         return {"ok": True, "message": "DirectX installed."}
     if action == "fix-card-reader":
         if diagnostics is None:
-            raise RequestError(501, "Card reader repair is unavailable in this build.")
+            raise RequestError(501, "This version of Spice2Tux can’t set up card readers.")
         ok, message = diagnostics.apply_card_reader_fix(pcsc.inspect())
+        if ok:
+            message = "Card reader setup complete. Reconnect your reader if needed."
         return {"ok": ok, "message": message}
     if action in ("create-shortcut", "add-to-steam"):
         if shortcuts is None:
-            raise RequestError(501, "Shortcuts are unavailable in this build.")
+            raise RequestError(501, "This version of Spice2Tux can’t create shortcuts.")
         folder = _path(data.get("path"))
         entry = config.find_registered_game(str(folder))
         if not entry or not folder.is_dir():
-            raise ValueError("Select an existing game from your library.")
+            raise ValueError("Select a game from your library.")
         if action == "create-shortcut":
             copy = data.get("desktop_copy", False)
             if not isinstance(copy, bool):
                 raise ValueError("Invalid desktop copy option.")
-            path = shortcuts.create_desktop_shortcut(folder, entry.name, LAUNCHER_BIN, desktop_copy=copy)
-            return {"ok": True, "message": f"Created shortcut at {path}"}
-        shortcuts.add_to_steam(folder, entry.name, LAUNCHER_BIN)
-        return {"ok": True, "message": "Shortcut saved. Start Steam to see it in your library."}
+            shortcuts.create_desktop_shortcut(folder, entry.name, LAUNCHER_BIN, desktop_copy=copy)
+            if copy and (Path.home() / "Desktop").is_dir():
+                return {"ok": True, "message": "Shortcut added to your Applications menu and desktop."}
+            return {"ok": True, "message": "Shortcut added to your Applications menu."}
+        if shortcuts.is_steam_running():
+            return {"ok": False, "message": shortcuts.STEAM_RUNNING_MESSAGE}
+        shortcuts.add_to_steam(folder, entry.name, LAUNCHER_BIN, check_running=False)
+        return {"ok": True, "message": "Open Steam to see the game in your library."}
     raise RequestError(404, "Unknown action.")
 
 
@@ -250,6 +361,7 @@ class LauncherState:
             running = [str(path) for path, proc in self.processes.items() if proc.poll() is None]
         return {
             "version": cli.app_version(), "capabilities": capabilities(),
+            "has_amdgpu": amdgpu.has_amdgpu(),
             "games": [_game_data(entry) for entry in entries], "monitors": monitors, "running": running,
         }
 
@@ -257,13 +369,21 @@ class LauncherState:
         with self.lock:
             proc = self.processes.get(folder)
             code = proc.poll() if proc else None
-        return {"log": _log_tail(folder), "running": proc is not None and code is None, "exit_code": code}
+        result = {"log": _log_tail(folder), "running": proc is not None and code is None, "exit_code": code}
+        if result["running"]:
+            prefix, _ = cli.choose_prefix({}, config.game_state_dir(folder))
+            result["has_prefix"] = _state_file(prefix / "user.reg", folder, prefix)
+        return result
+
+    def info(self, folder: Path) -> dict:
+        with self.lock:
+            return _register(folder, refresh=True)
 
     def _launch(self, folder: Path, mode: str) -> dict:
         if mode not in ("play", "cfg"):
-            raise ValueError("Choose play or cfg.")
+            raise ValueError("Choose Play or Configure.")
         if not folder.is_dir():
-            raise ValueError(f"Game directory not found: {folder}")
+            raise ValueError(f"Can’t find the game folder at {folder}.")
         state = config.game_state_dir(folder)
         prefix, _ = cli.choose_prefix({}, state)
         _outside_games(config.data_root(), state, state / "logs/launcher.log", state / "launch.lock",
@@ -380,9 +500,18 @@ class LauncherHandler(BaseHTTPRequestHandler):
         query = parse_qs(self.query)
         path = query.get("path", [None])[0]
         if self.route == "/api/fs/list":
-            return _list_folders(_path(path) if path else Path.home())
+            try:
+                return _list_folders(_path(path) if path else Path.home())
+            except (FileNotFoundError, NotADirectoryError) as err:
+                raise ValueError("Can’t find that folder. Check the path and try again.") from err
+            except PermissionError as err:
+                raise ValueError("You don’t have permission to open this folder.") from err
         if self.route == "/api/games/log":
             return self.server.state.log(_path(path))
+        if self.route == "/api/games/info":
+            return self.server.state.info(_path(path))
+        if self.route == "/api/games/fingerprint":
+            return {"fingerprint": _fingerprint(_path(path))}
         raise RequestError(404, "Unknown endpoint.")
 
     def _post(self) -> dict:

@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
+import socket
 import subprocess as sp
 import sys
 import tempfile
@@ -17,7 +19,13 @@ from unittest import mock
 from urllib.parse import urlencode
 
 from spice2tux import __main__ as cli
-from spice2tux import config, display, web_gui
+from spice2tux import amdgpu, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts, web_gui
+
+NODE = shutil.which("node")
+# Minimal PE headers with the signature at offset 64 and a COFF machine field.
+PE_HEADER = b"MZ" + bytes(58) + b"\x40\0\0\0PE\0\0"
+PE64 = PE_HEADER + b"\x64\x86"
+PE86 = PE_HEADER + b"\x4c\x01"
 
 
 class IsolatedLibrary(unittest.TestCase):
@@ -32,6 +40,60 @@ class IsolatedLibrary(unittest.TestCase):
             "HOME": str(self.root), "XDG_DATA_HOME": str(self.root / "data"),
         }, clear=True))
         self.state = config.game_state_dir(self.game)
+        self.prefix = self.state / "prefix"
+        self.xml = game.spicecfg_path(self.game, self.prefix, None)
+
+
+class GameDataTests(IsolatedLibrary):
+    def test_generic_title_needs_a_nonempty_file_and_wine_registry(self):
+        entry = config.GameEntry(self.path, "Cabinet")
+        initial = web_gui._game_data(entry)
+        self.assertFalse(initial["has_game_data"])
+        for key in ("detected_title", "detected_arch", "detected_spice_exe"):
+            self.assertEqual(initial[key], "")
+        self.assertIs(initial["has_prefix"], False)
+        self.assertIs(initial["has_spicecfg"], False)
+        self.assertFalse(self.state.exists())
+        self.xml.parent.mkdir(parents=True)
+        self.xml.touch()
+        (self.prefix / "user.reg").touch()
+        empty = web_gui._game_data(entry)
+        self.assertIs(empty["has_prefix"], True)
+        self.assertIs(empty["has_spicecfg"], False)
+        self.xml.write_text("<games/>")
+        self.assertIs(web_gui._game_data(entry)["has_spicecfg"], True)
+        self.assertEqual(list(self.game.iterdir()), [])
+
+    def test_known_title_requires_its_own_spicecfg_entry(self):
+        entry = config.GameEntry(self.path, "Cabinet", "KFC")
+        self.xml.parent.mkdir(parents=True)
+        for contents in ("", "<games>", '<games><game name="Beatmania IIDX"/></games>'):
+            self.xml.write_text(contents)
+            self.assertFalse(web_gui._game_data(entry)["has_spicecfg"])
+        self.xml.write_text('<games><game name="Sound Voltex"><buttons/></game></games>')
+        self.assertTrue(web_gui._game_data(entry)["has_spicecfg"])
+
+    def test_prefix_and_cfgpath_overrides_stay_outside_game(self):
+        entry = config.GameEntry(self.path, "Cabinet")
+        prefix = self.root / "shared"
+        (prefix / "dosdevices").mkdir(parents=True)
+        (prefix / "drive_c").mkdir()
+        (prefix / "dosdevices/c:").symlink_to(prefix / "drive_c")
+        (prefix / "user.reg").touch()
+        custom = prefix / "drive_c/custom.xml"
+        custom.write_text("<games/>")
+        config.save_game_config(self.state, config.GameConfig(extra_spice_args=["-cfgpath", r"C:\custom.xml"]))
+        with mock.patch.dict(os.environ, {"WINEPREFIX": str(prefix)}):
+            data = web_gui._game_data(entry)
+            self.assertTrue(data["has_prefix"])
+            self.assertTrue(data["has_spicecfg"])
+            custom.unlink()
+            custom.symlink_to(self.game / "settings.xml")
+            (self.game / "settings.xml").write_text("<games/>")
+            self.assertFalse(web_gui._game_data(entry)["has_spicecfg"])
+        with mock.patch.dict(os.environ, {"WINEPREFIX": self.path}):
+            (self.game / "user.reg").touch()
+            self.assertFalse(web_gui._game_data(entry)["has_prefix"])
 
 
 class ServerTests(IsolatedLibrary):
@@ -87,13 +149,14 @@ class ServerTests(IsolatedLibrary):
         self.assertIn("default-src 'self' 'unsafe-inline'; connect-src 'self'", headers["Content-Security-Policy"])
         self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
         nonce = re.search(r'<script nonce="([\w-]+)">', page).group(1)
-        self.assertIn(f"script-src 'nonce-{nonce}'", headers["Content-Security-Policy"])
+        self.assertIn(f"script-src 'nonce-{nonce}';", headers["Content-Security-Policy"])
         self.assertNotIn(nonce, self.request("/")[1])
         self.assertEqual(headers["Cache-Control"], "no-store")
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
         self.assertIn(json.dumps(self.server.state.token), page)
         self.assertNotIn("__SPICE2TUX_TOKEN__", page)
         self.assertNotIn("innerHTML", page)
+        self.assertNotRegex(page, r"(?i)<[^>]+\son\w+\s*=")
         ids = re.findall(r'\bid="([^"]+)"', page)
         self.assertEqual(len(ids), len(set(ids)), "An icon or control shadows another element's ID")
         for target in re.findall(r'(?:onClick|\$)\("([\w-]+)"', page):
@@ -102,6 +165,332 @@ class ServerTests(IsolatedLibrary):
         self.assertIn("http://" + self.server.host + "/", self.output.getvalue())
         self.assertNotIn(self.server.state.token, self.output.getvalue())
         self.open_ui.assert_not_called()
+
+    def test_setup_is_one_line_with_everything_else_in_details(self):
+        _, page = self.request("/")
+        card = page.split('id="setup"', 1)[1].split("</section>", 1)[0]
+        before, details = card.split('<div id="setup-details" hidden>', 1)
+        for control in ("health-title", "install-runtime", "details-toggle", "required"):
+            self.assertIn(f'id="{control}"', before)
+        for control in ("checklist", "check", "diagnostics", "report"):
+            self.assertIn(f'id="{control}"', details)
+        self.assertNotIn("data-action=", card)
+
+    def test_desktop_shortcut_is_opt_in(self):
+        _, page = self.request("/")
+        self.assertIn('<input type="checkbox" id="desktop-copy">', page)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to check the inline script")
+    def test_inline_script_syntax(self):
+        _, page = self.request("/")
+        script = re.search(r'<script nonce="[\w-]+">(.*?)</script>', page, re.S).group(1)
+        result = sp.run([NODE, "--check"], input=script, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def run_gui_script(self, body):
+        """Exercise the actual event handlers with deterministic timers and no browser dependency."""
+        _, page = self.request("/")
+        script = page[page.index("const token ="):page.index("start().then(poll)")]
+        harness = """
+            import assert from "node:assert/strict";
+            const tick = () => new Promise(resolve => setImmediate(resolve));
+            const nodes = {}, timers = new Map(), events = {};
+            const setTimeout = (fn, delay) => { timers.set(fn, delay); return fn; };
+            const clearTimeout = fn => timers.delete(fn);
+            const setInterval = (fn, delay) => { events[delay] = fn; };
+            const addEventListener = (name, fn) => { events[name] = fn; };
+            const window = {addEventListener};
+            class ResizeObserver { observe() {} }
+            const name = {type: "text", name: "name", value: "Cabinet"};
+            const flags = {type: "text", name: "extra_spice_args", value: ""};
+            const audio = {type: "select-one", name: "audio", value: "auto"};
+            const document = {
+                addEventListener, visibilityState: "visible", querySelector: () => null,
+                querySelectorAll: selector => selector === "#settings [name]" ? [name, flags, audio] : [],
+                getElementById: id => nodes[id] ??= {id, addEventListener, closest: () => ({}), classList: {toggle() {}}}
+            };
+            nodes.flags = flags;
+            nodes.settings = {elements: {name}, addEventListener};
+        """
+        setup = """
+            selected = {path: "/game #1", name: name.value, config: {}, model: "LDJ"};
+            games = [selected];
+            renderLibrary = showTitle = updateSettings = updateStatus = updateAdvancedBadge = () => {};
+        """
+        result = sp.run([NODE, "--input-type=module"], input=harness + script + setup + body,
+                        capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise auto-save")
+    def test_auto_save_debounce_flags_and_serialized_flush(self):
+        self.run_gui_script("""
+            const form = $("settings"), writes = [], checks = [];
+            checkSetup = options => checks.push(options);
+            api = async (route, data) => {
+                assert.equal(route, "games/config");
+                writes.push(data.config);
+                return {name: data.config.name ?? selected.name};
+            };
+            const type = (target, value) => { target.value = value; form.oninput({target}); };
+            type(name, "A");
+            type(name, "Arcade");
+            assert.deepEqual([...timers.values()], [450]);
+            assert.equal(writes.length, 0);
+            await saveTimer();
+            assert.equal(writes[0].name, "Arcade");
+            assert.equal($("save-status").textContent, "Saved");
+
+            type(flags, '-k "unfinished');
+            events.blur({target: flags});
+            assert.equal($("flags-error").hidden, false);
+            assert.equal($("save-status").textContent, flagsUnsaved);
+            await tick();
+            assert.equal(writes.length, 1);
+            // Other settings still save, without the unfinished flags.
+            audio.value = "wasapi";
+            form.onchange({target: audio});
+            await tick();
+            assert.equal(writes.length, 2);
+            assert.equal(writes[1].audio, "wasapi");
+            assert.ok(!("extra_spice_args" in writes[1]));
+            assert.equal($("save-status").textContent, flagsUnsaved);
+            flags.focus = () => {};
+            assert.equal(await flushSettings(), false);  // Play and Configure still wait.
+            assert.equal($("advanced-settings").open, true);
+            writes.pop();
+            checks.pop();
+            type(flags, '-k "a b"');
+            events.blur({target: flags});
+            assert.equal(writes[1].extra_spice_args, '-k "a b"');
+            await tick();
+            Object.assign($("autoorientation"), {type: "select-one", value: "1"});
+            form.onchange({target: $("autoorientation")});
+            assert.equal(writes[2].extra_spice_args, '-k "a b" -autoorientation 1');
+            await tick();
+            audio.value = "pipewire";
+            form.onchange({target: audio});
+            assert.equal(writes[3].audio, "pipewire");
+            await tick();
+            assert.equal(checks.length, 4);
+            assert.ok(checks.every(options => options.silent));
+
+            let finish;
+            api = (route, data) => new Promise(resolve => {
+                writes.push(data.config);
+                finish = () => resolve({name: data.config.name});
+            });
+            type(name, "First");
+            events.keydown({key: "s", metaKey: true, preventDefault() {}});
+            assert.equal($("save-status").textContent, "Saving…");
+            type(name, "Second");
+            const leaving = flushSettings({leaving: true});
+            assert.equal(writes.length, 5);
+            finish();
+            await tick();
+            assert.equal(writes[5].name, "Second");
+            finish();
+            assert.ok(await leaving);
+            assert.equal(selected.name, "Second");
+            assert.equal(writes.length, 6);
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the final save")
+    def test_closing_the_window_saves_pending_text_once(self):
+        self.run_gui_script("""
+            const calls = [];
+            api = async (...args) => { calls.push(args); };
+            events.pagehide();
+            assert.equal(calls.length, 0);
+            name.value = "Last edit";
+            $("settings").oninput({target: name});
+            events.pagehide();
+            assert.equal(calls.length, 1);
+            const [route, data, options] = calls[0];
+            assert.equal(route, "games/config");
+            assert.equal(data.path, selected.path);
+            assert.equal(data.config.name, "Last edit");
+            assert.equal(options.keepalive, true);
+            assert.equal(timers.size, 0);
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise live setup checks")
+    def test_live_sync_is_visible_only_and_preserves_checklist_during_silent_check(self):
+        self.run_gui_script("""
+            const calls = [], progress = [];
+            let fingerprint = "first", finish;
+            showHealth = () => progress.push(reports.get(selected.path).pending);
+            api = async route => {
+                calls.push(route);
+                if (route.startsWith("games/fingerprint?")) return {fingerprint};
+                if (route.startsWith("games/info?")) return {has_spice_exe: fingerprint === "first"};
+                return new Promise(resolve => { finish = resolve; });
+            };
+            document.visibilityState = "hidden";
+            await events[3000]();
+            events.focus();
+            document.visibilityState = "visible";
+            fixProgress = "Installing";
+            await syncSetup();
+            fixProgress = "";
+            selected.saving = true;
+            await syncSetup();
+            selected.saving = false;
+            assert.deepEqual(calls, []);
+            events.visibilitychange();
+            events.focus();
+            await tick();
+            assert.deepEqual(calls, ["games/fingerprint?path=%2Fgame%20%231",
+                                     "games/info?path=%2Fgame%20%231", "games/check"]);
+            finish({status: "ready"});
+            await tick();
+            assert.deepEqual(progress, [true, false]);
+            await events[3000]();
+            assert.equal(calls.length, 4);
+            fingerprint = "second";
+            const checking = syncSetup();
+            await tick();
+            assert.equal(selected.has_spice_exe, false);
+            assert.equal(reports.get(selected.path).result.status, "ready");
+            assert.deepEqual(progress, [true, false]);
+            finish({status: "blocking"});
+            await checking;
+            assert.deepEqual(progress, [true, false, false]);
+            assert.equal(reports.get(selected.path).result.status, "blocking");
+            const manual = checkSetup({refresh: true});
+            await tick();
+            assert.equal(progress.at(-1), true);
+            finish({status: "ready"});
+            await manual;
+            assert.equal(progress.at(-1), false);
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise save failures")
+    def test_failed_save_keeps_edits_and_blocks_launch_until_retry(self):
+        self.run_gui_script("""
+            const calls = [];
+            checkSetup = () => {};
+            api = async (route, data) => {
+                calls.push(route);
+                if (calls.length === 1) throw Error("Read-only file system");
+                if (route === "games/config") return {name: data.config.name};
+            };
+            name.value = "My game";
+            $("settings").oninput({target: name});
+            await launch("cfg");
+            assert.deepEqual(calls, ["games/config"]);
+            assert.match($("save-status").textContent, /Not saved/);
+            assert.equal(name.value, "My game");
+            await launch("cfg");
+            assert.deepEqual(calls, ["games/config", "games/config", "games/launch"]);
+            assert.equal(selected.name, "My game");
+        """)
+
+    def test_settings_sections_and_config_fields(self):
+        _, page = self.request("/")
+        settings = page.split('id="settings">', 1)[1].split("</form>", 1)[0]
+        common, rest = settings.split('<details id="advanced-settings">')
+        advanced, actions = rest.split("</details>")
+        self.assertCountEqual(re.findall(r'name="(\w+)"', common), [
+            "name", "controller_mode", "audio_preset", "panel",
+        ])
+        self.assertCountEqual(re.findall(r'name="(\w+)"', advanced), [
+            "audio", "gpu_profile", "keep_refresh", "software_recorder", "guest", "fps",
+            "wine_effects", "wine_keysounds", "extra_spice_args",
+        ])
+        self.assertIn('<small id="save-status" role="status">', common)
+        self.assertIn("save automatically", actions)
+        for obsolete in ('id="save"', 'id="dirty"', "Save Settings", "Unsaved changes",
+                         "Discard your unsaved settings?", "Settings saved."):
+            self.assertNotIn(obsolete, page)
+        for label in re.findall(r"<label>(.*?)</label>", settings, re.S):
+            self.assertIn("<small>", label)
+        # Options spicecfg already has don't get a second switch here.
+        for control in ("scard", "iidxtdj"):
+            self.assertNotIn(f'id="{control}"', page)
+        self.assertNotIn("TDJ", page)
+        for control in ("autoorientation", "audio-default"):
+            self.assertIn(f'id="{control}"', common)
+        orientation = common.split('id="autoorientation">', 1)[1].split("</select>", 1)[0]
+        self.assertEqual(re.findall(r'value="(\d*)"', orientation), ["", "0", "1", "2", "3"])
+        for text in ("Advanced &amp; Troubleshooting", "Customized", "System default",
+                     "Audio Compatibility Fallbacks", "120 Hz", "Extra spice2x flags"):
+            self.assertIn(text, advanced)
+        self.assertNotIn("Quick add", page)
+        self.assertNotIn("data-flag", page)
+
+    def test_configure_copy(self):
+        _, page = self.request("/")
+        welcome = page.split('id="welcome"', 1)[1].split("</section>", 1)[0]
+        self.assertIn("<b>Configure and play</b>Set up your controls in spicecfg, then press Play.", welcome)
+        self.assertRegex(page, r'<button id="cfg"[^>]*>.*?</svg>Configure</button>')
+        for old in ("Configure Controls", "Map controls", "Controls saved"):
+            self.assertNotIn(old, page)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the readiness steps")
+    def test_readiness_distinguishes_blockers_from_recommendations_and_configuration(self):
+        _, page = self.request("/")
+        script = page[page.index("function showReadiness("):page.index("function updateStatus(")] + """
+            const assert = require("node:assert/strict");
+            const selected = {path: "/game", has_spice_exe: false, has_spicecfg: false};
+            const report = {pending: true}, reports = new Map([[selected.path, report]]);
+            const fixProgress = "", steps = {}, strip = {}, red = {};
+            const $ = id => id === "readiness" ? strip
+                : {classList: {toggle: (name, on) => { assert.equal(name, "primary"); red[id] = on; }}};
+            function setStep(id, label, style) { steps[id] = style; steps[id + "-label"] = label; }
+            assert.ok(showReadiness());
+            assert.equal(steps["controls-step-label"], "Configure");
+            report.pending = false;
+            report.result = {status: "blocking", summary: "You need spice2x to play."};
+            assert.equal(showReadiness(), report.result.summary);
+            assert.equal(steps["setup-step"], "next");
+            assert.deepEqual(red, {cfg: false, play: false});
+            selected.has_spice_exe = true;
+            assert.ok(showReadiness());  // Other missing requirements still block Play.
+            report.result = {status: "recommended"};
+            assert.equal(showReadiness(), "");
+            assert.equal(steps["setup-step"], "done");
+            assert.equal(steps["controls-step"], "next");
+            assert.deepEqual(red, {cfg: true, play: false});
+            assert.equal(steps["controls-step-label"], "Configure");
+            assert.equal(strip.hidden, false);
+            report.result = {status: "ready"};
+            assert.equal(showReadiness(), "");
+            assert.equal(strip.hidden, false);
+            selected.has_spicecfg = true;
+            assert.equal(showReadiness(), "");
+            assert.equal(strip.hidden, true);
+            assert.deepEqual(red, {cfg: false, play: true});
+            assert.equal(steps["controls-step-label"], "Configured");
+        """
+        result = sp.run([NODE, "-e", script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the JavaScript flag editor")
+    def test_flag_edits_preserve_shell_arguments(self):
+        _, page = self.request("/")
+        helpers = page[page.index("function parseFlags("):page.index("function syncFlagControls(")]
+        other = r"""-k "Driver file.dll" -windowpos -1920,0 'a -scard b' -k file\ name.dll ''"""
+        flags = other + r""" -scard '-scard' -iidx"tdj" -autoorientation '0' -sp2x-autoorientation 3"""
+        script = helpers + """
+            const args = parseFlags(process.argv[1]);
+            const rotated = setFlag(args, "autoorientation", "1");
+            const reset = setFlag(parseFlags(rotated), "autoorientation", "");
+            const added = setFlag(parseFlags(reset), "autoorientation", "2");
+            console.log(JSON.stringify([
+                args.find(arg => arg.key === "autoorientation").rotation, rotated, reset,
+                setFlag(parseFlags(added), "autoorientation", "2"), parseFlags('-k "unfinished')
+            ]));
+        """
+        result = sp.run([NODE, "-e", script, "--", flags], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rotation, rotated, reset, added, unfinished = json.loads(result.stdout)
+        self.assertEqual(rotation, "0")
+        self.assertEqual(shlex.split(rotated), shlex.split(other) + [
+            "-scard", "-scard", "-iidxtdj", "-autoorientation", "1",
+        ])
+        self.assertEqual(shlex.split(reset), shlex.split(other) + ["-scard", "-scard", "-iidxtdj"])
+        self.assertEqual(added, reset + " -autoorientation 2")
+        self.assertIsNone(unfinished)
 
     def test_reject_bad_host_origin_or_token(self):
         for host in ("localhost", "127.0.0.1", "127.0.0.1:0", self.server.host + ".example"):
@@ -149,6 +538,41 @@ class ServerTests(IsolatedLibrary):
         self.post_game("add", path=42, status=400)
         self.assertEqual(config.load_registry(), [])
 
+    def test_state_detects_amdgpu_from_render_drivers_only(self):
+        drm = self.root / "drm"
+        amd = self.root / "amdgpu"
+        intel = self.root / "i915"
+        amd.mkdir()
+        intel.mkdir()
+        for node, driver in (("card0", amd), ("renderD128", intel)):
+            device = drm / node / "device"
+            device.mkdir(parents=True)
+            (device / "driver").symlink_to(driver)
+        with mock.patch.object(amdgpu, "Path", return_value=drm):
+            self.assertFalse(self.request("/api/state")["has_amdgpu"])
+            device = drm / "renderD129/device"
+            device.mkdir(parents=True)
+            (device / "driver").symlink_to(amd)
+            self.assertTrue(self.request("/api/state")["has_amdgpu"])
+            with mock.patch.object(Path, "resolve", side_effect=PermissionError):
+                self.assertFalse(amdgpu.has_amdgpu())
+
+    def test_settings_metadata_uses_ea3_service_and_detected_audio_profile(self):
+        generic = self.post_game("config", config={"extra_spice_args": "-ea"})
+        self.assertFalse(generic["has_ea3_server"])
+        self.assertEqual(generic["default_audio_buffer"], "64")
+        (self.game / "prop").mkdir()
+        ea3 = self.game / "prop/ea3-config.xml"
+        ea3.write_text("<ea3><soft><model>LDJ</model></soft>"
+                       "<network><services>http://localhost:8080</services></network></ea3>")
+        (self.game / "bm2dx.dll").touch()
+        (self.game / "libaio.dll").touch()
+        iidx = self.post_game("config", config={"extra_spice_args": "-ea -iidxtdj", "audio_preset": "safe"})
+        self.assertFalse(iidx["has_ea3_server"])
+        self.assertEqual(iidx["default_audio_buffer"], "32")
+        ea3.write_text(ea3.read_text().replace("http://localhost:8080", "https://example.net/services"))
+        self.assertEqual(self.request("/api/state")["games"], [iidx | {"has_ea3_server": True}])
+
     def test_library_and_settings_survive_removal_without_game_writes(self):
         (self.game / "prop").mkdir()
         (self.game / "prop/ea3-config.xml").write_text("<ea3><soft><model>KFC</model><spec>H</spec></soft></ea3>")
@@ -165,6 +589,7 @@ class ServerTests(IsolatedLibrary):
         self.assertEqual(entry["name"], "SOUND VOLTEX")
         self.assertEqual((entry["model"], entry["profile"]), ("KFC", "KFC"))
         self.assertTrue(entry["has_spice_exe"])
+        self.assertEqual(entry["default_audio_buffer"], "64")
         self.assertEqual(self.request("/api/state")["games"], [entry])
         settings = {
             "name": 'Cabinet <one> "A"', "audio": "wineasio", "audio_preset": "balanced",
@@ -196,8 +621,162 @@ class ServerTests(IsolatedLibrary):
             {"extra_spice_args": ["\0"]}, {"wine": "/bin/false"}, {"exe": "../file.exe"},
         ):
             with self.subTest(invalid=invalid):
-                self.post_game("config", status=400, config=invalid)
+                response = self.post_game("config", status=400, config=invalid)
+                if invalid == {"extra_spice_args": "'unclosed"}:
+                    self.assertIn("Extra spice2x flags", response["error"])
+                    self.assertIn("quotes", response["error"])
         self.assertEqual(self.request("/api/state")["games"], [original])
+
+    def test_fingerprint_requires_auth_and_current_registration(self):
+        endpoint = "/api/games/fingerprint"
+        route = endpoint + "?" + urlencode({"path": self.path})
+        self.request(route, auth=False, status=403)
+        self.request(route, status=403, **{"X-Spice2Tux-Token": "invalid"})
+        for query in ("", "?path=", "?path=%00", "?path=~nonexistent-spice2tux-user/game"):
+            self.request(endpoint + query, status=400)
+        self.request(route, status=404)
+        self.assertFalse(config.data_root().exists())
+        self.post_game("add")
+        self.request(route)
+        self.assertFalse(self.state.exists())
+        self.assertFalse(config.runtime_dir().exists())
+        self.assertEqual(list(self.game.iterdir()), [])
+        self.post_game("remove")
+        self.request(route, status=404)
+
+    def test_fingerprint_polls_only_stat_until_launcher_metadata_changes(self):
+        route = "/api/games/fingerprint?" + urlencode({"path": self.path})
+        self.post_game("add")
+        initial = self.request(route)
+        with mock.patch.object(config, "_read_json", side_effect=AssertionError("unexpected read")):
+            self.assertEqual(self.request(route), initial)
+            (self.game / "spice64.exe").touch()
+            self.assertNotEqual(self.request(route), initial)
+        config.save_game_config(self.state, config.GameConfig(exe="custom.exe"))
+        exe = self.game / "custom.exe"
+        exe.touch()
+        custom = self.request(route)
+        exe.write_bytes(b"updated")
+        self.assertNotEqual(self.request(route), custom)
+        config.remove_game(self.game)
+        self.request(route, status=404)
+
+    def test_fingerprint_tracks_files_and_directories_without_probes_or_writes(self):
+        route = "/api/games/fingerprint?" + urlencode({"path": self.path})
+        config.save_game_config(self.state, config.GameConfig(exe="custom.exe"))
+        self.post_game("add")
+        runtime = config.runtime_dir()
+        (runtime / "dxvk").mkdir(parents=True)
+        self.xml.parent.mkdir(parents=True)
+        self.stack.enter_context(mock.patch.dict(os.environ, {"PCSCLITE_CSOCK_NAME": str(self.root / "pcsc")}))
+        for module, name in ((cli, "inspect_setup"), (sp, "Popen"), (game, "resolve_game"),
+                             (game, "detect_game_data"), (pcsc, "inspect"), (config, "_atomic_write")):
+            probe = self.stack.enter_context(mock.patch.object(module, name, side_effect=AssertionError(name)))
+            self.addCleanup(probe.assert_not_called)
+
+        def snapshot():
+            return {p: (p.stat().st_mtime_ns, p.stat().st_size) for p in self.root.rglob("*")}
+
+        def fingerprint():
+            before = snapshot()
+            result = self.request(route)
+            self.assertEqual(snapshot(), before)
+            self.assertEqual(set(result), {"fingerprint"})
+            self.assertRegex(result["fingerprint"], "^[0-9a-f]+$")
+            return result["fingerprint"]
+
+        initial = fingerprint()
+        self.assertEqual(fingerprint(), initial)
+        # Hold the parent mtime constant to prove individual file markers are sampled.
+        for path in (self.game / "spice64.exe", self.game / "spice.exe", self.game / "custom.exe",
+                     self.game / "d3d9.dll", self.prefix / "user.reg", self.xml, runtime / "dxvk/d3d9.dll"):
+            with self.subTest(path=path):
+                parent_time = path.parent.stat().st_mtime_ns
+                path.touch()
+                os.utime(path.parent, ns=(parent_time, parent_time))
+                created = fingerprint()
+                self.assertNotEqual(created, initial)
+                stamp = path.stat().st_mtime_ns
+                path.write_bytes(b"updated")
+                os.utime(path, ns=(stamp, stamp))
+                resized = fingerprint()
+                self.assertNotEqual(resized, created)
+                os.utime(path, ns=(stamp, stamp + 1_000_000_000))
+                self.assertNotEqual(fingerprint(), resized)
+                path.unlink()
+                os.utime(path.parent, ns=(parent_time, parent_time))
+                self.assertEqual(fingerprint(), initial)
+
+        for path in (self.game, self.game / "modules", self.game / "prop", runtime / "directx", runtime / "stubs64"):
+            with self.subTest(path=path):
+                path.mkdir(exist_ok=True)
+                before = fingerprint()
+                stamp = path.stat().st_mtime_ns
+                os.utime(path, ns=(stamp, stamp + 1_000_000_000))
+                self.assertNotEqual(fingerprint(), before)
+
+        before = fingerprint()
+        with socket.socket(socket.AF_UNIX) as sock:
+            sock.bind(str(pcsc.default_socket()))
+            self.assertNotEqual(fingerprint(), before)
+        pcsc.default_socket().unlink()
+        self.assertEqual(fingerprint(), before)
+
+    def test_fingerprint_uses_wine_prefix_and_spicecfg_override(self):
+        prefix = self.root / "shared"
+        (prefix / "dosdevices/c:").mkdir(parents=True)
+        self.post_game("config", config={"extra_spice_args": ["-cfgpath", r"C:\custom.xml"]})
+        route = "/api/games/fingerprint?" + urlencode({"path": self.path})
+        with mock.patch.dict(os.environ, {"WINEPREFIX": str(prefix)}):
+            before = self.request(route)
+            (prefix / "dosdevices/c:/custom.xml").touch()
+            self.assertNotEqual(self.request(route), before)
+
+    def test_info_only_refreshes_registered_paths(self):
+        route = "/api/games/info?" + urlencode({"path": self.path})
+        self.request("/api/games/info", status=400)
+        self.request(route, auth=False, status=403)
+        self.request(route, status=404)
+        self.assertFalse(config.data_root().exists())
+        self.post_game("add")
+        (self.game / "spice64.exe").touch()
+        (self.game / "prop").mkdir()
+        (self.game / "prop/ea3-config.xml").write_text("<ea3><soft><model>KFC</model></soft></ea3>")
+        updated = self.request(route)
+        self.assertTrue(updated["has_spice_exe"])
+        self.assertEqual(updated["model"], "KFC")
+        self.assertEqual(self.request("/api/state")["games"], [updated])
+        self.post_game("remove")
+        self.request(route, status=404)
+        self.assertEqual(config.load_registry(), [])
+
+    def test_info_refreshes_iidx_profile_after_spicecfg_without_game_writes(self):
+        (self.game / "prop").mkdir()
+        (self.game / "prop/ea3-config.xml").write_text("<ea3><soft><model>LDJ</model></soft></ea3>")
+        for name in ("spice64.exe", "bm2dx.dll", "libaio.dll"):
+            (self.game / name).touch()
+        before = {p: p.read_bytes() if p.is_file() else None for p in self.game.rglob("*")}
+        initial = self.post_game("config", config={"name": "Cabinet"})
+        self.assertEqual((initial["model"], initial["profile"]), ("LDJ", "LDJ"))
+        self.assertFalse(initial["has_spicecfg"])
+        self.assertFalse(initial["has_prefix"])
+        self.xml.parent.mkdir(parents=True)
+        (self.prefix / "user.reg").touch()
+        self.xml.write_text('<games><game name="Beatmania IIDX"><options>'
+                            '<option name="sp2x-iidxtdjw" value="1"/></options></game></games>')
+        route = "/api/games/info?" + urlencode({"path": self.path})
+        updated = self.request(route)
+        self.assertEqual(updated["name"], "Cabinet")
+        self.assertEqual(updated["profile"], "LDJ")
+        self.assertTrue(updated["has_prefix"])
+        self.assertTrue(updated["has_spicecfg"])
+        self.assertEqual(self.request("/api/state")["games"], [updated])
+        with mock.patch.object(config, "_save_registry") as write:
+            self.assertEqual(self.request(route), updated)
+            write.assert_not_called()
+        self.xml.write_text('<games><game name="Beatmania IIDX"/></games>')
+        self.assertEqual(self.request(route)["profile"], "LDJ")
+        self.assertEqual({p: p.read_bytes() if p.is_file() else None for p in self.game.rglob("*")}, before)
 
     def test_reject_data_runtime_and_prefix_inside_game(self):
         (self.root / "data").symlink_to(self.game)
@@ -222,15 +801,44 @@ class ServerTests(IsolatedLibrary):
         (self.game / "spice64.exe").touch()
         (self.game.parent / "notes.txt").touch()
         (self.game.parent / "empty").mkdir()
+        contents = self.game.parent / "contents"
+        (contents / "modules").mkdir(parents=True)
+        (contents / "modules/SOUNDVOLTEX.DLL").write_bytes(PE64)
         listing = self.request("/api/fs/list?" + urlencode({"path": self.game.parent}))
         self.assertEqual(listing["parent"], str(self.root))
+        self.assertFalse(listing["has_spice"])
+        self.assertFalse(listing["has_game_data"])
+        self.assertEqual(listing["detected_title"], "")
         self.assertEqual(listing["dirs"], [
-            {"name": "empty", "path": str(self.game.parent / "empty"), "has_spice": False},
-            {"name": self.game.name, "path": self.path, "has_spice": True},
+            {"name": "contents", "path": str(contents), "has_spice": False,
+             "has_game_data": True, "detected_title": "SOUND VOLTEX"},
+            {"name": "empty", "path": str(self.game.parent / "empty"), "has_spice": False,
+             "has_game_data": False, "detected_title": ""},
+            {"name": self.game.name, "path": self.path, "has_spice": True,
+             "has_game_data": False, "detected_title": ""},
         ])
-        self.assertEqual(self.request("/api/fs/list?" + urlencode({"path": self.path}))["dirs"], [])
+        route = "/api/fs/list?" + urlencode({"path": self.path})
+        current = self.request(route)
+        self.assertEqual(current["dirs"], [])
+        self.assertTrue(current["has_spice"])
+        self.assertFalse(current["has_game_data"])
         self.request("/api/fs/list?" + urlencode({"path": self.game / "spice64.exe"}), status=400)
+        (self.game / "spice64.exe").rename(self.game / "spice.exe")
+        (self.game / "popn19.dll").write_bytes(PE86)
+        current = self.request(route)
+        self.assertTrue(current["has_spice"])
+        self.assertTrue(current["has_game_data"])
+        self.assertEqual(current["detected_title"], "pop'n music")
         self.assertFalse(config.data_root().exists())
+
+    def test_folder_browser_reports_bad_paths_and_permissions(self):
+        file = self.game / "notes.txt"
+        file.touch()
+        for path in (self.game / "missing", file):
+            error = self.request("/api/fs/list?" + urlencode({"path": path}), status=400)
+            self.assertIn("Check the path", error["error"])
+        with mock.patch.object(web_gui, "_list_folders", side_effect=PermissionError):
+            self.assertIn("permission", self.request("/api/fs/list", status=400)["error"])
 
     def test_native_picker_cancel_and_fallback(self):
         with mock.patch.object(web_gui.shutil, "which", return_value=None):
@@ -245,23 +853,83 @@ class ServerTests(IsolatedLibrary):
 
     def test_check_uses_cli_saved_flags_and_optional_report(self):
         self.post_game("config", config={"audio_preset": "safe", "guest": True, "extra_spice_args": "-scard"})
-        with mock.patch.object(cli, "check_setup", return_value=("Fix   Install Wine.", False)) as check:
+        checks = diagnostics.SetupChecklist("debian")
+        checks.add("wine", "Wine runtime", "blocking", "Install Wine.", package="wine")
+        with mock.patch.object(cli, "inspect_setup", return_value=("Fix   Install Wine.", False, checks)) as check:
             result = self.post_game("check")
-            self.assertEqual(result, {"report": "Fix   Install Wine.", "summary": "Install Wine.",
-                                      "support_report": "", "ok": False})
+            self.assertEqual(result, {"report": "Fix   Install Wine.", "summary": checks.summary,
+                                      "support_report": "", "ok": False, "status": "blocking", "items": checks.items})
             args = check.call_args.args
             self.assertEqual(args[:4], (self.game, "spice64.exe", config.runtime_dir(), self.state))
             self.assertIn("scard", args[4].options)
             self.assertTrue(args[-2]["guest"])
             self.assertEqual(args[-1]["pw-quantum"].requested, "128")
             with mock.patch.object(web_gui, "diagnostics", mock.Mock()) as module:
-                check.return_value = ("Passed", True)
+                check.return_value = ("Passed", True, diagnostics.SetupChecklist("debian"))
                 module.build_support_report.return_value = "Support details"
                 result = self.post_game("check")
                 self.assertTrue(result["ok"])
                 self.assertEqual(result["support_report"], "Support details")
                 module.build_support_report.assert_called_once_with("Passed", self.state / "logs/launcher.log")
         self.assertEqual(list(self.game.iterdir()), [])
+
+    def make_iidx(self):
+        (self.game / "prop").mkdir()
+        (self.game / "prop/ea3-config.xml").write_text("<ea3><soft><model>LDJ</model></soft></ea3>")
+        (self.game / "bm2dx.dll").touch()
+        (self.game / "libaio.dll").touch()
+
+    def test_spicecfg_options_get_the_same_linux_handling_as_flags(self):
+        self.make_iidx()
+        self.post_game("add")
+        self.assertFalse(game.resolve_game(self.game, self.prefix, []).is_tdj)
+        self.xml.parent.mkdir(parents=True)
+        self.xml.write_text('<games><game name="Beatmania IIDX"><options><option name="iidxtdj" value="/ENABLED"/>'
+                            '<option name="scard" value="/ENABLED"/></options></game></games>')
+        updated = self.request("/api/games/info?" + urlencode({"path": self.path}))
+        self.assertEqual(updated["profile"], "LDJ")
+        self.assertEqual(updated["config"]["extra_spice_args"], [])
+        info = game.resolve_game(self.game, self.prefix, [])
+        self.assertTrue(info.is_tdj)
+        self.assertIn("scard", info.options)
+
+    def test_check_iidx_over_http(self):
+        self.make_iidx()
+        (self.game / "spice64.exe").touch()
+        self.post_game("add")
+        reader = pcsc.PcscStatus(Path("/run/pcscd/pcscd.comm"), False, [], False)
+        with (
+            mock.patch.object(web_gui, "diagnostics", diagnostics),
+            mock.patch.object(web_gui, "runtime_setup", runtime_setup),
+            mock.patch.object(runtime_setup, "select_wine", return_value=("wine", "system PATH")),
+            mock.patch.object(cli, "_wine_version", return_value="wine-10.1"),
+            mock.patch.object(cli, "_has_lib", return_value=True),
+            mock.patch.object(diagnostics, "check_vulkan_driver", return_value="ok"),
+            mock.patch.object(cli.audio, "pipewire_available", return_value=True),
+            mock.patch.object(diagnostics, "check_gstreamer_h264", return_value=(True, [])) as video,
+            mock.patch.object(pcsc, "inspect", return_value=reader),
+            mock.patch("shutil.which", side_effect=lambda exe: exe if exe in ("wine", "bsdtar") else None),
+        ):
+            result = self.post_game("check")
+            video.assert_called_once_with()
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["status"], "recommended")
+            self.assertIn(result["report"].replace(str(self.root), "~"), result["support_report"])
+            items = {item["id"]: item for item in result["items"]}
+            self.assertNotIn("card_reader", items)
+            self.assertNotIn("nvidia_stubs", items)
+            self.assertEqual(items["directx"]["action"], "install-directx")
+            self.assertEqual(items["dxvk"]["action"], "install-dxvk")
+            self.assertNotRegex(result["report"] + result["summary"], r"--\w|-iidxtdj|-scard")
+            with (
+                mock.patch.object(runtime_setup, "find_dxvk_d3d9", return_value=(Path("d3d9.dll"), "runtime")),
+                mock.patch.object(directx, "available", return_value={lib: Path(lib + ".dll") for lib in directx.LIBS}),
+            ):
+                ready = self.post_game("check")
+            self.assertTrue(ready["ok"])
+            self.assertEqual(ready["status"], "ready")
+            self.assertFalse(any("action" in item or "command" in item for item in ready["items"]
+                                 if item["id"] != "spice_exe"))
 
     def test_log_returns_last_hundred_lines(self):
         self.assertEqual(self.log(), {"log": "", "running": False, "exit_code": None})
@@ -285,6 +953,10 @@ class ServerTests(IsolatedLibrary):
             self.assertFalse(popen.call_args.kwargs.get("shell"))
             self.assertEqual(self.request("/api/state")["running"], [self.path])
             self.assertTrue(self.log()["running"])
+            self.assertFalse(self.log()["has_prefix"])
+            self.prefix.mkdir(parents=True)
+            (self.prefix / "user.reg").touch()
+            self.assertTrue(self.log()["has_prefix"])
             self.post_game("launch", mode="cfg", status=409)
             self.post_game("remove", status=409)
             popen.assert_called_once()
@@ -323,8 +995,10 @@ class ServerTests(IsolatedLibrary):
 
     def test_capabilities_and_all_actions_when_absent_and_present(self):
         actions = ["install-dxvk", "install-directx", "fix-card-reader", "create-shortcut", "add-to-steam"]
-        caps = ["can_install_dxvk", "can_install_directx", "can_fix_card_reader", "can_diagnostics", "can_shortcuts"]
-        self.assertEqual(self.request("/api/state")["capabilities"], dict.fromkeys(caps, False))
+        caps = ["can_install_dxvk", "can_install_directx",
+                "can_fix_card_reader", "can_diagnostics", "can_shortcuts"]
+        self.assertEqual(self.request("/api/state")["capabilities"],
+                         dict.fromkeys(caps, False))
         for action in actions:
             self.request("/api/actions/" + action, {}, status=501)
         self.post_game("config", config={"name": "My Cabinet"})
@@ -332,20 +1006,54 @@ class ServerTests(IsolatedLibrary):
               mock.patch.object(web_gui, "diagnostics", mock.Mock()) as diagnostics,
               mock.patch.object(web_gui, "shortcuts", mock.Mock()) as shortcuts,
               mock.patch.object(web_gui.pcsc, "inspect") as inspect):
-            diagnostics.apply_card_reader_fix.return_value = (True, "Fixed.")
-            shortcuts.create_desktop_shortcut.return_value = self.root / "game.desktop"
-            self.assertEqual(self.request("/api/state")["capabilities"], dict.fromkeys(caps, True))
+            diagnostics.apply_card_reader_fix.return_value = (True, "Reconnect the reader and run --check.")
+            shortcuts.is_steam_running.return_value = False
+            self.assertEqual(self.request("/api/state")["capabilities"],
+                             dict.fromkeys(caps, True))
             for action in actions:
                 data = {"path": self.path, "desktop_copy": True}
-                self.assertTrue(self.request("/api/actions/" + action, data)["ok"])
+                result = self.request("/api/actions/" + action, data)
+                self.assertTrue(result["ok"])
+                self.assertNotIn("--check", result["message"])
             runtime.install_dxvk.assert_called_once_with(config.runtime_dir())
             runtime.install_directx.assert_called_once_with(config.runtime_dir())
             diagnostics.apply_card_reader_fix.assert_called_once_with(inspect.return_value)
             shortcuts.create_desktop_shortcut.assert_called_once_with(
                 self.game, "My Cabinet", web_gui.LAUNCHER_BIN, desktop_copy=True)
-            shortcuts.add_to_steam.assert_called_once_with(self.game, "My Cabinet", web_gui.LAUNCHER_BIN)
+            shortcuts.is_steam_running.assert_called_once_with()
+            shortcuts.add_to_steam.assert_called_once_with(
+                self.game, "My Cabinet", web_gui.LAUNCHER_BIN, check_running=False)
             runtime.install_dxvk.side_effect = RuntimeError("Download failed")
             self.assertIn("Download failed", self.request("/api/actions/install-dxvk", {}, status=500)["error"])
+
+    def test_shortcut_destinations_and_messages(self):
+        self.post_game("add")
+        route = "/api/actions/create-shortcut"
+        desktop = self.root / "Desktop"
+        menu_only = {"ok": True, "message": "Shortcut added to your Applications menu."}
+        with mock.patch.object(web_gui, "shortcuts", shortcuts):
+            self.request(route, {"path": self.path, "desktop_copy": "false"}, status=400)
+            self.assertEqual(self.request(route, {"path": self.path, "desktop_copy": True}), menu_only)
+            self.assertFalse(desktop.exists())
+            entry, = (self.root / "data/applications").glob("*.desktop")
+            desktop.mkdir()
+            self.assertEqual(self.request(route, {"path": self.path, "desktop_copy": False}), menu_only)
+            self.assertEqual(self.request(route, {"path": self.path}), menu_only)
+            self.assertEqual(list(desktop.iterdir()), [])
+            result = self.request(route, {"path": self.path, "desktop_copy": True})
+            self.assertEqual(result, {"ok": True, "message": "Shortcut added to your Applications menu and desktop."})
+            self.assertEqual((desktop / entry.name).read_bytes(), entry.read_bytes())
+        self.assertEqual(list(self.game.iterdir()), [])
+
+    def test_running_steam_returns_notice_without_writing(self):
+        self.post_game("add")
+        with (mock.patch.object(web_gui, "shortcuts", shortcuts),
+              mock.patch.object(shortcuts, "is_steam_running", return_value=True),
+              mock.patch.object(shortcuts, "add_to_steam") as add):
+            result = self.request("/api/actions/add-to-steam", {"path": self.path})
+            self.assertEqual(result, {"ok": False, "message": shortcuts.STEAM_RUNNING_MESSAGE})
+            add.assert_not_called()
+        self.assertEqual(list(self.game.iterdir()), [])
 
     def test_shutdown(self):
         self.assertTrue(self.request("/api/shutdown", {})["ok"])

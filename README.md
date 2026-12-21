@@ -3,7 +3,7 @@
 Run **spice2x games** on Linux with **unmodified [spice2x](https://github.com/spice2x/spice2x.github.io)** — without polluting your Windows game folders.
 
 ### What it does for you
-- **Desktop launcher & shortcuts** — Manage your games, tune settings in plain English, configure controls (`spicecfg`), and create desktop or Steam shortcuts without touching a terminal.
+- **Desktop launcher & shortcuts** — Manage your games, tune settings in plain English, open `spicecfg` for controls, patches and options, and create desktop or Steam shortcuts without touching a terminal.
 - **Zero-hassle runtime setup** — Auto-discovers Wine 10.1+ / Proton / Lutris runners and existing DXVK/DirectX caches, with one-click `--install-dxvk` and SHA-256-verified `--install-directx`.
 - **Low-latency PipeWire audio** out of the box (built-in PipeWire ASIO bridge for ASIO and exclusive-WASAPI spice2x games — no JACK or WineASIO setup needed).
 - **Working DirectSound FX & WMAv2 audio decoding** under Wine (drop-in `dsdmo.dll` and `SpiceWMA.dll` plugins).
@@ -40,7 +40,7 @@ The launcher checks these for each game and gives you the install command for mo
 ### 3. Add `spice64.exe` and play
 Download official **[spice2x `26-12-21` or newer](https://github.com/spice2x/spice2x.github.io/releases)** and put `spice64.exe` (and `spicecfg.exe`) into your game folder just like on Windows.
 
-In the **Spice2Tux** launcher, click **Add Game**, select your game folder, use **Install DXVK** / **Install DirectX** if prompted, click **Configure Controls (spicecfg)**, and hit **Play**.
+In the **Spice2Tux** launcher, click **Add Game**, select your game folder, use **Install DXVK** / **Install DirectX** if prompted, click **Configure** to open spicecfg, and hit **Play**.
 
 Or from the CLI:
 ```bash
@@ -90,12 +90,13 @@ These are `spice2tux`'s own Linux options (any standard spice2x flags like `-sca
 
 `spice2tux` uses your distro's standard `pcscd` service, so any PC/SC reader (ACR122U, ACR1252U, Sony PaSoRi, etc.) works cleanly:
 
-1. Install `pcsclite` and `ccid` (plus `acsccid` on Arch / `libacsccid1` on Debian & Ubuntu / `pcsc-lite-acsccid` on Fedora for ACS ACR122U/ACR1252U readers), then click **Fix Card Reader** in the launcher or run:
+1. Install `pcsclite` and `ccid` (plus `acsccid` on Arch / `libacsccid1` on Debian & Ubuntu / `pcsc-lite-acsccid` on Fedora for ACS ACR122U/ACR1252U readers), and turn on the card reader option in spicecfg (**Configure**).
+2. If the launcher shows a card reader problem under **Details**, click **Fix Card Reader** or run:
    ```bash
    spice2tux --fix-card-reader
    ```
    *(Or manually enable `pcscd.socket` and, for ACR122U readers, blacklist `pn533`, `pn533_usb`, and `nfc` in `/etc/modprobe.d/blacklist-pn533.conf`.)*
-2. Confirm your reader shows up under `PC/SC readers` with `spice2tux --game /path/to/game --check`.
+3. Confirm your reader shows up under `PC/SC readers` with `spice2tux --game /path/to/game --check`.
 
 Games launched by `spice2tux` automatically ignore YubiKey readers so your card reader gets slot 1. Other applications can still use your YubiKey. Run `--check` to see which readers are ignored, or set `SPICE2TUX_ALLOW_YUBIKEY=1` to show them in the game too.
 
