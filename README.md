@@ -23,20 +23,16 @@ Install these once through your distro's package manager:
 - *(For in-game H.264 video playback)* GStreamer plugins: `gst-plugins-good`, `gst-plugins-bad`, `gst-plugins-libav`
 
 ### 2. Install `spice2tux`
-**Arch Linux (AUR):**
-```bash
-yay -S spice2tux-bin
-```
-
-**Other distros (tarball):**
-1. Download the latest `spice2tux-*-linux-x86_64.tar.gz` from the **[Releases](../../releases)** page.
-2. Extract it and run the installer:
-   ```bash
-   tar -xf spice2tux-*-linux-x86_64.tar.gz
-   cd spice2tux-*
-   ./install.sh
-   ```
-3. Open **Spice2Tux** from your desktop application menu (or run `spice2tux` in a terminal).
+- **Arch Linux (AUR):** install [`spice2tux-bin`](https://aur.archlinux.org/packages/spice2tux-bin) from the AUR.
+- **Other distros (tarball):**
+  1. Download the latest `spice2tux-*-linux-x86_64.tar.gz` from the **[Releases](../../releases)** page.
+  2. Extract it and run the installer:
+     ```bash
+     tar -xf spice2tux-*-linux-x86_64.tar.gz
+     cd spice2tux-*
+     ./install.sh
+     ```
+  3. Open **Spice2Tux** from your desktop application menu (or run `spice2tux` in a terminal).
 
 ### 3. Add `spice64.exe` and play
 Download official **[spice2x `26-12-21` or newer](https://github.com/spice2x/spice2x.github.io/releases)** and put `spice64.exe` (and `spicecfg.exe`) into your game folder just like on Windows.
