@@ -257,6 +257,34 @@ def _list_xrandr_monitors() -> dict[str, Monitor]:
     return parse_xrandr_monitors(lm.stdout, query)
 
 
+_WLROOTS_DESKTOPS = {"sway", "river", "wayfire", "labwc", "niri", "wlroots"}
+
+
+def missing_tool(monitors: dict[str, Monitor], orient_code: str | None, hz: int | None) -> str | None:
+    """The tool this desktop needs to rotate or change rate, if it isn't installed.
+
+    Pass no rate when the refresh rate should stay as it is.
+    """
+    primary = next(iter(monitors.values()), None)
+    if orient_code is None and (hz is None or (primary and _near(primary.refresh_hz, hz))):
+        return None
+    desktops = set(os.getenv("XDG_CURRENT_DESKTOP", "").lower().split(":"))
+    if os.getenv("WAYLAND_DISPLAY"):
+        if "kde" in desktops:
+            tool = "kscreen-doctor"
+        elif desktops & _WLROOTS_DESKTOPS:
+            tool = "wlr-randr"
+        elif "gnome" in desktops and orient_code is not None:
+            tool = "gdctl"  # Spice2Tux can't change GNOME's refresh rate.
+        else:
+            return None
+    elif os.getenv("DISPLAY") and not shutil.which("kscreen-doctor"):
+        tool = "xrandr"
+    else:
+        return None
+    return None if shutil.which(tool) else tool
+
+
 def list_monitors() -> dict[str, Monitor]:
     if os.getenv("DISPLAY") and shutil.which("xrandr"):
         try:

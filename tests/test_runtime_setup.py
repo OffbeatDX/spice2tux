@@ -759,6 +759,40 @@ class CliTests(RuntimeTest):
         with self.assertRaisesRegex(ValueError, "needs --install-spice2x"):
             cli.run({"game": str(self.game), "spice2x-channel": "stable"}, [])
 
+    def test_check_reports_required_stubs_and_missing_launcher(self):
+        write(self.game / "bm2dx.dll", pe(0x014C))
+
+        def check(model):
+            info = game.GameInfo(model, "", None, self.game, {}, "")
+            report, ok = cli.check_setup(self.game, "spice64.exe", self.runtime, self.home / "state",
+                                         info, "wine", self.home / "prefix", "test", {}, {}, {})
+            self.assertFalse(ok)
+            return report
+
+        with (
+            mock.patch.dict(os.environ, {"HOME": str(self.home)}),
+            mock.patch.object(cli.pcsc, "inspect"),
+            mock.patch.object(cli, "_has_lib", return_value=True),
+            mock.patch.object(cli.diagnostics, "check_vulkan_driver", return_value="ok"),
+            mock.patch("shutil.which", return_value=None),
+            mock.patch.object(cli.config, "bundled_runtime_dir", return_value=self.home / "bundled"),
+            mock.patch.object(setup, "missing_nvidia_dlls", return_value=["nvcuda.dll"]) as needed,
+        ):
+            report = check("LDJ")
+            self.assertIn(f"Missing spice64.exe in {self.game}", report)
+            self.assertIn("--install-spice2x", report)
+            self.assertIn("--exe spice.exe", report)
+            self.assertIn("Fix   beatmania IIDX can't start without nvcuda.dll", report)
+            self.assertIn("--install-nvidia-stubs", report)
+            needed.return_value = []
+            self.assertNotIn("--install-nvidia-stubs", check("KFC"))
+            needed.return_value = ["nvcuda.dll"]
+            for name in setup.NVIDIA_STUB_DLLS:
+                write(self.runtime / "stubs64" / name, pe())
+            report = check("KFC")
+            self.assertIn(f"NVIDIA stubs      nvcuda.dll ({self.runtime / 'stubs64'})", report)
+            self.assertNotIn("--install-nvidia-stubs", report)
+
     def test_installs_can_run_together_without_game_executable_or_wine(self):
         opts, args = cli.parse_cli(["--game", str(self.game), "--runtime", str(self.runtime),
                                     "--install-dxvk", "--install-directx", "--", "--install-dxvk"])
@@ -794,6 +828,7 @@ class CliTests(RuntimeTest):
             mock.patch.dict(os.environ, {"HOME": str(self.home)}),
             mock.patch.object(cli.pcsc, "inspect"),
             mock.patch.object(cli, "_has_lib", return_value=True),
+            mock.patch.object(cli.diagnostics, "check_vulkan_driver", return_value="ok"),
             mock.patch("shutil.which", return_value=None),
         ):
             report, _ = cli.check_setup(self.game, "spice64.exe", self.runtime, self.home / "state",

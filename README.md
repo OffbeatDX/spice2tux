@@ -20,7 +20,10 @@ Install these once through your distro's package manager:
 - **Wine** 10.1 or newer (64-bit) *(or an existing Steam Proton / Lutris Wine 10.1+ runner)*
 - **Vulkan** drivers for your GPU
 - **PipeWire** and **Python 3.10+**
+- *(To match the refresh rate or rotate the screen)* `kscreen-doctor` on KDE Plasma, `wlr-randr` on Sway and similar, `gdctl` on GNOME (rotation only) or `xrandr` on X11. Hyprland needs nothing extra.
 - *(For in-game H.264 video playback)* GStreamer plugins: `gst-plugins-good`, `gst-plugins-bad`, `gst-plugins-libav`
+
+The launcher checks these for each game and gives you the install command for most missing packages on Arch, Debian/Ubuntu, Fedora, openSUSE and Void.
 
 ### 2. Install `spice2tux`
 - **Arch Linux (AUR):** install [`spice2tux-bin`](https://aur.archlinux.org/packages/spice2tux-bin) from the AUR.

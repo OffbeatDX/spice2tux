@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from spice2tux import __main__ as cli
-from spice2tux import diagnostics, directx, game, pcsc
+from spice2tux import diagnostics, directx, display, game, pcsc
 
 
 class DistroTests(unittest.TestCase):
@@ -67,6 +67,35 @@ class DistroTests(unittest.TestCase):
 
 
 class ProbeTests(unittest.TestCase):
+    def test_vulkan_driver_probe_only_trusts_clear_answers(self):
+        for output, status in (("ok\n", "ok"), ("software\n", "software"), ("none\n", "none"),
+                               ("", "unknown"), ("Traceback", "unknown")):
+            with (self.subTest(output=output),
+                  mock.patch("subprocess.run", return_value=sp.CompletedProcess([], 0, output)) as run):
+                self.assertEqual(diagnostics.check_vulkan_driver(), status)
+                self.assertGreater(run.call_args.kwargs["timeout"], 0)
+        for err in (OSError("no python"), sp.TimeoutExpired("python", 10)):
+            with self.subTest(err=err), mock.patch("subprocess.run", side_effect=err):
+                self.assertEqual(diagnostics.check_vulkan_driver(), "unknown")
+
+    def test_vulkan_driver_package_matches_the_graphics_card(self):
+        for vendors, topic in (((), None), (("0x1002",), "vulkan-amd"), (("0x8086",), "vulkan-intel"),
+                               (("0x8086", "0x1002"), "vulkan-amd"), (("0x8086", "0x10de"), None)):
+            with self.subTest(vendors=vendors), tempfile.TemporaryDirectory() as tmp:
+                for i, vendor in enumerate(vendors):
+                    device = Path(tmp) / f"card{i}/device"
+                    device.mkdir(parents=True)
+                    (device / "vendor").write_text(vendor + "\n")
+                self.assertEqual(diagnostics.vulkan_driver_topic(Path(tmp)), topic)
+        for family in ("arch", "debian", "fedora", "opensuse", "void"):
+            for topic in ("vulkan-amd", "vulkan-intel", "xrandr", "wlr-randr"):
+                self.assertTrue(diagnostics.install_hint(family, topic).startswith("sudo "))
+        # Without a known package name there's no command to copy.
+        self.assertNotIn("sudo", diagnostics.install_hint("debian", "kscreen-doctor"))
+        checks = diagnostics.SetupChecklist("debian")
+        checks.add("display", "Display control", "recommended", "", package="gdctl")
+        self.assertNotIn("command", checks.items[0])
+
     def test_gstreamer_tool_missing(self):
         with mock.patch("shutil.which", return_value=None), mock.patch("subprocess.run") as run:
             self.assertEqual(diagnostics.check_gstreamer_h264(), (False, ["gst-inspect-1.0 (GStreamer)"]))
@@ -103,9 +132,53 @@ class ProbeTests(unittest.TestCase):
             self.assertFalse(diagnostics.check_gstreamer_h264()[0])
 
 
+class ChecklistTests(unittest.TestCase):
+    def test_summary_separates_required_steps_from_optional_improvements(self):
+        checks = diagnostics.SetupChecklist("debian")
+        checks.add("audio", "Audio", "ok", "Wine WASAPI")
+        checks.add("card_reader", "Card reader", "optional", "For physical cards")
+        self.assertEqual(checks.summary, "Ready to play")
+        checks.add("dxvk", "DXVK", "recommended", "Install DXVK")
+        self.assertEqual(checks.summary, "Ready to play · 1 improvement available")
+        checks.add("directx", "DirectX", "recommended", "Install DirectX")
+        self.assertEqual(checks.summary, "Ready to play · 2 improvements available")
+        checks.add("spice_exe", "spice2x", "blocking", "Install spice2x")
+        self.assertEqual(checks.summary, "You need spice2x to play.")
+        checks.add("wine", "Wine", "blocking", "Install Wine")
+        self.assertEqual(checks.summary, "2 steps left before you can play.")
+
+
 class CardReaderTests(unittest.TestCase):
     healthy = pcsc.PcscStatus(Path("/run/pcscd/pcscd.comm"), True, [], False)
     both = healthy._replace(pn533_conflict=True, socket_present=False)
+
+    def test_checklist_only_offers_relevant_repairs(self):
+        inactive = self.healthy._replace(socket_present=False)
+        for sc, enabled, missing, status, action, package in (
+            (self.healthy, True, False, "recommended", None, None),
+            (self.healthy._replace(readers=["Reader"]), True, False, "ok", None, None),
+            (inactive, True, True, "recommended", None, "pcsc"),
+            (inactive, True, False, "recommended", "fix-card-reader", None),
+            (self.both, False, False, "recommended", "fix-card-reader", None),
+            (self.healthy._replace(acr122u_missing_acsccid=True), False, False, "recommended", None, "acsccid"),
+        ):
+            with self.subTest(sc=sc, enabled=enabled, missing=missing):
+                checks = diagnostics.SetupChecklist("debian")
+                checks.card_reader(sc, enabled, missing)
+                item, = checks.items
+                self.assertTrue(item["shared"])
+                self.assertEqual(item["status"], status)
+                self.assertEqual(item.get("action"), action)
+                self.assertEqual(item.get("command"), diagnostics.install_hint("debian", package) if package else None)
+                self.assertNotIn("-scard", item["detail"])
+        # Without a reader turned on in spicecfg, or a driver conflict, there is nothing to show.
+        checks = diagnostics.SetupChecklist("void")
+        for sc, missing in ((inactive, True), (inactive, False), (self.healthy, False)):
+            checks.card_reader(sc, False, missing)
+        self.assertEqual(checks.items, [])
+        checks.card_reader(inactive, True, False)
+        self.assertIn("runit", checks.items[0]["detail"])
+        self.assertNotIn("action", checks.items[0])
 
     def test_minimal_commands(self):
         self.assertEqual(diagnostics.card_reader_fix_commands(self.healthy), [])
@@ -232,18 +305,235 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.reader = pcsc.PcscStatus(Path("/run/pcscd/pcscd.comm"), True, [], False)
         self.distro = diagnostics.DistroInfo("debian", "Debian")
 
-    def check_setup(self, found, tools=(), video=None, vulkan=True):
+    def check_setup(self, found, tools=(), video=None, vulkan=True, *, gui=False, opts=None,
+                    driver="ok", monitors=None, pipewire=True):
         with (
             mock.patch.object(diagnostics, "detect_distro", return_value=self.distro),
             mock.patch.object(diagnostics, "check_gstreamer_h264", return_value=video or (True, [])),
             mock.patch.object(directx, "available", return_value=found),
             mock.patch.object(pcsc, "inspect", return_value=self.reader),
             mock.patch.object(cli, "_has_lib", return_value=vulkan),
+            mock.patch.object(diagnostics, "check_vulkan_driver", return_value=driver),
+            mock.patch.object(cli.audio, "pipewire_available", return_value=pipewire),
             mock.patch.object(cli, "_wine_version", return_value="wine-10.0"),
             mock.patch("shutil.which", side_effect=lambda exe: exe if exe in tools else None),
         ):
-            return cli.check_setup(self.folder, "spice64.exe", self.root / "runtime", self.root / "state",
-                                   self.info, "wine", self.root / "prefix", "test", {}, {}, {})
+            check = cli.inspect_setup if gui else cli.check_setup
+            return check(self.folder, "spice64.exe", self.root / "runtime", self.root / "state",
+                         self.info, "wine", self.root / "prefix", "test", monitors or {}, opts or {}, {})
+
+    def test_blocking_checks_take_priority_and_packages_are_copyable(self):
+        (self.folder / "spice64.exe").unlink()
+        report, ok, checks = self.check_setup({}, video=(False, ["h264parse"]), vulkan=False, gui=True)
+        self.assertFalse(ok)
+        self.assertEqual(checks.status, "blocking")
+        self.assertNotRegex(report + checks.summary, r"--\w|-iidxtdj|-scard")
+        items = {item["id"]: item for item in checks.items}
+        self.assertEqual(len(items), len(checks.items))
+        self.assertEqual({key for key, item in items.items() if item["status"] == "blocking"},
+                         {"spice_exe", "wine", "vulkan"})
+        self.assertFalse(items["spice_exe"]["shared"])
+        for text in ("DLL", "modules", "spice64.exe"):
+            self.assertIn(text, items["spice_exe"]["detail"])
+        self.assertNotIn("action", items["spice_exe"])
+        for key, package in (("wine", "wine"), ("vulkan", "vulkan"), ("gstreamer", "gstreamer"),
+                             ("directx", "cabextract")):
+            self.assertTrue(items[key]["shared"])
+            self.assertEqual(items[key]["command"], diagnostics.install_hint("debian", package))
+            self.assertNotIn("action", items[key])
+        self.assertEqual(items["gstreamer"]["status"], "recommended")
+        self.assertEqual(items["directx"]["status"], "recommended")
+        self.assertEqual(items["audio"]["status"], "ok")
+        for item in checks.items:
+            self.assertTrue(item["label"] and item["detail"])
+            self.assertNotRegex(item["detail"], r"--\w|-iidxtdj|-scard")
+
+    def test_spice2x_install_only_for_missing_detected_executable(self):
+        def spice_item():
+            report, _, checks = self.check_setup({}, tools=("wine",), gui=True)
+            self.assertNotIn("--install-spice2x", report)
+            self.assertNotIn("--exe", report)
+            return next(item for item in checks.items if item["id"] == "spice_exe")
+
+        ready = spice_item()
+        self.assertEqual(ready["status"], "ok")
+        self.assertEqual(ready["detail"], "spice64.exe is in the game folder.")
+        self.assertNotIn("action", ready)
+        data = game.DetectedGameData("bm2dx.dll", self.folder / "bm2dx.dll", self.folder,
+                                     "x64", "spice64.exe", "beatmania IIDX")
+        with mock.patch.object(game, "detect_game_data", return_value=data):
+            ready = spice_item()
+            self.assertEqual((ready["status"], ready["action"], ready["action_label"]),
+                             ("ok", "install-spice2x", "Change version"))
+        (self.folder / "spice64.exe").unlink()
+        for arch, exe in (("x64", "spice64.exe"), ("x86", "spice.exe")):
+            data = game.DetectedGameData("bm2dx.dll", self.folder / "bm2dx.dll", self.folder,
+                                         arch, exe, "beatmania IIDX")
+            with self.subTest(arch=arch), mock.patch.object(game, "detect_game_data", return_value=data):
+                missing = spice_item()
+                self.assertEqual(missing["status"], "blocking")
+                self.assertFalse(missing["shared"])
+                self.assertEqual(missing["action"], "install-spice2x")
+                self.assertEqual(missing["action_label"], "Install spice2x")
+                self.assertIn(f"beatmania IIDX ({arch})", missing["detail"])
+                self.assertIn(exe, missing["detail"])
+                if arch == "x86":
+                    (self.folder / exe).touch()
+                    mismatch = spice_item()
+                    self.assertEqual(mismatch["status"], "blocking")
+                    self.assertIn("spice.exe", mismatch["detail"])
+                    self.assertIn("beatmania IIDX (x86)", mismatch["detail"])
+                    self.assertNotIn("action", mismatch)
+
+    def test_old_spice2x_blocks_play_only_with_a_card_reader(self):
+        def check():
+            _, ok, checks = self.check_setup({}, tools=("wine",), gui=True)
+            return ok, next(item for item in checks.items if item["id"] == "spice_exe")
+
+        self.assertEqual(check()[1]["status"], "ok")
+        self.info = self.info._replace(options={"scard": None})
+        ok, item = check()
+        self.assertFalse(ok)
+        self.assertEqual((item["status"], item["action"], item["action_label"]),
+                         ("blocking", "install-spice2x", "Update spice2x"))
+        self.assertIn("26-12-21", item["label"])
+        (self.folder / "spice64.exe").write_bytes(b"MZ wine_get_version")
+        self.assertEqual(check()[1]["status"], "ok")
+
+    def test_missing_graphics_driver_blocks_play_only_with_dxvk(self):
+        def check(driver, dxvk=None, topic="vulkan-amd"):
+            with (mock.patch.object(cli.runtime_setup, "find_dxvk_d3d9", return_value=(dxvk, "runtime")),
+                  mock.patch.object(diagnostics, "vulkan_driver_topic", return_value=topic)):
+                _, ok, checks = self.check_setup({}, tools=("wine",), gui=True, driver=driver)
+            return ok, next(item for item in checks.items if item["id"] == "vulkan")
+
+        ok, item = check("none", Path("d3d9.dll"))
+        self.assertEqual((ok, item["status"], item["command"]),
+                         (False, "blocking", "sudo apt install mesa-vulkan-drivers"))
+        self.assertNotIn("command", check("none", Path("d3d9.dll"), topic=None)[1])
+        # Wine's OpenGL renderer still works without DXVK.
+        for driver, dxvk in (("none", None), ("software", Path("d3d9.dll"))):
+            ok, item = check(driver, dxvk)
+            self.assertEqual((ok, item["status"]), (True, "recommended"))
+        for driver in ("ok", "unknown"):
+            ok, item = check(driver, Path("d3d9.dll"))
+            self.assertEqual((ok, item["status"]), (True, "ok"))
+
+    def test_audio_reports_missing_pipewire_instead_of_the_bridge(self):
+        def check(running, opts=None):
+            with (mock.patch.object(cli.audio, "find_pipewire_daemon", return_value=Path("daemon")),
+                  mock.patch.object(cli.audio, "find_asio_dll", return_value=Path("asio.dll"))):
+                _, ok, checks = self.check_setup({}, tools=("wine",), gui=True, opts=opts, pipewire=running)
+            self.assertTrue(ok)
+            return next(item for item in checks.items if item["id"] == "audio")
+
+        self.assertEqual((check(True)["status"], check(True)["detail"]), ("ok", "PipeWire ASIO bridge"))
+        self.assertEqual(check(False)["status"], "recommended")
+        self.assertIn("PipeWire isn’t running", check(False)["detail"])
+        self.assertEqual(check(False, {"audio": "wasapi"})["status"], "ok")
+
+    def test_display_tool_is_recommended_only_when_the_game_needs_it(self):
+        def check(desktop, hz=165.0, opts=None, tools=("wine",), **options):
+            self.info = self.info._replace(options={"iidxtdj": "", **options})
+            monitors = {"DP-1": display.Monitor(1920, 1080, 0, 0, hz)}
+            env = {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0", "XDG_CURRENT_DESKTOP": desktop}
+            if desktop == "X11":
+                del env["WAYLAND_DISPLAY"]
+            with mock.patch.dict(os.environ, env):
+                _, ok, checks = self.check_setup({}, tools=tools, gui=True, opts=opts, monitors=monitors)
+            self.assertTrue(ok)
+            return next((item for item in checks.items if item["id"] == "display"), None)
+
+        for desktop, tool, command in (("KDE", "kscreen-doctor", None), ("sway", "wlr-randr", "wlr-randr"),
+                                       ("X11", "xrandr", "x11-xserver-utils")):
+            with self.subTest(desktop=desktop):
+                item = check(desktop)
+                self.assertEqual(item["status"], "recommended")
+                self.assertIn(tool, item["detail"])
+                self.assertEqual(item.get("command"), command and "sudo apt install " + command)
+                self.assertIsNone(check(desktop, tools=("wine", tool)))
+                self.assertIsNone(check(desktop, hz=119.98))
+                self.assertIsNone(check(desktop, opts={"keep-refresh": True}))
+                self.assertIsNone(check(desktop, cfg=""))
+                self.assertIsNotNone(check(desktop, opts={"keep-refresh": True}, autoorientation="1"))
+        self.assertIsNone(check("ubuntu:GNOME"))  # No tool can change GNOME's rate for us.
+        self.assertIn("gdctl", check("ubuntu:GNOME", autoorientation="1")["detail"])
+        self.assertIsNone(check("Hyprland"))
+        self.assertIsNone(check("KDE", opts={"keep-refresh": True}, autoorientation="7"))  # Invalid.
+
+    def nvidia_check(self, needed, stubs, opts=None):
+        with (
+            mock.patch.object(cli.runtime_setup, "missing_nvidia_dlls", return_value=needed),
+            mock.patch.object(cli.runtime_setup, "find_nvidia_stubs", return_value=(stubs, [])),
+        ):
+            report, ok, checks = self.check_setup({}, tools=("wine",), gui=True, opts=opts)
+        self.assertNotIn("--install-nvidia-stubs", report)
+        return ok, {item["id"]: item for item in checks.items}
+
+    def test_nvidia_stubs_block_play_only_when_the_game_needs_them(self):
+        path = Path("stubs64/nvcuda.dll")
+        ok, items = self.nvidia_check(["nvcuda.dll"], {})
+        self.assertFalse(ok)
+        self.assertEqual(items["nvidia_stubs"]["status"], "blocking")
+        self.assertEqual(items["nvidia_stubs"]["action"], "install-nvidia-stubs")
+        ok, items = self.nvidia_check(["nvcuda.dll"], {"nvcuda.dll": path})
+        self.assertTrue(ok)
+        self.assertEqual(items["nvidia_stubs"]["status"], "ok")
+        ok, items = self.nvidia_check([], {})
+        self.assertTrue(ok)
+        self.assertNotIn("nvidia_stubs", items)
+
+    def test_software_recorder_supplies_its_own_encoder_dll(self):
+        opts = {"software-recorder": True}
+        plugin = mock.patch.object(cli.config, "runtime_file", side_effect=lambda _, *parts: (
+            Path(*parts) if "record" in parts else None))
+        with plugin:
+            ok, items = self.nvidia_check(["nvEncodeAPI64.dll"], {}, opts)
+            self.assertTrue(ok)
+            self.assertFalse(self.nvidia_check(["nvEncodeAPI64.dll"], {})[0])
+            # The launch turns the recorder off for -iidxnorec, so the game needs the stub again.
+            with mock.patch.object(self, "info", self.info._replace(options={"iidxnorec": None})):
+                self.assertFalse(self.nvidia_check(["nvEncodeAPI64.dll"], {}, opts)[0])
+        self.assertFalse(self.nvidia_check(["nvEncodeAPI64.dll"], {}, opts)[0])
+
+    def test_old_wine_and_local_dxvk_conflict_have_no_install_action(self):
+        (self.folder / "d3d9.dll").write_bytes(b"broken")
+        self.info = self.info._replace(model="M39", profile=None)
+        _, ok, checks = self.check_setup({}, tools=("wine",), gui=True)
+        self.assertTrue(ok)
+        self.assertEqual(checks.status, "recommended")
+        items = {item["id"]: item for item in checks.items}
+        self.assertNotIn("directx", items)
+        self.assertNotIn("nvidia_stubs", items)
+        self.assertNotIn("iidx_tdj", items)
+        self.assertIn("10.1", items["wine"]["detail"])
+        self.assertIn("d3d9.dll", items["dxvk"]["detail"])
+        for key in ("dxvk", "wine"):
+            self.assertEqual(items[key]["status"], "recommended")
+            self.assertNotIn("action", items[key])
+            self.assertNotIn("command", items[key])
+
+    def test_directx_for_generic_models_and_cabinet_prerequisites(self):
+        cabs = {lib: Path(cab) for lib, (cab, _, _) in directx.LIBS.items()}
+        for model, profile, options in (("LDJ", None, {"iidxtdjw": ""}), ("KFC", None, {}), ("", "LDJ", {})):
+            self.info = self.info._replace(model=model, profile=profile, options=options)
+            for found, tool, status, action, command in (
+                ({}, "bsdtar", "recommended", "install-directx", None),
+                (cabs, "", "recommended", None, "sudo apt install cabextract"),
+                (cabs, "cabextract", "ok", None, None),
+            ):
+                with self.subTest(model=model, profile=profile, tool=tool):
+                    _, _, checks = self.check_setup(found, tools=("wine", tool), gui=True)
+                    items = {item["id"]: item for item in checks.items}
+                    self.assertNotIn("iidx_tdj", items)
+                    self.assertEqual(items["directx"]["status"], status)
+                    self.assertEqual(items["directx"].get("action"), action)
+                    self.assertEqual(items["directx"].get("command"), command)
+
+    def test_unknown_distro_does_not_offer_prose_as_a_command(self):
+        self.distro = diagnostics.DistroInfo("unknown", "Other Linux")
+        _, _, checks = self.check_setup({}, gui=True)
+        self.assertFalse(any("command" in item for item in checks.items))
 
     def test_preflight_hints_for_missing_dependencies(self):
         self.reader = self.reader._replace(socket_present=False, pn533_conflict=True, acr122u_missing_acsccid=True)
@@ -292,6 +582,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         for text in ("Wine 10.1", "--wine PATH", "h264parse"):
             self.assertIn(text, report)
         self.assertNotIn("cabextract", report)
+        self.assertNotIn("tdj", report.lower())  # Not every IIDX version has TDJ mode.
 
     def test_diagnostics_reports_even_failed_setup_and_preserves_forwarding(self):
         opts, args = cli.parse_cli(["--game", str(self.folder), "--wine", "/usr/bin/wine", "--diagnostics", "--", "--fix-card-reader"])
