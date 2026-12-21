@@ -106,6 +106,7 @@ jobs:
           printf '%s\n' "$VERSION" > "$stage/VERSION"
           install -m 755 install.sh "$stage/install.sh"
           install -m 755 bin/spice2x-linux "$stage/bin/spice2x-linux"
+          install -Dm644 assets/spice2x-linux.svg "$stage/assets/spice2x-linux.svg"
           cp -a launcher/spice2x_linux "$stage/launcher/spice2x_linux"
           find "$stage/launcher/spice2x_linux" -name '__pycache__' -exec rm -rf {} +
 
@@ -121,6 +122,9 @@ jobs:
           # Verify staged release installs cleanly and reports exact VERSION
           tmp=$(mktemp -d)
           XDG_DATA_HOME="$tmp/share" SPICE2X_LINUX_BIN_DIR="$tmp/bin" bash "$stage/install.sh"
+          test -s "$tmp/share/applications/spice2x-linux.desktop"
+          test -s "$tmp/share/icons/hicolor/scalable/apps/spice2x-linux.svg"
+          test -s "$tmp/share/spice2x-linux/assets/spice2x-linux.svg"
           got=$("$tmp/bin/spice2x-linux" --version)
           if [ "$got" != "spice2x-linux $VERSION" ]; then
             echo "::error::expected version 'spice2x-linux $VERSION', got '$got'"; exit 1

@@ -57,6 +57,30 @@ fi
 
 ln -sfn "$install_root/bin/spice2x-linux" "$bin_dir/spice2x-linux"
 
+if [[ -f "$src_dir/assets/spice2x-linux.svg" ]]; then
+    install -Dm644 "$src_dir/assets/spice2x-linux.svg" "$install_root/assets/spice2x-linux.svg"
+    install -Dm644 "$src_dir/assets/spice2x-linux.svg" "$data_home/icons/hicolor/scalable/apps/spice2x-linux.svg"
+fi
+
+# Use the same Exec escaping as per-game shortcuts, including for custom bin paths.
+setup_exec=$(python3 -IB - "$install_root/launcher" "$bin_dir/spice2x-linux" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from spice2x_linux.shortcuts import desktop_exec_quote
+print(desktop_exec_quote([sys.argv[2], "--setup"]))
+PY
+)
+install -Dm644 /dev/stdin "$data_home/applications/spice2x-linux.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Spice2x Linux
+Comment=Run Spice2x arcade games on Linux
+Exec=$setup_exec
+Icon=spice2x-linux
+Categories=Game;Utility;
+Terminal=false
+EOF
+
 echo "Installed spice2x-linux to $install_root"
 echo "Launcher command: $bin_dir/spice2x-linux"
 if [[ ${#installed[@]} -gt 0 ]]; then

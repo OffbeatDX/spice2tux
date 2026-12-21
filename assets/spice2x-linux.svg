@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Spice2x Linux</title>
+  <defs>
+    <linearGradient id="c" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#32323a"/><stop offset=".5" stop-color="#1a1a20"/><stop offset="1" stop-color="#0f0f13"/></linearGradient>
+    <linearGradient id="w" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#484852"/><stop offset=".45" stop-color="#141418"/><stop offset="1" stop-color="#34343d"/></linearGradient>
+    <linearGradient id="t" x1=".3" y1="0" x2=".7" y2="1"><stop offset="0" stop-color="#383a46"/><stop offset=".4" stop-color="#181920"/><stop offset="1" stop-color="#0d0d11"/></linearGradient>
+    <linearGradient id="p" x1=".1" y1=".2" x2=".85" y2=".9"><stop offset="0" stop-color="#ff3b26"/><stop offset=".55" stop-color="#df1919"/><stop offset="1" stop-color="#9e0b0b"/></linearGradient>
+    <linearGradient id="s" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#46b543"/><stop offset="1" stop-color="#1a6620"/></linearGradient>
+    <g id="spk">
+      <path d="M3 66l4-3h24l2 3v58H3Z" fill="url(#c)" stroke="#2c2c34" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M4 66h28" stroke="#52525c"/>
+      <circle cx="18" cy="80" r="10.6" fill="#0d0d10" stroke="#e52222" stroke-width="2.2"/><circle cx="18" cy="80" r="7.8" fill="url(#w)" stroke="#9a9ca6" stroke-width=".9"/><circle cx="18" cy="80" r="3.2" fill="#18181d"/>
+      <circle cx="18" cy="95.5" r="2.8" fill="#0a0a0d" stroke="#7d808a"/>
+      <circle cx="18" cy="111" r="10.6" fill="#0d0d10" stroke="#e52222" stroke-width="2.2"/><circle cx="18" cy="111" r="7.8" fill="url(#w)" stroke="#9a9ca6" stroke-width=".9"/><circle cx="18" cy="111" r="3.2" fill="#18181d"/>
+    </g>
+  </defs>
+  <use href="#spk"/><use href="#spk" transform="translate(128) scale(-1 1)"/>
+  <path d="M35 88l4-6h50l4 6v36H35Z" fill="url(#c)" stroke="#2c2c34" stroke-width="1.2" stroke-linejoin="round"/>
+  <path d="M36 88h56" stroke="#52525c"/>
+  <circle cx="64" cy="101.5" r="8.8" fill="#15151a" stroke="#e52222" stroke-width="2"/><circle cx="64" cy="101.5" r="6.6" fill="url(#w)" stroke="#b0b2bc" stroke-width="1.2"/><circle cx="64" cy="101.5" r="2.5" fill="#0e0e12"/>
+  <rect x="46" y="113" width="36" height="6.8" rx="1.5" fill="#0b0b0e" stroke="#60626c"/>
+  <!-- Big, bold Tux sitting proudly behind the chili pepper -->
+  <g transform="translate(61 36)">
+    <path d="M-24 24c-6-13 1-48 24-48s30 35 24 48l-3 18h-42Z" fill="url(#t)" stroke="#5b5f70" stroke-width="1.8"/>
+    <path d="M-22 12c-11 6-14 19-5 25 5-2 8-9 9-17Zm44 0c11 6 14 19 5 25-5-2-8-9-9-17Z" fill="url(#t)" stroke="#5b5f70" stroke-width="1.4"/>
+    <path d="M-13-17c6-5 20-5 26 0" fill="none" stroke="#7d8296" stroke-width="2" stroke-linecap="round" opacity=".7"/>
+    <ellipse cy="25" rx="17" ry="20" fill="#f7f5f2"/>
+    <ellipse cx="-7.5" cy="-6" rx="5.6" ry="7.4" fill="#fff"/><ellipse cx="7.5" cy="-6" rx="5.6" ry="7.4" fill="#fff"/>
+    <circle cx="-5.8" cy="-5.4" r="3" fill="#111114"/><circle cx="5.8" cy="-5.4" r="3" fill="#111114"/>
+    <circle cx="-6.9" cy="-6.8" r="1.1" fill="#fff"/><circle cx="4.7" cy="-6.8" r="1.1" fill="#fff"/>
+    <path d="M-10.5 3.6c5.4-4.2 15.6-4.2 21 0-2.8 7.2-18.2 7.2-21 0Z" fill="#f59e0b" stroke="#b45309" stroke-width="1.3" stroke-linejoin="round"/>
+    <path d="M-7.8 3.6c4.6 3 11 3 15.6 0" fill="none" stroke="#b45309" stroke-width="1.1" stroke-linecap="round"/>
+  </g>
+  <!-- Sweeping glossy Spice2x red chili pepper -->
+  <path d="M18 42c2 18 20 29 44 28 20-1 31-19 41-27 6-4 13 0 15 8-7 19-26 37-55 37S13 70 18 42Z" fill="url(#p)" stroke="#8c0d0d" stroke-width="1.2" stroke-linejoin="round"/>
+  <path d="M20 51c4 15 21 25 44 24 19-1 29-15 39-27" fill="none" stroke="#ff9688" stroke-width="2.6" stroke-linecap="round" opacity=".78"/>
+  <path d="M33 76c11 5 28 7 43 3" fill="none" stroke="#ff6b5a" stroke-width="1.8" stroke-linecap="round" opacity=".58"/>
+  <path d="M104 43c3-5 8-6 12-9 4-5 6-12 6-16 0-2.5 4-2.5 4.5 0 .5 8-3.5 19-6.5 28-1 3-1 7-3 8-1-3-3-6-6-6-1-2-4-4-7-5Z" fill="url(#s)" stroke="#144d19" stroke-linejoin="round"/>
+  <path d="M109 41c5-4 10-11 13-20" fill="none" stroke="#7fe070" stroke-width="1.6" stroke-linecap="round" opacity=".78"/>
+</svg>
