@@ -1,0 +1,277 @@
+"""Desktop and Steam shortcut tests isolated from the user's home and Steam library."""
+import io
+import os
+from pathlib import Path
+import shlex
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+import xml.etree.ElementTree as ET
+
+from spice2x_linux import __main__ as cli
+from spice2x_linux import shortcuts
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ShortcutFormatTests(unittest.TestCase):
+    def test_desktop_exec_quotes_then_escapes_for_key_file(self):
+        args = ["/my bin/spice2x-linux", "--game", '50% "mix"', r"C:\games", "$a`b`", "", "%U"]
+        self.assertEqual(
+            shortcuts.desktop_exec_quote(args),
+            r'"/my bin/spice2x-linux" --game "50%% \\"mix\\"" "C:\\\\games" "\\$a\\`b\\`" "" "%%U"',
+        )
+        self.assertEqual(shortcuts.desktop_exec_quote(["line\nbreak"]), r'"line\nbreak"')
+        with self.assertRaises(ValueError):
+            shortcuts.desktop_exec_quote(["bad\0arg"])
+
+    def test_binary_vdf_wire_format(self):
+        entry = {"AppName": "音楽", "appid": 0xFE010203, "tags": {"0": "Arcade"}, "empty": {}}
+        expected = {"shortcuts": {"0": entry}}
+        wire = (
+            b"\x00shortcuts\0\x000\0\x01AppName\0" + "音楽".encode("utf-8") +
+            b"\0\x02appid\0\x03\x02\x01\xfe\x00tags\0\x010\0Arcade\0\x08"
+            b"\x00empty\0\x08\x08\x08\x08"
+        )
+        self.assertEqual(shortcuts.dump_binary_vdf(expected), wire)
+        self.assertEqual(shortcuts.parse_binary_vdf(wire), expected)
+        self.assertEqual(shortcuts.dump_binary_vdf(shortcuts.parse_binary_vdf(wire)), wire)
+
+    def test_reject_invalid_binary_vdf(self):
+        for data in (b"", b"\x01name\0no terminator", b"\x02n\0\x00", b"\x03n\0", b"\x08extra",
+                     b"\x00shortcuts\0\x08", b"\x01a\0b\0\x01a\0c\0\x08"):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                shortcuts.parse_binary_vdf(data)
+        for value in ("bad\0name", -1, 2**32, 0.5):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                shortcuts.dump_binary_vdf({"x": value})
+
+    def test_steam_appid_includes_exe_quotes_and_utf8_name(self):
+        self.assertEqual(shortcuts.steam_shortcut_appid('"/usr/bin/spice2x-linux"', "音楽"), 0x910EE67C)
+
+
+class ShortcutTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.game = self.root / "Game 1"
+        self.game.mkdir()
+        self.home = self.root / "home"
+        self.home.mkdir()
+        self.share = self.root / "share"
+        self.launcher = self.root / "my bin/spice2x-linux"
+        self.user = self.home / ".local/share/Steam/userdata/123"
+        self.vdf = self.user / "config/shortcuts.vdf"
+        self.backup = self.user / "config/shortcuts.vdf.bak"
+        env = mock.patch.dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(self.share))
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_slug_is_safe_stable_and_distinguishes_folders(self):
+        name = "../My Game!*"
+        slug = shortcuts.slugify(name, self.game)
+        self.assertRegex(slug, r"^my-game-[a-f0-9]+$")
+        self.assertNotEqual(slug, shortcuts.slugify(name, self.root / "Game 2"))
+        alias = self.root / "alias"
+        alias.symlink_to(self.game)
+        self.assertEqual(slug, shortcuts.slugify(name, alias))
+        self.assertRegex(shortcuts.slugify("音楽", self.game), r"^game-[a-f0-9]+$")
+
+    def test_desktop_entry_actions_copy_and_removal(self):
+        desktop = self.home / "Desktop"
+        desktop.mkdir()
+        path = shortcuts.create_desktop_shortcut(
+            self.game, "Beat Mix", self.launcher, extra_args=["--", "-w"], desktop_copy=True,
+        )
+        self.assertEqual(path.parent, self.share / "applications")
+        self.assertRegex(path.name, r"^spice2x-linux-beat-mix-[a-f0-9]+\.desktop$")
+        text = path.read_text(encoding="utf-8")
+        base = f'Exec="{self.launcher}" --game "{self.game}"'
+        for line in ("[Desktop Entry]", "Type=Application", "Name=Beat Mix (Spice2x)",
+                     base + " -- -w", "Icon=spice2x-linux", "Categories=Game;", "Terminal=false",
+                     "StartupNotify=true", "Actions=Configure;Setup;"):
+            self.assertIn(line, text.splitlines())
+        self.assertIn(f"[Desktop Action Configure]\nName=Configure\n{base} -- -cfg\n", text)
+        self.assertIn(f"[Desktop Action Setup]\nName=Setup\n{base} --setup\n", text)
+        copy = desktop / path.name
+        self.assertEqual(copy.read_bytes(), path.read_bytes())
+        self.assertEqual(copy.stat().st_mode & 0o777, 0o755)
+        self.assertTrue(shortcuts.remove_desktop_shortcut(self.game, "Beat Mix"))
+        self.assertFalse(path.exists())
+        self.assertFalse(copy.exists())
+        self.assertFalse(shortcuts.remove_desktop_shortcut(self.game, "Beat Mix"))
+        self.assertEqual(list(self.game.iterdir()), [])
+
+    def test_custom_applications_dir_and_missing_desktop(self):
+        apps = self.root / "other"
+        name = "Mix\nExec=wrong"
+        path = shortcuts.create_desktop_shortcut(
+            self.game, name, self.launcher, applications_dir=apps, desktop_copy=True,
+        )
+        self.assertEqual(path.parent, apps)
+        self.assertIn(r"Name=Mix\nExec=wrong (Spice2x)", path.read_text().splitlines())
+        self.assertFalse((self.home / "Desktop").exists())
+        self.assertTrue(shortcuts.remove_desktop_shortcut(self.game, name, applications_dir=apps))
+
+    def test_refuse_destinations_in_game_folder(self):
+        alias = self.root / "alias"
+        alias.symlink_to(self.game)
+        with self.assertRaises(ValueError):
+            shortcuts.create_desktop_shortcut(self.game, "Mix", self.launcher, applications_dir=alias / "apps")
+        with self.assertRaises(ValueError):
+            shortcuts.add_to_steam(self.game, "Mix", self.launcher, userdata_dirs=[alias])
+        self.assertEqual(list(self.game.iterdir()), [])
+
+    def test_discover_steam_users_and_skip_aliases(self):
+        self.user.mkdir(parents=True)
+        for invalid in ("0", "anonymous", "other1"):
+            (self.user.parent / invalid).mkdir()
+        (self.user.parent / "456").touch()
+        alternate = self.home / ".steam/steam/userdata"
+        alternate.mkdir(parents=True)
+        (alternate / "123").symlink_to(self.user)
+        (alternate / "456").mkdir()
+        flatpak = self.home / ".var/app/com.valvesoftware.Steam/.local/share/Steam/userdata/789"
+        flatpak.mkdir(parents=True)
+        users = [self.user, alternate / "456", flatpak]
+        self.assertEqual(shortcuts.find_steam_userdata_dirs(self.home), users)
+        paths = shortcuts.add_to_steam(self.game, "Mix", self.launcher)
+        self.assertEqual(paths, [user / "config/shortcuts.vdf" for user in users])
+        for path in paths:
+            self.assertTrue(path.is_file())
+            self.assertFalse(path.with_suffix(".vdf.bak").exists())
+
+    def test_no_steam_users(self):
+        with self.assertRaisesRegex(RuntimeError, "No Steam userdata"):
+            shortcuts.add_to_steam(self.game, "Mix", self.launcher)
+        self.user.mkdir(parents=True)
+        with self.assertRaisesRegex(RuntimeError, "No Steam userdata"):
+            shortcuts.add_to_steam(self.game, "Mix", self.launcher, userdata_dirs=[])
+
+    def test_steam_from_scratch(self):
+        args = ["--", "-p", "one player's game", "-scard"]
+        paths = shortcuts.add_to_steam(self.game, "Mix", self.launcher, extra_args=args, userdata_dirs=[self.user])
+        self.assertEqual(paths, [self.vdf])
+        self.assertFalse(self.backup.exists())
+        exe = f'"{self.launcher}"'
+        expected = {
+            "appid": shortcuts.steam_shortcut_appid(exe, "Mix"), "AppName": "Mix",
+            "Exe": exe, "StartDir": f'"{self.game}"',
+            "LaunchOptions": f'--game "{self.game}" ' + shlex.join(args),
+            "IsHidden": 0, "AllowDesktopConfig": 1, "AllowOverlay": 1,
+            "OpenVR": 0, "Devkit": 0, "LastPlayTime": 0, "tags": {"0": "spice2x-linux"},
+        }
+        self.assertEqual(shortcuts.parse_binary_vdf(self.vdf.read_bytes()), {"shortcuts": {"0": expected}})
+        self.assertEqual(list(self.game.iterdir()), [])
+
+    def test_steam_preserves_other_shortcuts_and_first_backup(self):
+        self.vdf.parent.mkdir(parents=True)
+        other = {"AppName": "Mix", "Exe": '"/bin/other"', "LaunchOptions": f'--game "{self.game}"'}
+        different_game = {"Exe": f'"{self.launcher}"', "LaunchOptions": f'--game "{self.game}0"'}
+        original = shortcuts.dump_binary_vdf({"shortcuts": {"0": other, "2": different_game}})
+        self.vdf.write_bytes(original)
+        shortcuts.add_to_steam(self.game, "Mix", self.launcher)
+        self.assertEqual(self.backup.read_bytes(), original)
+        shortcuts.add_to_steam(self.game, "Renamed", self.launcher, extra_args=["-w"])
+        updated = self.vdf.read_bytes()
+        shortcuts.add_to_steam(self.game, "Renamed", self.launcher, extra_args=["-w"])
+        self.assertEqual(self.vdf.read_bytes(), updated)
+        entries = shortcuts.parse_binary_vdf(updated)["shortcuts"]
+        self.assertEqual(set(entries), {"0", "2", "3"})
+        self.assertEqual(entries["0"], other)
+        self.assertEqual(entries["2"], different_game)
+        self.assertEqual(entries["3"]["AppName"], "Renamed")
+        self.assertEqual(entries["3"]["LaunchOptions"], f'--game "{self.game}" -w')
+        self.assertEqual(self.backup.read_bytes(), original)
+
+    def test_steam_preserves_play_history_settings_and_tags(self):
+        self.vdf.parent.mkdir(parents=True)
+        existing = {
+            "appname": "Old", "exe": '"spice2x-linux"', "LaunchOptions": shlex.join(["--game", str(self.game)]),
+            "LastPlayTime": 789, "AllowOverlay": 0, "tags": {"0": "Favorites"}, "icon": "custom.png",
+        }
+        self.vdf.write_bytes(shortcuts.dump_binary_vdf({"shortcuts": {"0": existing}}))
+        shortcuts.add_to_steam(self.game, "Mix", self.launcher)
+        entries = shortcuts.parse_binary_vdf(self.vdf.read_bytes())["shortcuts"]
+        self.assertEqual(list(entries), ["0"])
+        self.assertEqual(entries["0"]["appname"], "Mix")
+        self.assertNotIn("AppName", entries["0"])
+        self.assertEqual(entries["0"]["exe"], f'"{self.launcher}"')
+        self.assertEqual(entries["0"]["tags"], {"0": "Favorites", "1": "spice2x-linux"})
+        for key in ("LastPlayTime", "AllowOverlay", "icon"):
+            self.assertEqual(entries["0"][key], existing[key])
+
+    def test_steam_matches_manual_shortcuts_by_game_option_or_working_directory(self):
+        self.vdf.parent.mkdir(parents=True)
+        for options in ("", f'--fps --game="{self.game}"', "-- -w"):
+            with self.subTest(options=options):
+                manual = {"Exe": "spice2x-linux", "StartDir": f'"{self.game}"', "LaunchOptions": options}
+                other = dict(manual, LaunchOptions=f'--game "{self.game}0"')
+                self.vdf.write_bytes(shortcuts.dump_binary_vdf({"shortcuts": {"0": other, "1": manual}}))
+                shortcuts.add_to_steam(self.game, "Mix", self.launcher)
+                entries = shortcuts.parse_binary_vdf(self.vdf.read_bytes())["shortcuts"]
+                self.assertEqual(list(entries), ["0", "1"])
+                self.assertEqual(entries["0"], other)
+                self.assertEqual(entries["1"]["AppName"], "Mix")
+
+    def test_steam_invalid_file_never_overwritten(self):
+        self.vdf.parent.mkdir(parents=True)
+        for data in (b"\0shortcuts\0\x08", b"\x01shortcuts\0invalid\0\x08"):
+            self.vdf.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "shortcuts.vdf"):
+                shortcuts.add_to_steam(self.game, "Mix", self.launcher)
+            self.assertEqual(self.vdf.read_bytes(), data)
+            self.assertFalse(self.backup.exists())
+
+    def test_steam_failed_replace_preserves_original_and_cleans_temp_file(self):
+        self.vdf.parent.mkdir(parents=True)
+        original = shortcuts.dump_binary_vdf({"shortcuts": {}})
+        self.vdf.write_bytes(original)
+        self.backup.write_bytes(original)
+        with mock.patch.object(Path, "replace", side_effect=OSError), self.assertRaises(OSError):
+            shortcuts.add_to_steam(self.game, "Mix", self.launcher)
+        self.assertEqual(self.vdf.read_bytes(), original)
+        self.assertEqual(set(self.vdf.parent.iterdir()), {self.vdf, self.backup})
+
+    def test_cli_writes_both_without_launch_and_forwards_spice_args(self):
+        self.user.mkdir(parents=True)
+        args = ["--game", str(self.game), "--create-shortcut", "--add-to-steam", "--", "-w", "--setup"]
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
+            self.assertEqual(cli.run(*cli.parse_cli(args)), 0)
+        desktop, steam = map(Path, stdout.getvalue().splitlines())
+        self.assertEqual(steam, self.vdf)
+        self.assertIn(f'--game "{self.game}" -- -w --setup\n', desktop.read_text())
+        entry = shortcuts.parse_binary_vdf(steam.read_bytes())["shortcuts"]["0"]
+        self.assertEqual(entry["AppName"], self.game.name)
+        self.assertEqual(shlex.split(entry["LaunchOptions"]), ["--game", str(self.game), "--", "-w", "--setup"])
+        self.assertEqual(list(self.game.iterdir()), [])
+
+    def test_installer_respects_data_home_and_overrides(self):
+        env = {"HOME": str(self.home), "PATH": os.environ["PATH"], "XDG_DATA_HOME": str(self.share),
+               "SPICE2X_LINUX_BIN_DIR": str(self.launcher.parent)}
+        for custom_root in (False, True):
+            with self.subTest(custom_root=custom_root):
+                install_root = self.share / "spice2x-linux"
+                if custom_root:
+                    install_root = self.root / "custom install"
+                    env["SPICE2X_LINUX_HOME"] = str(install_root)
+                subprocess.run(["bash", ROOT / "install.sh"], env=env, check=True, capture_output=True)
+                self.assertEqual(self.launcher.resolve(), install_root / "bin/spice2x-linux")
+                lines = (self.share / "applications/spice2x-linux.desktop").read_text().splitlines()
+                for line in ("[Desktop Entry]", "Type=Application", "Name=Spice2x Linux",
+                             "Comment=Run Spice2x arcade games on Linux", f'Exec="{self.launcher}" --setup',
+                             "Icon=spice2x-linux", "Categories=Game;Utility;", "Terminal=false"):
+                    self.assertIn(line, lines)
+                icon = (self.share / "icons/hicolor/scalable/apps/spice2x-linux.svg").read_bytes()
+                self.assertEqual(icon, (ROOT / "assets/spice2x-linux.svg").read_bytes())
+                self.assertEqual(icon, (install_root / "assets/spice2x-linux.svg").read_bytes())
+                self.assertLess(len(icon), 8192)
+                self.assertEqual(ET.fromstring(icon).get("viewBox"), "0 0 128 128")
+                self.assertEqual(list(self.home.iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

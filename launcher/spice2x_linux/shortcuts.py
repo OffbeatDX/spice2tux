@@ -1,0 +1,317 @@
+"""Desktop menu entries and Steam non-Steam shortcuts for individual games."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import shlex
+import tempfile
+import zlib
+
+
+def slugify(name: str, game_dir: Path) -> str:
+    stem = re.sub(r"[^a-z0-9]+", "-", name.lower())[:80].strip("-") or "game"
+    digest = hashlib.sha256(os.fsencode(game_dir.resolve())).hexdigest()[:16]
+    return f"{stem}-{digest}"
+
+
+def _double_quote(value: str) -> str:
+    return '"' + re.sub(r'(["$`\\])', r'\\\1', value) + '"'
+
+
+def _desktop_value(value: str) -> str:
+    if "\0" in value:
+        raise ValueError("Desktop entry values cannot contain NUL")
+    return value.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+
+
+def desktop_exec_quote(args: list[str]) -> str:
+    """Encode argv for a desktop file, including the key file's own escape layer."""
+    words = [arg if re.fullmatch(r"[\w./:@+,=-]+", arg) else _double_quote(arg) for arg in args]
+    return _desktop_value(" ".join(words).replace("%", "%%"))
+
+
+def _check_destination(path: Path, game_dir: Path) -> None:
+    if path.parent.resolve().is_relative_to(game_dir):
+        raise ValueError(f"Refusing to modify shortcuts inside the game folder: {path}")
+
+
+def _atomic_write(path: Path, data: bytes, mode: int = 0o600) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        tmp = Path(out.name)
+        try:
+            out.write(data)
+            out.flush()
+            tmp.chmod(mode)
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def _desktop_paths(game_dir: Path, name: str, applications_dir: Path | None) -> tuple[Path, Path]:
+    if applications_dir is None:
+        data_home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+        applications_dir = data_home / "applications"
+    filename = f"spice2x-linux-{slugify(name, game_dir)}.desktop"
+    return applications_dir / filename, Path.home() / "Desktop" / filename
+
+
+def create_desktop_shortcut(
+    game_dir: Path,
+    display_name: str,
+    launcher_bin: str | Path,
+    *,
+    extra_args: list[str] | None = None,
+    applications_dir: Path | None = None,
+    desktop_copy: bool = False,
+) -> Path:
+    game_dir = game_dir.resolve()
+    path, copy = _desktop_paths(game_dir, display_name, applications_dir)
+    base = [str(launcher_bin), "--game", str(game_dir)]
+    entry = f"""[Desktop Entry]
+Type=Application
+Name={_desktop_value(display_name)} (Spice2x)
+Exec={desktop_exec_quote(base + (extra_args or []))}
+Icon=spice2x-linux
+Categories=Game;
+Terminal=false
+StartupNotify=true
+Actions=Configure;Setup;
+
+[Desktop Action Configure]
+Name=Configure
+Exec={desktop_exec_quote(base + ["--", "-cfg"])}
+
+[Desktop Action Setup]
+Name=Setup
+Exec={desktop_exec_quote(base + ["--setup"])}
+""".encode("utf-8")
+    _check_destination(path, game_dir)
+    _atomic_write(path, entry, 0o644)
+    if desktop_copy and copy.parent.is_dir():
+        _check_destination(copy, game_dir)
+        _atomic_write(copy, entry, 0o755)
+    return path
+
+
+def remove_desktop_shortcut(
+    game_dir: Path, display_name: str, *, applications_dir: Path | None = None
+) -> bool:
+    game_dir = game_dir.resolve()
+    removed = False
+    for path in _desktop_paths(game_dir, display_name, applications_dir):
+        if path.is_file():
+            _check_destination(path, game_dir)
+            path.unlink()
+            removed = True
+    return removed
+
+
+def parse_binary_vdf(data: bytes) -> dict:
+    """Read the binary KeyValues types used by Steam shortcuts, rejecting lossy edits."""
+    pos = 0
+
+    def read_string() -> str:
+        nonlocal pos
+        end = data.find(b"\0", pos)
+        if end == -1:
+            raise ValueError("Unterminated VDF string")
+        value = data[pos:end].decode("utf-8")
+        pos = end + 1
+        return value
+
+    def read_map() -> dict:
+        nonlocal pos
+        result = {}
+        while pos < len(data):
+            kind = data[pos]
+            pos += 1
+            if kind == 0x08:
+                return result
+            key = read_string()
+            if key in result:
+                raise ValueError(f"Duplicate VDF key: {key!r}")
+            if kind == 0x00:
+                result[key] = read_map()
+            elif kind == 0x01:
+                result[key] = read_string()
+            elif kind == 0x02:
+                if pos + 4 > len(data):
+                    raise ValueError("Truncated VDF integer")
+                result[key] = int.from_bytes(data[pos:pos + 4], "little")
+                pos += 4
+            else:
+                raise ValueError(f"Unsupported VDF type: {kind:#x}")
+        raise ValueError("Unterminated VDF map")
+
+    root = read_map()
+    if pos != len(data):
+        raise ValueError("Trailing bytes after VDF root")
+    return root
+
+
+def dump_binary_vdf(obj: dict) -> bytes:
+    data = bytearray()
+
+    def write_string(value: str) -> None:
+        if not isinstance(value, str) or "\0" in value:
+            raise ValueError("VDF strings must be text without NUL")
+        data.extend(value.encode("utf-8"))
+        data.append(0)
+
+    def write_map(values: dict) -> None:
+        for key, value in values.items():
+            if isinstance(value, dict):
+                data.append(0x00)
+                write_string(key)
+                write_map(value)
+            elif isinstance(value, str):
+                data.append(0x01)
+                write_string(key)
+                write_string(value)
+            elif isinstance(value, int) and 0 <= value <= 0xFFFFFFFF:
+                data.append(0x02)
+                write_string(key)
+                data.extend(value.to_bytes(4, "little"))
+            else:
+                raise ValueError(f"Unsupported VDF value for {key!r}")
+        data.append(0x08)
+
+    write_map(obj)
+    return bytes(data)
+
+
+def steam_shortcut_appid(exe: str, app_name: str) -> int:
+    return (zlib.crc32((exe + app_name).encode("utf-8")) | 0x80000000) & 0xFFFFFFFF
+
+
+def find_steam_userdata_dirs(home: Path | None = None) -> list[Path]:
+    home = home or Path.home()
+    roots = (
+        home / ".local/share/Steam",
+        home / ".steam/steam",
+        home / ".var/app/com.valvesoftware.Steam/.local/share/Steam",
+    )
+    users = []
+    for root in roots:
+        for user in sorted((root / "userdata").glob("*")):
+            if re.fullmatch(r"[0-9]+", user.name) and user.name != "0" and user.is_dir():
+                resolved = user.resolve()
+                if resolved not in users:
+                    users.append(resolved)
+    return users
+
+
+def _matches_game(entry: dict, game_dir: Path, exe: str) -> bool:
+    fields = {key.lower(): value for key, value in entry.items()}
+    tags = fields.get("tags", {})
+    launcher = fields.get("exe", "")
+    tagged = isinstance(tags, dict) and "spice2x-linux" in tags.values()
+    if not tagged and launcher != exe and Path(str(launcher).strip('"')).name != "spice2x-linux":
+        return False
+
+    options = fields.get("launchoptions", "")
+    if not isinstance(options, str):
+        return False
+    # Recognize our own quoting verbatim even for paths containing shell metacharacters.
+    prefix = "--game " + _double_quote(str(game_dir))
+    if options == prefix or options.startswith(prefix + " "):
+        return True
+    try:
+        args = shlex.split(options)
+    except ValueError:
+        return False
+    for i, arg in enumerate(args):
+        if arg == "--":
+            break
+        if arg == "--game":
+            return i + 1 < len(args) and args[i + 1] == str(game_dir)
+        if arg.startswith("--game="):
+            return arg == f"--game={game_dir}"
+    # Without --game the launcher uses Steam's working directory.
+    return fields.get("startdir") in (str(game_dir), _double_quote(str(game_dir)))
+
+
+def _next_key(values: dict) -> str:
+    return str(max((int(k) for k in values if k.isdecimal()), default=-1) + 1)
+
+
+def _update_steam_entry(entries: dict, game_dir: Path, fields: dict) -> None:
+    for entry in entries.values():
+        if isinstance(entry, dict) and _matches_game(entry, game_dir, fields["Exe"]):
+            break
+    else:
+        entry = entries[_next_key(entries)] = {}
+
+    # Steam may change key capitalization. Keep user tags, play history and settings.
+    keys = {key.lower(): key for key in entry}
+    for key, value in fields.items():
+        entry[keys.get(key.lower(), key)] = value
+    defaults = {
+        "IsHidden": 0, "AllowDesktopConfig": 1, "AllowOverlay": 1,
+        "OpenVR": 0, "Devkit": 0, "LastPlayTime": 0,
+    }
+    for key, value in defaults.items():
+        if key.lower() not in keys:
+            entry[key] = value
+    tags = entry.setdefault(keys.get("tags", "tags"), {})
+    if not isinstance(tags, dict):
+        raise ValueError("Invalid tags map in Steam shortcut")
+    if "spice2x-linux" not in tags.values():
+        tags[_next_key(tags)] = "spice2x-linux"
+
+
+def add_to_steam(
+    game_dir: Path,
+    display_name: str,
+    launcher_bin: str | Path,
+    *,
+    extra_args: list[str] | None = None,
+    userdata_dirs: list[Path] | None = None,
+) -> list[Path]:
+    """Update each account's shortcuts while Steam is closed."""
+    if userdata_dirs is None:
+        userdata_dirs = find_steam_userdata_dirs()
+    if not userdata_dirs:
+        raise RuntimeError("No Steam userdata directories found. Sign into Steam and exit it first.")
+
+    game_dir = game_dir.resolve()
+    exe = _double_quote(str(launcher_bin))
+    start_dir = _double_quote(str(game_dir))
+    options = f"--game {start_dir}"
+    if extra_args:
+        options += " " + shlex.join(extra_args)
+    fields = {
+        "appid": steam_shortcut_appid(exe, display_name),
+        "AppName": display_name,
+        "Exe": exe,
+        "StartDir": start_dir,
+        "LaunchOptions": options,
+    }
+    paths = []
+    for user in userdata_dirs:
+        path = user / "config/shortcuts.vdf"
+        _check_destination(path, game_dir)
+        try:
+            original = path.read_bytes()
+        except FileNotFoundError:
+            original = None
+            root = {"shortcuts": {}}
+        else:
+            try:
+                root = parse_binary_vdf(original)
+            except ValueError as err:
+                raise ValueError(f"Cannot read {path}: {err}") from err
+        entries = root.get("shortcuts")
+        if not isinstance(entries, dict):
+            raise ValueError(f"Missing shortcuts map in {path}")
+
+        _update_steam_entry(entries, game_dir, fields)
+        updated = dump_binary_vdf(root)
+        if updated != original:
+            backup = path.with_suffix(".vdf.bak")
+            if original is not None and not backup.exists():
+                _atomic_write(backup, original)
+            _atomic_write(path, updated)
+        paths.append(path)
+    return paths

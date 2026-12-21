@@ -9,7 +9,7 @@ import signal
 import subprocess as sp
 import sys
 
-from . import amdgpu, audio, config, diagnostics, directx, display, game, gui, pcsc, runtime_setup
+from . import amdgpu, audio, config, diagnostics, directx, display, game, gui, pcsc, runtime_setup, shortcuts
 
 HELP = """spice2x-linux [Linux options] [--] [Spice2x arguments...]
 
@@ -48,6 +48,8 @@ Linux options:
   --diagnostics           Print setup, desktop details and recent logs with home paths shortened
   --fix-card-reader       Fix ACR122U driver conflicts and enable pcscd.socket (requires root)
   --setup                 Open optional KDialog/Zenity setup menu
+  --create-shortcut       Add this game to the desktop applications menu
+  --add-to-steam          Add this game to each local Steam library (exit Steam first)
   --version               Show version and exit
   --help                  Show this help
 """
@@ -61,7 +63,8 @@ BOOL_FLAGS = {
     "--save-config", "--list-games", "--add-game",
     "--refresh-120", "--keep-refresh", "--wine-effects", "--wine-keysounds",
     "--software-recorder", "--guest", "--fps", "--install-dxvk", "--install-directx",
-    "--no-profile", "--check", "--diagnostics", "--fix-card-reader", "--setup", "--version", "--help",
+    "--no-profile", "--check", "--diagnostics", "--fix-card-reader", "--setup",
+    "--create-shortcut", "--add-to-steam", "--version", "--help",
 }
 
 
@@ -598,6 +601,17 @@ def run(opts: dict, spice_args: list[str]) -> int:
     default_prefix = (state_dir / "prefix").resolve()
 
     info = game.resolve_game(game_dir, prefix, spice_args, use_profiles=not opts.get("no-profile"))
+    if opts.get("create-shortcut") or opts.get("add-to-steam"):
+        launcher = Path(__file__).resolve().parents[2] / "bin/spice2x-linux"
+        name = info.display_name if info.model else game_dir.name
+        extra_args = ["--", *spice_args] if spice_args else []
+        if opts.get("create-shortcut"):
+            print(shortcuts.create_desktop_shortcut(game_dir, name, launcher, extra_args=extra_args))
+        if opts.get("add-to-steam"):
+            for path in shortcuts.add_to_steam(game_dir, name, launcher, extra_args=extra_args):
+                print(path)
+        return 0
+
     buffers = config.buffer_prefs(state_dir, info.profile, opts)
     if opts.get("save-config"):
         for key in vars(saved):
