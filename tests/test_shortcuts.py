@@ -52,6 +52,73 @@ class ShortcutFormatTests(unittest.TestCase):
         self.assertEqual(shortcuts.steam_shortcut_appid('"/usr/bin/spice2tux"', "音楽"), 0xE5364F2A)
 
 
+class SteamProcessTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name) / "home"
+        self.pid_file = self.home / ".steam/steam.pid"
+        self.pid_file.parent.mkdir(parents=True)
+        self.proc = Path(tmp.name) / "proc"
+        self.proc.mkdir()
+
+    def process(self, pid, comm="steam", cmdline=b"", state="S (sleeping)"):
+        folder = self.proc / pid
+        folder.mkdir()
+        (folder / "comm").write_text(comm + "\n")
+        (folder / "cmdline").write_bytes(cmdline)
+        (folder / "status").write_text(f"Name:\t{comm}\nState:\t{state}\n")
+        return folder
+
+    def test_pid_file_checks_live_comm_or_command_before_scanning(self):
+        self.process("123")
+        self.process("456", "client", b"/opt/Steam/steam\0-silent\0")
+        with mock.patch.object(Path, "iterdir", side_effect=AssertionError("unexpected scan")):
+            for pid in ("123", "456"):
+                with self.subTest(pid=pid):
+                    self.pid_file.write_text(pid + "\n")
+                    self.assertTrue(shortcuts.is_steam_running(self.home, self.proc))
+
+    def test_scan_with_missing_malformed_or_stale_pid(self):
+        self.process("123", "steamwebhelper", b"steamwebhelper\0/usr/bin/steam\0")
+        self.process("self")
+        for value in (None, b"\xff", b"self", b"999", b"123"):
+            with self.subTest(value=value):
+                if value is not None:
+                    self.pid_file.write_bytes(value)
+                self.assertFalse(shortcuts.is_steam_running(self.home, self.proc))
+        self.process("456")
+        self.assertTrue(shortcuts.is_steam_running(self.home, self.proc))
+        self.pid_file.write_text("invalid")
+        self.assertTrue(shortcuts.is_steam_running(self.home, self.proc))
+
+    def test_scan_finds_executable_basename_without_pid_file(self):
+        process = self.process("123", "client")
+        (process / "exe").symlink_to("/opt/Steam/steam")
+        self.assertTrue(shortcuts.is_steam_running(self.home, self.proc))
+
+    def test_zombie_ignored_by_pid_file_and_scan(self):
+        self.pid_file.write_text("123")
+        self.process("123", state="Z (zombie)")
+        self.assertFalse(shortcuts.is_steam_running(self.home, self.proc))
+        self.process("456")
+        self.assertTrue(shortcuts.is_steam_running(self.home, self.proc))
+
+    def test_other_users_steam_is_ignored(self):
+        self.pid_file.write_text("123")
+        self.process("123")
+        with mock.patch.object(os, "getuid", return_value=os.getuid() + 1):
+            self.assertFalse(shortcuts.is_steam_running(self.home, self.proc))
+
+    def test_missing_proc_and_disappearing_processes(self):
+        self.assertFalse(shortcuts.is_steam_running(self.home, self.proc / "missing"))
+        (self.proc / "123").mkdir()
+        (self.proc / "456").symlink_to(self.proc / "gone")
+        self.assertFalse(shortcuts.is_steam_running(self.home, self.proc))
+        self.process("789")
+        self.assertTrue(shortcuts.is_steam_running(self.home, self.proc))
+
+
 class ShortcutTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -69,6 +136,9 @@ class ShortcutTests(unittest.TestCase):
         env = mock.patch.dict(os.environ, HOME=str(self.home), XDG_DATA_HOME=str(self.share))
         env.start()
         self.addCleanup(env.stop)
+        running = mock.patch.object(shortcuts, "is_steam_running", return_value=False)
+        self.steam_running = running.start()
+        self.addCleanup(running.stop)
 
     def test_slug_is_safe_stable_and_distinguishes_folders(self):
         name = "../My Game!*"
@@ -143,6 +213,25 @@ class ShortcutTests(unittest.TestCase):
         for path in paths:
             self.assertTrue(path.is_file())
             self.assertFalse(path.with_suffix(".vdf.bak").exists())
+
+    def test_running_steam_blocks_shortcut_and_backup_writes(self):
+        self.steam_running.return_value = True
+        self.vdf.parent.mkdir(parents=True)
+        original = shortcuts.dump_binary_vdf({"shortcuts": {}})
+        self.vdf.write_bytes(original)
+        with self.assertRaises(RuntimeError) as error:
+            shortcuts.add_to_steam(self.game, "Mix", self.launcher, userdata_dirs=[self.user])
+        self.assertEqual(str(error.exception), (
+            "Steam is currently running. Close Steam first, then try again so Steam doesn't overwrite "
+            "your new shortcut on exit."
+        ))
+        self.assertEqual(self.vdf.read_bytes(), original)
+        self.assertFalse(self.backup.exists())
+
+    def test_skip_running_check_after_caller_checked_steam(self):
+        shortcuts.add_to_steam(self.game, "Mix", self.launcher, userdata_dirs=[self.user], check_running=False)
+        self.steam_running.assert_not_called()
+        self.assertTrue(self.vdf.is_file())
 
     def test_no_steam_users(self):
         with self.assertRaisesRegex(RuntimeError, "No Steam userdata"):

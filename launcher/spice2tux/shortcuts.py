@@ -8,6 +8,12 @@ import tempfile
 import zlib
 
 
+STEAM_RUNNING_MESSAGE = (
+    "Steam is currently running. Close Steam first, then try again so Steam doesn't overwrite "
+    "your new shortcut on exit."
+)
+
+
 def slugify(name: str, game_dir: Path) -> str:
     stem = re.sub(r"[^a-z0-9]+", "-", name.lower())[:80].strip("-") or "game"
     digest = hashlib.sha256(os.fsencode(game_dir.resolve())).hexdigest()[:16]
@@ -185,6 +191,40 @@ def steam_shortcut_appid(exe: str, app_name: str) -> int:
     return (zlib.crc32((exe + app_name).encode("utf-8")) | 0x80000000) & 0xFFFFFFFF
 
 
+def _read_process_file(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return b""
+
+
+def _is_steam_process(process: Path, uid: int) -> bool:
+    try:
+        if process.stat().st_uid != uid:
+            return False
+        if _read_process_file(process / "comm").rstrip(b"\n") != b"steam":
+            # Only argv[0] identifies the executable. Other arguments may mention Steam.
+            argv0 = _read_process_file(process / "cmdline").partition(b"\0")[0]
+            if os.path.basename(argv0) != b"steam" and (process / "exe").readlink().name != "steam":
+                return False
+        return b"State:\tZ" not in _read_process_file(process / "status")
+    except OSError:
+        return False  # The process may have exited or be inaccessible.
+
+
+def is_steam_running(home: Path | None = None, proc_root: Path = Path("/proc")) -> bool:
+    """Check the current user's Steam PID, then look for clients without a valid PID file."""
+    uid = os.getuid()
+    pid = _read_process_file((home or Path.home()) / ".steam/steam.pid").strip()
+    if pid.isdigit() and _is_steam_process(proc_root / pid.decode("ascii"), uid):
+        return True
+    try:
+        return any(_is_steam_process(process, uid) for process in proc_root.iterdir()
+                   if process.name.isdecimal())
+    except OSError:
+        return False
+
+
 def find_steam_userdata_dirs(home: Path | None = None) -> list[Path]:
     home = home or Path.home()
     roots = (
@@ -268,8 +308,11 @@ def add_to_steam(
     *,
     extra_args: list[str] | None = None,
     userdata_dirs: list[Path] | None = None,
+    check_running: bool = True,
 ) -> list[Path]:
     """Update each account's shortcuts while Steam is closed."""
+    if check_running and is_steam_running():
+        raise RuntimeError(STEAM_RUNNING_MESSAGE)
     if userdata_dirs is None:
         userdata_dirs = find_steam_userdata_dirs()
     if not userdata_dirs:
