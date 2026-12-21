@@ -29,7 +29,7 @@ jobs:
       - name: Cache static FFmpeg & x264 builds
         uses: actions/cache@v4
         with:
-          path: ~/.cache/spice2x-linux-plugins
+          path: ~/.cache/spice2tux-plugins
           key: plugins-ubuntu24-${{ hashFiles('plugins/wma_keysounds/build.sh', 'plugins/play_video/build.sh') }}
 
       - name: Build native PipeWire daemon & run tests
@@ -41,11 +41,11 @@ jobs:
       - name: Verify install.sh into temporary XDG root
         run: |
           tmp=$(mktemp -d)
-          XDG_DATA_HOME="$tmp/share" SPICE2X_LINUX_BIN_DIR="$tmp/bin" bash install.sh
-          "$tmp/bin/spice2x-linux" --help >/dev/null
-          test -x "$tmp/share/spice2x-linux/runtime/bin/spice2x-pipewire"
-          test -f "$tmp/share/spice2x-linux/runtime/plugins/SpicePipeWireASIO.dll"
-          test -f "$tmp/share/spice2x-linux/runtime/plugins/dsdmo.dll"
-          test -f "$tmp/share/spice2x-linux/runtime/plugins/SpiceWMA.dll"
-          test -f "$tmp/share/spice2x-linux/runtime/plugins/record/nvEncodeAPI64.dll"
+          XDG_DATA_HOME="$tmp/share" SPICE2TUX_BIN_DIR="$tmp/bin" bash install.sh
+          "$tmp/bin/spice2tux" --help >/dev/null
+          test -x "$tmp/share/spice2tux/runtime/bin/spice2tux-pipewire"
+          test -f "$tmp/share/spice2tux/runtime/plugins/SpicePipeWireASIO.dll"
+          test -f "$tmp/share/spice2tux/runtime/plugins/dsdmo.dll"
+          test -f "$tmp/share/spice2tux/runtime/plugins/SpiceWMA.dll"
+          test -f "$tmp/share/spice2tux/runtime/plugins/record/nvEncodeAPI64.dll"
           rm -rf "$tmp"

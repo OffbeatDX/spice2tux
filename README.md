@@ -1,13 +1,15 @@
-# spice2x-linux
+# Spice2Tux (`spice2tux`)
 
 Run **spice2x games** on Linux with **unmodified [spice2x](https://github.com/spice2x/spice2x.github.io)** — without polluting your Windows game folders.
 
 ### What it does for you
+- **Desktop launcher & shortcuts** — Manage your games, tune settings in plain English, configure controls (`SpiceCfg`), and create desktop or Steam shortcuts without touching a terminal.
+- **Zero-hassle runtime setup** — Auto-discovers Wine 10.1+ / Proton / Lutris runners and existing DXVK/DirectX caches, with one-click `--install-dxvk` and SHA-256-verified `--install-directx`.
 - **Low-latency PipeWire audio** out of the box (built-in PipeWire ASIO bridge for ASIO and exclusive-WASAPI spice2x games — no JACK or WineASIO setup needed).
 - **Working DirectSound FX & WMAv2 audio decoding** under Wine (drop-in `dsdmo.dll` and `SpiceWMA.dll` plugins).
-- **Smooth 120 Hz display sync & portrait rotation** on KDE Plasma (automatically switches your main monitor to 120 Hz and rotates portrait games during play, restoring your desktop on exit).
+- **Smooth 120 Hz display sync & portrait rotation** across KDE Plasma, Hyprland, wlroots, GNOME (`gdctl`), and X11 (restoring your desktop automatically on exit).
 - **Optional software video recording** on AMD/Intel GPUs (`--software-recorder`).
-- **Dual-boot friendly** — DXVK, DirectX June 2010, and Wine plugins live in `~/.local/share/spice2x-linux/` and are symlinked into isolated per-game Wine prefixes, keeping your game folders 100% Windows-clean.
+- **Dual-boot friendly** — DXVK, DirectX June 2010, configs, and Wine plugins live in `~/.local/share/spice2tux/` and are symlinked into isolated per-game Wine prefixes, keeping your game folders 100% Windows-clean.
 
 ---
 
@@ -15,70 +17,75 @@ Run **spice2x games** on Linux with **unmodified [spice2x](https://github.com/sp
 
 ### 1. Install system requirements
 Install these once through your distro's package manager:
-- **Wine** 10.1 or newer (64-bit)
+- **Wine** 10.1 or newer (64-bit) *(or an existing Steam Proton / Lutris Wine 10.1+ runner)*
 - **Vulkan** drivers for your GPU
 - **PipeWire** and **Python 3.10+**
 - *(For in-game H.264 video playback)* GStreamer plugins: `gst-plugins-good`, `gst-plugins-bad`, `gst-plugins-libav`
 
-### 2. Download & install `spice2x-linux`
-1. Download the latest `spice2x-linux-*-linux-x86_64.tar.gz` from the **[Releases](../../releases)** page.
+### 2. Download & install `spice2tux`
+1. Download the latest `spice2tux-*-linux-x86_64.tar.gz` from the **[Releases](../../releases)** page.
 2. Extract it and run the installer:
    ```bash
-   tar -xf spice2x-linux-*-linux-x86_64.tar.gz
-   cd spice2x-linux-*
+   tar -xf spice2tux-*-linux-x86_64.tar.gz
+   cd spice2tux-*
    ./install.sh
    ```
-3. Download a 64-bit **DXVK** `d3d9.dll` (from [DXVK releases](https://github.com/doitsujin/dxvk/releases)) and place it at:
-   ```text
-   ~/.local/share/spice2x-linux/runtime/dxvk/d3d9.dll
-   ```
-   *(If you have Steam installed, DirectX June 2010 DLLs are detected automatically. Otherwise pass `--dx-redist DIR` once.)*
+3. Open **Spice2Tux** from your desktop application menu (or run `spice2tux` in a terminal).
 
 ### 3. Add `spice64.exe` and play
-Download official **[spice2x `26-12-21` or newer](https://github.com/spice2x/spice2x.github.io/releases)** and put `spice64.exe` (and `spicecfg.exe`) into your game folder just like on Windows, verify your setup, and launch:
+Download official **[spice2x `26-12-21` or newer](https://github.com/spice2x/spice2x.github.io/releases)** and put `spice64.exe` (and `spicecfg.exe`) into your game folder just like on Windows.
 
+In the **Spice2Tux** launcher, click **Add Game**, select your game folder, use **Install DXVK** / **Install DirectX** if prompted, click **Configure Controls (SpiceCfg)**, and hit **Play**.
+
+Or from the CLI:
 ```bash
-# Check that Wine, Vulkan, DXVK, PipeWire, and your card reader are detected
-spice2x-linux --game /path/to/game --check
+# One-time DXVK / DirectX June 2010 install (optional if Steam/Proton already has them)
+spice2tux --install-dxvk
+spice2tux --install-directx
+
+# Check that Wine, Vulkan, DXVK, GStreamer, PipeWire, and your card reader are detected
+spice2tux --game /path/to/game --check
 
 # Open SpiceCfg to bind your controller
-spice2x-linux --game /path/to/game -- -cfg
+spice2tux --game /path/to/game -- -cfg
 
 # Launch (pass any normal spice2x flags after your Linux options)
-spice2x-linux --game /path/to/game [your spice2x flags]
+spice2tux --game /path/to/game [your spice2x flags]
 ```
 
 ---
 
 ## Useful Options
 
-These are `spice2x-linux`'s own Linux options (any standard spice2x flags like `-scard`, `-url`, `-p`, `-ea`, `-autoorientation`, etc. pass straight through to `spice64.exe`):
+These are `spice2tux`'s own Linux options (any standard spice2x flags like `-scard`, `-url`, `-p`, `-ea`, `-iidxtdj`, `-autoorientation`, etc. pass straight through to `spice64.exe`):
 
-- `--setup` — Opens a KDialog/Zenity menu to inspect checks and tune PipeWire/ASIO buffer sizes.
-- `--gpu-profile standard|peak|auto` — Holds stable AMDGPU clocks during play (`standard` for lighter titles, `peak` for heavier workloads / recording, `auto` for default dynamic clocks).
-- `--software-recorder` — Enables the standalone x264/FFmpeg software NVENC shim for supported recording features on non-NVIDIA GPUs.
-- `--keep-refresh` — Stay on your desktop refresh rate instead of temporarily switching to 120 Hz on KDE.
+- `--gui` — Opens the desktop launcher (also the default when running `spice2tux` with no arguments on a desktop).
+- `--save-config` / `--add-game` / `--list-games` — Persist per-game options & Spice2x flags or manage your saved game library.
+- `--install-dxvk` / `--install-directx` — Download and verify DXVK x64 `d3d9.dll` or DirectX June 2010 libraries into `~/.local/share/spice2tux/runtime/`.
+- `--create-shortcut` / `--add-to-steam` — Create a desktop app-menu shortcut or add a game to Steam (exit Steam first).
+- `--diagnostics` — Print a path-sanitized support report (OS, setup checks, recent log).
+- `--fix-card-reader` — Enable `pcscd.socket` and resolve ACR122U `pn533_usb` driver conflicts.
+- `--audio-preset low|balanced|safe` — Choose PipeWire/ASIO buffer presets (`32f`, `64f`, `128f`).
+- `--gpu-profile standard|peak|auto` — Hold stable AMDGPU clocks during play.
+- `--software-recorder` — Enable the standalone x264/FFmpeg software NVENC shim for IIDX recording on non-NVIDIA GPUs.
+- `--keep-refresh` — Stay on your desktop refresh rate instead of temporarily switching to 120 Hz.
 - `--audio auto|pipewire|wineasio|wasapi` — Override the audio backend (default `auto` uses the built-in PipeWire ASIO bridge).
 - `--wine-effects` / `--wine-keysounds` — Fall back to Wine's built-in `dsdmo.dll` or WMA decoder.
 - `--fps` — Show the DXVK FPS overlay.
-- `--version` — Print the installed `spice2x-linux` version (`YYYY.M.D.count`).
+- `--version` — Print the installed `spice2tux` version (`YYYY.M.D.count`).
 
 ---
 
 ## Smart Card Readers (`-scard`)
 
-`spice2x-linux` uses your distro's standard `pcscd` service, so any PC/SC reader (ACR122U, ACR1252U, Sony PaSoRi, etc.) works cleanly:
+`spice2tux` uses your distro's standard `pcscd` service, so any PC/SC reader (ACR122U, ACR1252U, Sony PaSoRi, etc.) works cleanly:
 
-1. Install `pcsclite` and `ccid`, then enable the socket:
+1. Install `pcsclite` and `ccid`, then click **Fix Card Reader** in the launcher or run:
    ```bash
-   sudo systemctl enable --now pcscd.socket
+   spice2tux --fix-card-reader
    ```
-2. **ACR122U users only:** blacklist the conflicting kernel NFC driver once:
-   ```bash
-   printf 'blacklist pn533\nblacklist pn533_usb\nblacklist nfc\n' | sudo tee /etc/modprobe.d/blacklist-pn533.conf
-   sudo modprobe -r pn533_usb pn533 nfc
-   ```
-3. Confirm your reader shows up under `PC/SC readers` with `spice2x-linux --game /path/to/game --check`.
+   *(Or manually enable `pcscd.socket` and, for ACR122U readers, blacklist `pn533`, `pn533_usb`, and `nfc` in `/etc/modprobe.d/blacklist-pn533.conf`.)*
+2. Confirm your reader shows up under `PC/SC readers` with `spice2tux --game /path/to/game --check`.
 
 ---
 
@@ -94,7 +101,7 @@ make pipewire test
 # Build all Wine DLL plugins (SpicePipeWireASIO, dsdmo, SpiceWMA, software recorder)
 make plugins
 
-# Install into ~/.local/share/spice2x-linux and ~/.local/bin/spice2x-linux
+# Install into ~/.local/share/spice2tux and ~/.local/bin/spice2tux
 make install
 ```
 

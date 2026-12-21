@@ -16,8 +16,8 @@ import unittest
 from unittest import mock
 from urllib.parse import urlencode
 
-from spice2x_linux import __main__ as cli
-from spice2x_linux import config, display, web_gui
+from spice2tux import __main__ as cli
+from spice2tux import config, display, web_gui
 
 
 class IsolatedLibrary(unittest.TestCase):
@@ -58,7 +58,7 @@ class ServerTests(IsolatedLibrary):
 
     def request(self, route, data=None, *, status=200, auth=True, **headers):
         if auth:
-            headers.setdefault("X-Spice2x-Token", self.server.state.token)
+            headers.setdefault("X-Spice2Tux-Token", self.server.state.token)
         if isinstance(data, (dict, list)):
             data = json.dumps(data)
             headers["Content-Type"] = "application/json"
@@ -92,7 +92,7 @@ class ServerTests(IsolatedLibrary):
         self.assertEqual(headers["Cache-Control"], "no-store")
         self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
         self.assertIn(json.dumps(self.server.state.token), page)
-        self.assertNotIn("__SPICE2X_TOKEN__", page)
+        self.assertNotIn("__SPICE2TUX_TOKEN__", page)
         self.assertNotIn("innerHTML", page)
         ids = re.findall(r'\bid="([^"]+)"', page)
         self.assertEqual(len(ids), len(set(ids)), "An icon or control shadows another element's ID")
@@ -111,7 +111,7 @@ class ServerTests(IsolatedLibrary):
         for route, data in (("/api/state", None), ("/api/fs/list", None),
                             ("/api/games/add", {"path": self.path}), ("/api/shutdown", {})):
             self.request(route, data, status=403, auth=False)
-            self.request(route, data, status=403, **{"X-Spice2x-Token": "wrong"})
+            self.request(route, data, status=403, **{"X-Spice2Tux-Token": "wrong"})
         self.request("/api/state?token=" + self.server.state.token, status=403, auth=False)
         state = self.request("/api/state", Origin="http://" + self.server.host)
         self.assertEqual(state["games"], [])
@@ -128,7 +128,7 @@ class ServerTests(IsolatedLibrary):
                 for value in hosts:
                     connection.putheader("Host", value)
                 for value in tokens:
-                    connection.putheader("X-Spice2x-Token", value)
+                    connection.putheader("X-Spice2Tux-Token", value)
                 connection.endheaders()
                 with connection.getresponse() as response:
                     self.assertEqual(response.status, 403)
@@ -211,7 +211,7 @@ class ServerTests(IsolatedLibrary):
         with mock.patch.dict(os.environ, {"WINEPREFIX": self.path}), mock.patch.object(sp, "Popen") as popen:
             self.post_game("launch", status=400)
             popen.assert_not_called()
-        with (mock.patch.dict(os.environ, {"SPICE2X_LINUX_RUNTIME": self.path}),
+        with (mock.patch.dict(os.environ, {"SPICE2TUX_RUNTIME": self.path}),
               mock.patch.object(web_gui, "runtime_setup", mock.Mock()) as runtime):
             self.request("/api/actions/install-dxvk", {}, status=400)
             runtime.install_dxvk.assert_not_called()
@@ -310,7 +310,7 @@ class ServerTests(IsolatedLibrary):
             connection = HTTPConnection(*self.server.server_address, timeout=4)
             try:
                 connection.request("POST", "/api/games/launch", json.dumps({"path": str(path), "mode": "play"}),
-                                   {"X-Spice2x-Token": self.server.state.token})
+                                   {"X-Spice2Tux-Token": self.server.state.token})
                 with connection.getresponse() as response:
                     return response.status
             finally:

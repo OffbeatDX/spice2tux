@@ -14,9 +14,9 @@ from . import config
 
 def find_pipewire_daemon(runtime: Path) -> Path | None:
     candidates = [
-        runtime / "bin/spice2x-pipewire",
-        Path(__file__).resolve().parents[2] / "out/spice2x-pipewire",
-        shutil.which("spice2x-pipewire"),
+        runtime / "bin/spice2tux-pipewire",
+        Path(__file__).resolve().parents[2] / "out/spice2tux-pipewire",
+        shutil.which("spice2tux-pipewire"),
     ]
     for cand in candidates:
         if cand and Path(cand).is_file() and os.access(cand, os.X_OK):
@@ -83,7 +83,7 @@ def run_pipewire_daemon(
     measure_delay: bool,
     log,
 ):
-    """Spawn spice2x-pipewire backed by a private tmpfs ring and yield its Wine Z: path."""
+    """Spawn spice2tux-pipewire backed by a private tmpfs ring and yield its Wine Z: path."""
     with tempfile.TemporaryDirectory(prefix="spice2x-pcm-", dir=os.getenv("XDG_RUNTIME_DIR")) as folder:
         ring_path = Path(folder) / "stereo.pcm"
         with ring_path.open("w+b") as ring:

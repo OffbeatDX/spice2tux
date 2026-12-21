@@ -91,9 +91,9 @@ def _proton_dirs(home: Path):
 
 def _wine_candidates(runtime: Path, home: Path, path_env: str | None):
     local = runtime / "wine"
-    yield local / "bin/wine", "spice2x-linux runtime"
+    yield local / "bin/wine", "spice2tux runtime"
     for path in sorted(local.glob("*/bin/wine")):
-        yield path, "spice2x-linux runtime"
+        yield path, "spice2tux runtime"
     system = shutil.which("wine", path=path_env)
     if system:
         yield Path(system).absolute(), "system PATH"
@@ -169,7 +169,7 @@ def find_dxvk_d3d9(game_dir: Path, runtime: Path, *, home: Path | None = None) -
 
 
 def _download(url: str, dest: BinaryIO, limit: int, timeout: int) -> None:
-    request = urllib.request.Request(url, headers={"User-Agent": "spice2x-linux"})
+    request = urllib.request.Request(url, headers={"User-Agent": "spice2tux"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         remaining = limit
         while chunk := response.read(min(64 * 1024, remaining + 1)):

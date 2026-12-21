@@ -17,9 +17,9 @@ all: pipewire
 $(OUT):
 	mkdir -p $(OUT)
 
-pipewire: $(OUT)/spice2x-pipewire
+pipewire: $(OUT)/spice2tux-pipewire
 
-$(OUT)/spice2x-pipewire: audio/pipewire_daemon.c audio/pcm_ring.h | $(OUT)
+$(OUT)/spice2tux-pipewire: audio/pipewire_daemon.c audio/pcm_ring.h | $(OUT)
 	$(CC) $(CFLAGS) $(PW_CFLAGS) audio/pipewire_daemon.c $(PW_LIBS) -o $@
 
 asio-dll: $(OUT)/plugins/SpicePipeWireASIO.dll
@@ -55,4 +55,4 @@ test: | $(OUT)
 	PYTHONPATH=launcher $(PYTHON) -B -m unittest discover -s tests -v
 
 clean:
-	rm -rf $(OUT) launcher/spice2x_linux/__pycache__ tests/__pycache__
+	rm -rf $(OUT) launcher/spice2tux/__pycache__ tests/__pycache__

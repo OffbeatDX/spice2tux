@@ -34,12 +34,12 @@ _CHOICES = {
 
 def data_root() -> Path:
     base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
-    return base / "spice2x-linux"
+    return base / "spice2tux"
 
 
 def runtime_dir() -> Path:
     """Shared Linux-only DLL overlay (DXVK, stubs, optional plugins) kept outside game folders."""
-    override = os.environ.get("SPICE2X_LINUX_RUNTIME")
+    override = os.environ.get("SPICE2TUX_RUNTIME")
     return Path(override).expanduser().resolve() if override else data_root() / "runtime"
 
 
