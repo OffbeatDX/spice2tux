@@ -15,7 +15,8 @@ from . import config
 def find_pipewire_daemon(runtime: Path) -> Path | None:
     candidates = [
         runtime / "bin/spice2tux-pipewire",
-        Path(__file__).resolve().parents[2] / "out/spice2tux-pipewire",
+        config.bundled_runtime_dir() / "bin/spice2tux-pipewire",
+        config.install_root() / "out/spice2tux-pipewire",
         shutil.which("spice2tux-pipewire"),
     ]
     for cand in candidates:
@@ -27,7 +28,8 @@ def find_pipewire_daemon(runtime: Path) -> Path | None:
 def find_asio_dll(runtime: Path) -> Path | None:
     candidates = [
         runtime / "plugins/SpicePipeWireASIO.dll",
-        Path(__file__).resolve().parents[2] / "out/plugins/SpicePipeWireASIO.dll",
+        config.bundled_runtime_dir() / "plugins/SpicePipeWireASIO.dll",
+        config.install_root() / "out/plugins/SpicePipeWireASIO.dll",
     ]
     for cand in candidates:
         if cand.is_file():
@@ -38,7 +40,8 @@ def find_asio_dll(runtime: Path) -> Path | None:
 def find_alsa_conf(runtime: Path) -> Path | None:
     candidates = [
         runtime / "alsa.conf",
-        Path(__file__).resolve().parents[2] / "audio/alsa.conf",
+        config.bundled_runtime_dir() / "alsa.conf",
+        config.install_root() / "audio/alsa.conf",
     ]
     for cand in candidates:
         if cand.is_file():

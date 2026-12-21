@@ -22,7 +22,13 @@ Install these once through your distro's package manager:
 - **PipeWire** and **Python 3.10+**
 - *(For in-game H.264 video playback)* GStreamer plugins: `gst-plugins-good`, `gst-plugins-bad`, `gst-plugins-libav`
 
-### 2. Download & install `spice2tux`
+### 2. Install `spice2tux`
+**Arch Linux (AUR):**
+```bash
+yay -S spice2tux-bin
+```
+
+**Other distros (tarball):**
 1. Download the latest `spice2tux-*-linux-x86_64.tar.gz` from the **[Releases](../../releases)** page.
 2. Extract it and run the installer:
    ```bash

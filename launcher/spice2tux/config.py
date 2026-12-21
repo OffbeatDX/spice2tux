@@ -37,10 +37,43 @@ def data_root() -> Path:
     return base / "spice2tux"
 
 
+def install_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def bundled_runtime_dir() -> Path:
+    """Read-only runtime shipped alongside a packaged install (e.g. /usr/lib/spice2tux/runtime)."""
+    return install_root() / "runtime"
+
+
 def runtime_dir() -> Path:
     """Shared Linux-only DLL overlay (DXVK, stubs, optional plugins) kept outside game folders."""
     override = os.environ.get("SPICE2TUX_RUNTIME")
     return Path(override).expanduser().resolve() if override else data_root() / "runtime"
+
+
+def runtime_file(runtime: Path, *parts: str) -> Path | None:
+    """Resolve a shipped runtime file in the user runtime first, then the install's bundled runtime."""
+    for base in (runtime, bundled_runtime_dir()):
+        cand = base.joinpath(*parts)
+        if cand.is_file():
+            return cand
+    return None
+
+
+def runtime_plugin_dirs(runtime: Path) -> list[Path]:
+    """Return existing plugin directories with user runtime entries taking precedence."""
+    dirs: list[Path] = []
+    seen: set[Path] = set()
+    for base in (runtime, bundled_runtime_dir()):
+        plugins = base / "plugins"
+        if not plugins.is_dir():
+            continue
+        resolved = plugins.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            dirs.append(plugins)
+    return dirs
 
 
 def game_state_dir(game_dir: Path) -> Path:

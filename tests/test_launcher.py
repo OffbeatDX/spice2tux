@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from spice2tux import __main__ as cli
-from spice2tux import config, display, game, pcsc
+from spice2tux import audio, config, display, game, pcsc
 
 
 class LauncherTests(unittest.TestCase):
@@ -226,6 +226,53 @@ class LauncherTests(unittest.TestCase):
             cfg_info = game.GameInfo("LDJ", "D", None, root / "m", {"cfg": ""}, "")
             cfg_args = cli.build_spice_args(["-cfg"], cfg_info, {}, inject_wma_hook=True)
             self.assertNotIn("-k", cfg_args)
+
+    def test_bundled_runtime_fallback_and_user_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            user_rt = root / "user-runtime"
+            bundled_rt = root / "sys/runtime"
+            (bundled_rt / "bin").mkdir(parents=True)
+            (bundled_rt / "plugins/record").mkdir(parents=True)
+            daemon = bundled_rt / "bin/spice2tux-pipewire"
+            daemon.write_text("#!/bin/sh\n")
+            daemon.chmod(0o755)
+            alsa = bundled_rt / "alsa.conf"
+            alsa.write_text("# alsa\n")
+            asio = bundled_rt / "plugins/SpicePipeWireASIO.dll"
+            asio.write_bytes(b"MZ")
+            dsdmo = bundled_rt / "plugins/dsdmo.dll"
+            dsdmo.write_bytes(b"MZ")
+            wma = bundled_rt / "plugins/SpiceWMA.dll"
+            wma.write_bytes(b"MZ")
+            rec = bundled_rt / "plugins/record/nvEncodeAPI64.dll"
+            rec.write_bytes(b"MZ")
+
+            with mock.patch.object(config, "bundled_runtime_dir", return_value=bundled_rt):
+                self.assertEqual(audio.find_pipewire_daemon(user_rt), daemon)
+                self.assertEqual(audio.find_asio_dll(user_rt), asio)
+                self.assertEqual(audio.find_alsa_conf(user_rt), alsa)
+                self.assertEqual(config.runtime_file(user_rt, "plugins", "dsdmo.dll"), dsdmo)
+                self.assertEqual(config.runtime_file(user_rt, "plugins", "SpiceWMA.dll"), wma)
+                self.assertEqual(config.runtime_file(user_rt, "plugins", "record", "nvEncodeAPI64.dll"), rec)
+
+                info = game.GameInfo("LDJ", "D", "LDJ", root / "m", {"iidxtdj": ""}, "")
+                env = cli.build_environment(
+                    {}, root / "pfx", root / "logs", user_rt, info,
+                    linked_dlls=["dsdmo"], software_recorder=True,
+                    synced_120hz=False, host_rotated=False,
+                )
+                self.assertEqual(env.get("SPICE_IIDX_RECORD"), "1")
+                self.assertIn(cli._wine_path(bundled_rt / "plugins"), env["WINEPATH"])
+                self.assertIn(cli._wine_path(bundled_rt / "plugins/record"), env["WINEPATH"])
+                self.assertEqual(env.get("ALSA_CONFIG_PATH"), str(alsa))
+
+                # User runtime overrides take precedence over bundled runtime files.
+                (user_rt / "plugins").mkdir(parents=True)
+                user_wma = user_rt / "plugins/SpiceWMA.dll"
+                user_wma.write_bytes(b"MZuser")
+                self.assertEqual(config.runtime_file(user_rt, "plugins", "SpiceWMA.dll"), user_wma)
+                self.assertEqual(config.runtime_plugin_dirs(user_rt), [user_rt / "plugins", bundled_rt / "plugins"])
 
 
 if __name__ == "__main__":

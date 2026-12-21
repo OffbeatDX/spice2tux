@@ -301,16 +301,15 @@ def build_environment(
 
     winepath_parts: list[str] = []
     if software_recorder:
-        rec_dir = runtime / "plugins/record"
-        if (rec_dir / "nvEncodeAPI64.dll").is_file():
+        rec_dll = config.runtime_file(runtime, "plugins", "record", "nvEncodeAPI64.dll")
+        if rec_dll:
             env["SPICE_IIDX_RECORD"] = "1"
-            winepath_parts.append(_wine_path(rec_dir))
+            winepath_parts.append(_wine_path(rec_dll.parent))
             overrides.insert(0, "nvencodeapi64=n,b")
     else:
         env.pop("SPICE_IIDX_RECORD", None)
 
-    plugins_dir = runtime / "plugins"
-    if plugins_dir.is_dir():
+    for plugins_dir in config.runtime_plugin_dirs(runtime):
         winepath_parts.append(_wine_path(plugins_dir))
 
     if env.get("WINEPATH"):
@@ -472,17 +471,17 @@ def check_setup(
         lines.append("Audio             Wine ALSA/PipeWire WASAPI" + ("" if _has_lib("libpipewire-0.3.so.0") else " (libpipewire missing)"))
 
     if info.model in ("LDJ", "KFC"):
-        dsdmo = runtime / "plugins/dsdmo.dll"
+        dsdmo = config.runtime_file(runtime, "plugins", "dsdmo.dll")
         lines.append(
             f"DirectSound FX    {dsdmo} (prefix-linked)"
-            if dsdmo.is_file() and not opts.get("wine-effects")
+            if dsdmo and not opts.get("wine-effects")
             else "DirectSound FX    Wine built-in"
         )
     if info.model == "LDJ":
-        wma = runtime / "plugins/SpiceWMA.dll"
+        wma = config.runtime_file(runtime, "plugins", "SpiceWMA.dll")
         lines.append(
             f"IIDX WMA decoder  {wma} (auto -k SpiceWMA.dll)"
-            if wma.is_file() and not opts.get("wine-keysounds")
+            if wma and not opts.get("wine-keysounds")
             else "IIDX WMA decoder  Wine built-in"
         )
     gpu_profile = resolve_gpu_profile(opts, state_dir)
@@ -701,8 +700,9 @@ def run(opts: dict, spice_args: list[str]) -> int:
         dxvk, _ = runtime_setup.find_dxvk_d3d9(game_dir, runtime)
         if dxvk and not (game_dir / "d3d9.dll").exists():
             prefix_dlls["d3d9"] = dxvk
-        if not opts.get("wine-effects") and (runtime / "plugins/dsdmo.dll").is_file():
-            prefix_dlls["dsdmo"] = runtime / "plugins/dsdmo.dll"
+        dsdmo = config.runtime_file(runtime, "plugins", "dsdmo.dll")
+        if not opts.get("wine-effects") and dsdmo:
+            prefix_dlls["dsdmo"] = dsdmo
         if info.model in ("LDJ", "KFC"):
             dx = directx.prepare(game_dir, runtime / "directx", opts.get("dx-redist"), log)
             for lib_name, dll_path in dx.items():
@@ -783,7 +783,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             and info.model == "LDJ"
             and not opts.get("wine-keysounds")
             and "audiohookdisable" not in info.options
-            and (runtime / "plugins/SpiceWMA.dll").is_file()
+            and config.runtime_file(runtime, "plugins", "SpiceWMA.dll") is not None
         )
 
         env = build_environment(
