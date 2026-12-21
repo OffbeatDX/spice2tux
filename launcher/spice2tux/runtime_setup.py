@@ -1,4 +1,5 @@
 """Discover local Wine/DXVK installations and populate the Linux runtime on request."""
+import hashlib
 import io
 import json
 import os
@@ -179,25 +180,36 @@ def _download(url: str, dest: BinaryIO, limit: int, timeout: int) -> None:
             dest.write(chunk)
 
 
-def _dxvk_release(api_url: str, timeout: int) -> tuple[str, str]:
-    metadata = io.BytesIO()
-    _download(api_url, metadata, _MIB, timeout)
-    release = json.loads(metadata.getvalue())
+def _download_verified(url: str, sha256: str, name: str, timeout: int) -> io.BytesIO:
+    archive = io.BytesIO()
+    _download(url, archive, 64 * _MIB, timeout)
+    if hashlib.sha256(archive.getvalue()).hexdigest() != sha256:
+        raise RuntimeError(f"The {name} download doesn't match GitHub's SHA-256 checksum. "
+                           "Nothing was installed. Try again.")
+    archive.seek(0)
+    return archive
+
+
+def _release_asset(release: object, project: str, pattern: str) -> tuple[str, str]:
+    """URL and SHA-256 of the matching release archive."""
     if (not isinstance(release, dict) or not isinstance(release.get("tag_name"), str)
             or not isinstance(release.get("assets"), list)):
-        raise RuntimeError("Invalid DXVK release metadata")
+        raise RuntimeError(f"Invalid {project} release metadata")
     for asset in release["assets"]:
         if not isinstance(asset, dict):
             continue
         name, url = asset.get("name"), asset.get("browser_download_url")
         if not isinstance(name, str) or not isinstance(url, str):
             continue
-        if name.startswith("dxvk-native-") or not re.fullmatch(r"dxvk-[^/]+\.tar\.gz", name):
+        if not re.fullmatch(pattern, name):
             continue
         parts = urlsplit(url)
         if parts.scheme == "https" and parts.netloc.lower() in ("github.com", "objects.githubusercontent.com"):
-            return url, release["tag_name"]
-    raise RuntimeError("No matching HTTPS DXVK release archive found on GitHub")
+            digest = re.fullmatch(r"sha256:([0-9a-f]{64})", str(asset.get("digest")).lower())
+            if not digest:
+                raise RuntimeError(f"GitHub has no SHA-256 checksum for {project} {release['tag_name']}")
+            return url, digest[1]
+    raise RuntimeError(f"No matching HTTPS {project} release archive found on GitHub")
 
 
 def _read_dxvk(archive: BinaryIO) -> bytes:
@@ -223,10 +235,12 @@ def _read_dxvk(archive: BinaryIO) -> bytes:
 
 
 def install_dxvk(runtime: Path, *, api_url: str = _DXVK_API, timeout: int = 30) -> tuple[Path, str]:
-    url, tag = _dxvk_release(api_url, timeout)
-    with tempfile.TemporaryFile() as archive:
-        _download(url, archive, 64 * _MIB, timeout)
-        archive.seek(0)
+    metadata = io.BytesIO()
+    _download(api_url, metadata, _MIB, timeout)
+    release = json.loads(metadata.getvalue())
+    url, sha256 = _release_asset(release, "DXVK", r"dxvk-(?!native-)[^/]+\.tar\.gz")
+    tag = release["tag_name"]
+    with _download_verified(url, sha256, f"DXVK {tag}", timeout) as archive:
         data = _read_dxvk(archive)
     target = runtime / "dxvk/d3d9.dll"
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

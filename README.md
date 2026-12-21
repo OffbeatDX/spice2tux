@@ -63,7 +63,7 @@ These are `spice2tux`'s own Linux options (any standard spice2x flags like `-sca
 
 - `--gui` — Opens the desktop launcher (also the default when running `spice2tux` with no arguments on a desktop).
 - `--save-config` / `--add-game` / `--list-games` — Persist per-game options & spice2x flags or manage your saved game library.
-- `--install-dxvk` / `--install-directx` — Download and verify DXVK x64 `d3d9.dll` or DirectX June 2010 libraries into `~/.local/share/spice2tux/runtime/`.
+- `--install-dxvk` / `--install-directx` — Download DXVK x64 `d3d9.dll` or DirectX June 2010 libraries, check their SHA-256, and put them in `~/.local/share/spice2tux/runtime/`.
 - `--create-shortcut` / `--add-to-steam` — Create a desktop app-menu shortcut or add a game to Steam (exit Steam first).
 - `--diagnostics` — Print a path-sanitized support report (OS, setup checks, recent log).
 - `--fix-card-reader` — Enable `pcscd.socket` and resolve ACR122U `pn533_usb` driver conflicts.

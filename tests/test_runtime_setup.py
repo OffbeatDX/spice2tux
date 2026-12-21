@@ -158,12 +158,16 @@ class DxvkInstallTests(RuntimeTest):
     url = "https://github.com/doitsujin/dxvk/releases/download/v2.5/dxvk-2.5.tar.gz"
     member = "dxvk-2.5/x64/d3d9.dll"
 
-    def release(self, url):
+    def release(self, url, digest="sha256:" + "0" * 64):
         return io.BytesIO(json.dumps({"tag_name": "v2.5", "assets": [
             {"name": "checksums.txt", "browser_download_url": "https://github.com/checksums"},
             {"name": "dxvk-native-2.5.tar.gz", "browser_download_url": "https://github.com/native"},
-            {"name": "dxvk-2.5.tar.gz", "browser_download_url": url},
+            {"name": "dxvk-2.5.tar.gz", "browser_download_url": url, "digest": digest},
         ]}).encode())
+
+    def downloads(self, archive):
+        """The release with this archive's checksum, then the archive."""
+        return [self.release(self.url, "sha256:" + hashlib.sha256(archive.getvalue()).hexdigest()), archive]
 
     def archive(self, name, data, kind=tarfile.REGTYPE):
         buf = io.BytesIO()
@@ -176,7 +180,7 @@ class DxvkInstallTests(RuntimeTest):
         return buf
 
     def test_install_dxvk(self):
-        self.urlopen.side_effect = [self.release(self.url), self.archive(self.member, pe())]
+        self.urlopen.side_effect = self.downloads(self.archive(self.member, pe()))
         path, tag = setup.install_dxvk(self.runtime, timeout=7)
         self.assertEqual((path, tag), (self.runtime / "dxvk/d3d9.dll", "v2.5"))
         self.assertEqual(path.read_bytes(), pe())
@@ -194,10 +198,21 @@ class DxvkInstallTests(RuntimeTest):
                         self.archive(self.member, pe(), tarfile.CONTTYPE),
                         self.archive("dxvk-2.5/x32/d3d9.dll", pe()), io.BytesIO(b"bad tarball")):
             with self.subTest(archive=archive):
-                self.urlopen.side_effect = [self.release(self.url), archive]
+                self.urlopen.side_effect = self.downloads(archive)
                 with self.assertRaises(RuntimeError):
                     setup.install_dxvk(self.runtime)
                 self.assertEqual(dest.read_bytes(), b"existing")
+
+    def test_download_must_match_published_checksum(self):
+        dest = write(self.runtime / "dxvk/d3d9.dll", b"existing")
+        self.urlopen.side_effect = [self.release(self.url), self.archive(self.member, pe())]
+        with self.assertRaisesRegex(RuntimeError, "DXVK v2.5.*SHA-256.*Nothing was installed"):
+            setup.install_dxvk(self.runtime)
+        for digest in (None, "sha256:abc"):
+            with self.subTest(digest=digest), self.assertRaisesRegex(RuntimeError, "no SHA-256 checksum for DXVK v2.5"):
+                self.urlopen.side_effect = [self.release(self.url, digest)]
+                setup.install_dxvk(self.runtime)
+        self.assertEqual(dest.read_bytes(), b"existing")
 
     def test_reject_untrusted_urls_before_download(self):
         for url in ("http://github.com/bad", "https://github.com.evil.example/a", "https://github.com@evil.example/a"):
@@ -208,10 +223,10 @@ class DxvkInstallTests(RuntimeTest):
 
     def test_size_limits_on_download_and_decompressed_member(self):
         with mock.patch.object(setup, "_MIB", 512):
-            self.urlopen.side_effect = [self.release(self.url), io.BytesIO(b"x" * (64 * 512 + 1))]
+            self.urlopen.side_effect = self.downloads(io.BytesIO(b"x" * (64 * 512 + 1)))
             with self.assertRaisesRegex(RuntimeError, "limit"):
                 setup.install_dxvk(self.runtime)
-            self.urlopen.side_effect = [self.release(self.url), self.archive(self.member, pe() + bytes(32 * 512))]
+            self.urlopen.side_effect = self.downloads(self.archive(self.member, pe() + bytes(32 * 512)))
             with self.assertRaisesRegex(RuntimeError, "Unsafe"):
                 setup.install_dxvk(self.runtime)
         self.assertFalse(self.runtime.exists())
