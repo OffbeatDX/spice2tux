@@ -1,4 +1,4 @@
-"""CLI entry point for spice2tux: wraps stock upstream spice64.exe without touching the game folder."""
+"""CLI entry point for launching and installing stock upstream spice2x."""
 import contextlib
 import ctypes
 import fcntl
@@ -35,6 +35,11 @@ Linux options:
   --refresh-120           Match the primary monitor to the game (120 Hz, or 60 Hz for IIDX without TDJ) during play
   --keep-refresh          Keep the desktop refresh rate during play
   --dx-redist DIR         Local directory containing DirectX June 2010 x64 .cab files
+  --install-spice2x       Download official spice64.exe or spice.exe and spicecfg.exe
+                          into a validated game folder and exit
+  --spice2x-channel NAME  Version for --install-spice2x: `stable` or `prerelease`
+                          (default: newest stable that supports Wine, else the pre-release)
+  --install-nvidia-stubs  Download official 64-bit NVIDIA stub DLLs into the Linux runtime (stubs64/) and exit
   --install-dxvk          Download the latest DXVK x64 d3d9.dll into the runtime and exit
   --install-directx       Download and verify DirectX June 2010 x64 libraries and exit
   --wine-effects          Use Wine's built-in dsdmo.dll instead of spice2tux's dsdmo.dll
@@ -58,12 +63,13 @@ Linux options:
 VALUE_FLAGS = {
     "--game", "--exe", "--runtime", "--wine", "--wine-prefix",
     "--controller-mode", "--audio", "--audio-preset", "--pw-quantum", "--asio-buffer",
-    "--panel", "--dx-redist", "--gpu-profile",
+    "--panel", "--dx-redist", "--gpu-profile", "--spice2x-channel",
 }
 BOOL_FLAGS = {
     "--save-config", "--list-games", "--add-game",
     "--refresh-120", "--keep-refresh", "--wine-effects", "--wine-keysounds",
     "--software-recorder", "--guest", "--fps", "--install-dxvk", "--install-directx",
+    "--install-spice2x", "--install-nvidia-stubs",
     "--no-profile", "--check", "--diagnostics", "--fix-card-reader", "--gui", "--setup",
     "--create-shortcut", "--add-to-steam", "--version", "--help",
 }
@@ -91,6 +97,8 @@ def parse_cli(argv: list[str]) -> tuple[dict, list[str]]:
                 raise ValueError("--audio-preset expects low, balanced, or safe")
             if key == "gpu-profile" and val not in ("auto", "standard", "peak"):
                 raise ValueError("--gpu-profile expects auto, standard, or peak")
+            if key == "spice2x-channel" and val not in ("stable", "prerelease"):
+                raise ValueError("--spice2x-channel expects stable or prerelease")
             if key == "controller-mode" and val not in ("raw", "mapped"):
                 raise ValueError("--controller-mode expects raw or mapped")
             opts[key] = val
@@ -332,9 +340,11 @@ def build_environment(
     if env.get("WINEPATH"):
         winepath_parts.append(env["WINEPATH"])
 
-    stubs = runtime / "stubs64"
-    if info.model in ("LDJ", "KFC") and stubs.is_dir():
-        winepath_parts.append(_wine_path(stubs))
+    if info.model in ("LDJ", "KFC"):
+        for root in dict.fromkeys((runtime, config.bundled_runtime_dir())):
+            stubs = root / "stubs64"
+            if stubs.is_dir():
+                winepath_parts.append(_wine_path(stubs))
 
     if winepath_parts:
         env["WINEPATH"] = ";".join(winepath_parts)
@@ -586,13 +596,34 @@ def run(opts: dict, spice_args: list[str]) -> int:
         entry = config.find_registered_game(opts["game"])
         if entry:
             game_dir = Path(entry.path).resolve()
-    if opts.get("install-dxvk") or opts.get("install-directx"):
+    if opts.get("spice2x-channel") and not opts.get("install-spice2x"):
+        raise ValueError("--spice2x-channel needs --install-spice2x")
+    components = {"install-dxvk": "dxvk", "install-directx": "directx", "install-nvidia-stubs": "stubs64"}
+    if opts.get("install-spice2x") or any(opts.get(flag) for flag in components):
         runtime = Path(opts["runtime"]).expanduser().resolve() if opts.get("runtime") else config.runtime_dir()
         exe_name = opts.get("exe") or "spice64.exe"
-        if opts.get("game") or (game_dir / exe_name).is_file():
-            for component in ("dxvk", "directx"):
-                if opts.get(f"install-{component}") and (runtime / component).resolve().is_relative_to(game_dir):
+        if opts.get("game") or opts.get("install-spice2x") or (game_dir / exe_name).is_file():
+            for flag, component in components.items():
+                if opts.get(flag) and (runtime / component).resolve().is_relative_to(game_dir):
                     raise RuntimeError("Choose a --runtime outside the game folder.")
+        if opts.get("install-spice2x"):
+            print("Checking game data and installing spice2x...", flush=True)
+            result = runtime_setup.install_spice2x(
+                game_dir, runtime, include_nvidia_stubs=bool(opts.get("install-nvidia-stubs")),
+                channel=opts.get("spice2x-channel"),
+            )
+            print(f"Installed spice2x {result.tag} for {result.detected.title} at "
+                  f"{result.spice_exe_path} and {result.spicecfg_path}")
+            if result.tag < runtime_setup.SPICE2X_MIN:
+                print(f"Warning: versions before {runtime_setup.SPICE2X_MIN} can crash on Linux when a card reader is on.")
+            if result.spice_exe_path.name != exe_name:
+                print(f"Launch with --exe {result.spice_exe_path.name}.")
+            if result.stubs_installed:
+                print(f"Installed NVIDIA stubs at {runtime / 'stubs64'}")
+        elif opts.get("install-nvidia-stubs"):
+            print("Downloading NVIDIA stubs...", flush=True)
+            _, tag = runtime_setup.install_nvidia_stubs(runtime)
+            print(f"Installed NVIDIA stubs from spice2x {tag} at {runtime / 'stubs64'}")
         if opts.get("install-dxvk"):
             print("Downloading DXVK...", flush=True)
             dll, tag = runtime_setup.install_dxvk(runtime)
@@ -727,6 +758,11 @@ def run(opts: dict, spice_args: list[str]) -> int:
             for lib_name, dll_path in dx.items():
                 if dll_path.parent != game_dir:
                     prefix_dlls[lib_name] = dll_path
+        # Proton-based Wine has a disabled nvcuda.dll in system32 that hides the stub on WINEPATH.
+        stubs, _ = runtime_setup.find_nvidia_stubs(runtime)
+        for name in runtime_setup.missing_nvidia_dlls(info, game_dir, prefix):
+            if name in stubs and os.path.lexists(prefix / "drive_c/windows/system32" / name):
+                prefix_dlls[name.removesuffix(".dll")] = stubs[name]
         linked = _link_prefix_dlls(prefix, prefix_dlls, log)
 
         windowed = bool(info.profile) and "cfg" not in info.options

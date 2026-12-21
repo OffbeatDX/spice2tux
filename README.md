@@ -41,6 +41,9 @@ In the **Spice2Tux** launcher, click **Add Game**, select your game folder, use 
 
 Or from the CLI:
 ```bash
+# Add official spice2x to the game folder (skip this if it's already there)
+spice2tux --game /path/to/game --install-spice2x
+
 # One-time DXVK / DirectX June 2010 install (optional if Steam/Proton already has them)
 spice2tux --install-dxvk
 spice2tux --install-directx
@@ -63,6 +66,8 @@ These are `spice2tux`'s own Linux options (any standard spice2x flags like `-sca
 
 - `--gui` — Opens the desktop launcher (also the default when running `spice2tux` with no arguments on a desktop).
 - `--save-config` / `--add-game` / `--list-games` — Persist per-game options & spice2x flags or manage your saved game library.
+- `--install-spice2x` — Download official spice2x into the `--game` folder and check it against GitHub's SHA-256. Add `--spice2x-channel stable|prerelease` to choose a version. The default is the newest stable version that supports Wine, or the pre-release until there is one.
+- `--install-nvidia-stubs` — Download spice2x's NVIDIA stub DLLs into `~/.local/share/spice2tux/runtime/stubs64/`. Some games, such as SDVX and recent IIDX versions, can't start without them on any graphics card, NVIDIA included, because Wine doesn't provide these DLLs. `--check` tells you if your game needs them.
 - `--install-dxvk` / `--install-directx` — Download DXVK x64 `d3d9.dll` or DirectX June 2010 libraries, check their SHA-256, and put them in `~/.local/share/spice2tux/runtime/`.
 - `--create-shortcut` / `--add-to-steam` — Create a desktop app-menu shortcut or add a game to Steam (exit Steam first).
 - `--diagnostics` — Print a path-sanitized support report (OS, setup checks, recent log).

@@ -311,6 +311,7 @@ class LauncherTests(unittest.TestCase):
             bundled_rt = root / "sys/runtime"
             (bundled_rt / "bin").mkdir(parents=True)
             (bundled_rt / "plugins/record").mkdir(parents=True)
+            (bundled_rt / "stubs64").mkdir()
             daemon = bundled_rt / "bin/spice2tux-pipewire"
             daemon.write_text("#!/bin/sh\n")
             daemon.chmod(0o755)
@@ -346,6 +347,7 @@ class LauncherTests(unittest.TestCase):
                 self.assertEqual(env.get("SPICE_IIDX_RECORD"), "1")
                 self.assertIn(cli._wine_path(bundled_rt / "plugins"), env["WINEPATH"])
                 self.assertIn(cli._wine_path(bundled_rt / "plugins/record"), env["WINEPATH"])
+                self.assertIn(cli._wine_path(bundled_rt / "stubs64"), env["WINEPATH"])
                 self.assertEqual(env.get("ALSA_CONFIG_PATH"), str(alsa))
                 self.assertEqual(env["LD_PRELOAD"].split(":")[0], str(pcsc_filter))
 

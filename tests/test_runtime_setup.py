@@ -4,12 +4,14 @@ import io
 import json
 import os
 from pathlib import Path
+import stat
 import struct
 import subprocess as sp
 import tarfile
 import tempfile
 import unittest
 from unittest import mock
+import zipfile
 
 from spice2tux import __main__ as cli
 from spice2tux import directx, game, runtime_setup as setup
@@ -20,6 +22,25 @@ def pe(machine=0x8664):
     header[:2] = b"MZ"
     struct.pack_into("<I", header, 0x3C, len(header))
     return bytes(header) + b"PE\0\0" + struct.pack("<H", machine)
+
+
+def pe_importing(*names):
+    """A minimal x64 DLL whose import table lists the given names."""
+    data = bytearray(0x400)
+    data[:2] = b"MZ"
+    struct.pack_into("<I", data, 0x3C, 0x80)
+    data[0x80:0x84] = b"PE\0\0"
+    struct.pack_into("<HH", data, 0x84, 0x8664, 1)
+    struct.pack_into("<H", data, 0x94, 240)
+    struct.pack_into("<H", data, 0x98, 0x20B)
+    struct.pack_into("<II", data, 0x98 + 112 + 8, 0x1000, 0x100)
+    struct.pack_into("<IIII", data, 0x98 + 240 + 8, 0x200, 0x1000, 0x200, 0x200)
+    text = 0x100
+    for index, name in enumerate(names):
+        struct.pack_into("<I", data, 0x200 + 20 * index + 12, 0x1000 + text)
+        data[0x200 + text:0x200 + text + len(name)] = name.encode()
+        text += len(name) + 1
+    return bytes(data)
 
 
 def write(path, data=b""):
@@ -41,6 +62,187 @@ class RuntimeTest(unittest.TestCase):
         network = mock.patch("urllib.request.urlopen", side_effect=AssertionError("unexpected download"))
         self.urlopen = network.start()
         self.addCleanup(network.stop)
+
+
+class NvidiaDllTests(RuntimeTest):
+    def setUp(self):
+        super().setUp()
+        self.prefix = self.home / "prefix"
+        self.sys32 = self.prefix / "drive_c/windows/system32"
+        self.sys32.mkdir(parents=True)
+        self.dll = write(self.game / "modules/soundvoltex.dll",
+                         pe_importing("KERNEL32.dll", "nvcuda.dll", "NVCUVID.dll"))
+        self.info = game.GameInfo("KFC", "", None, self.dll.parent, {}, "")
+
+    def missing(self):
+        return setup.missing_nvidia_dlls(self.info, self.game, self.prefix)
+
+    def test_reads_import_table_and_tolerates_bad_files(self):
+        self.assertEqual(game.imported_dlls(self.dll), {"kernel32.dll", "nvcuda.dll", "nvcuvid.dll"})
+        good = self.dll.read_bytes()
+        for data in (b"", b"MZ", pe(), pe(0x014C), good[:0x90], good[:0x210]):
+            self.assertEqual(game.imported_dlls(write(self.home / "bad.dll", data)), set())
+        self.assertEqual(game.imported_dlls(self.home / "absent.dll"), set())
+
+    def test_only_games_that_import_them_need_them(self):
+        self.assertEqual(self.missing(), ["nvcuda.dll", "nvcuvid.dll"])
+        write(self.dll, pe_importing("KERNEL32.dll"))
+        self.assertEqual(self.missing(), [])
+        self.info = self.info._replace(model="")
+        self.assertEqual(self.missing(), [])
+
+    def test_real_dlls_in_prefix_or_game_are_left_alone(self):
+        write(self.sys32 / "nvcuda.dll", b"real")
+        self.assertEqual(self.missing(), ["nvcuvid.dll"])
+        write(self.game / "NvCuVid.dll", b"user copy")
+        self.assertEqual(self.missing(), [])
+
+    def test_disabled_proton_dll_and_our_own_link_do_not_count(self):
+        write(self.sys32 / "nvcuda.dll", b"Wine builtin DLL")
+        registry = self.prefix / "user.reg"
+        for value, missing in (("disabled", True), ("", True), ("native,builtin", False)):
+            registry.write_text(f'[Software\\\\Wine\\\\DllOverrides] 1\n#time=1\n"nvcuda"="{value}"\n\n'
+                                '[Software\\\\Other]\n"nvcuvid"="disabled"\n')
+            self.assertEqual("nvcuda.dll" in self.missing(), missing)
+        stub = write(self.runtime / "stubs64/nvcuda.dll", pe())
+        self.assertEqual(cli._link_prefix_dlls(self.prefix, {"nvcuda": stub}, io.StringIO()), ["nvcuda"])
+        self.assertEqual((self.sys32 / "nvcuda.dll.wine-orig").read_bytes(), b"Wine builtin DLL")
+        self.assertIn("nvcuda.dll", self.missing())
+
+    def test_play_links_a_stub_only_where_wine_would_hide_it(self):
+        write(self.game / "spice64.exe")
+        write(self.game / "prop/ea3-config.xml", b"<ea3><soft><model>KFC</model></soft></ea3>")
+        for name in setup.NVIDIA_STUB_DLLS:
+            write(self.runtime / "stubs64" / name, pe())
+        with (
+            mock.patch.dict(os.environ, {"HOME": str(self.home), "WINEPREFIX": str(self.prefix)}, clear=True),
+            mock.patch.object(setup, "select_wine", return_value=("wine", "system PATH")),
+            mock.patch.object(cli, "prepare_prefix"),
+            mock.patch.object(cli.display, "list_monitors", return_value={}),
+            mock.patch.object(directx, "prepare", return_value={}),
+            mock.patch("shutil.which", return_value="/usr/bin/wine"),
+            mock.patch.object(sp, "Popen") as popen,
+        ):
+            popen.return_value.wait.return_value = 0
+            run = {"game": str(self.game), "runtime": str(self.runtime)}
+            self.assertEqual(cli.run(run, []), 0)
+            self.assertNotIn("nvcuda", popen.call_args.kwargs["env"]["WINEDLLOVERRIDES"])
+            self.assertIn("stubs64", popen.call_args.kwargs["env"]["WINEPATH"])
+            self.assertEqual(list(self.sys32.glob("nv*")), [])
+            write(self.sys32 / "nvcuda.dll", b"Wine builtin DLL")
+            (self.prefix / "user.reg").write_text('[Software\\\\Wine\\\\DllOverrides] 1\n"nvcuda"="disabled"\n')
+            self.assertEqual(cli.run(run, []), 0)
+            self.assertIn("nvcuda=n,b", popen.call_args.kwargs["env"]["WINEDLLOVERRIDES"])
+            self.assertEqual((self.sys32 / "nvcuda.dll").resolve(), (self.runtime / "stubs64/nvcuda.dll").resolve())
+            self.assertFalse((self.sys32 / "nvcuvid.dll").exists())
+
+
+class GameDataTests(RuntimeTest):
+    def test_single_dll_priority_matches_spice2x(self):
+        names = """bm2dx soundvoltex jubeat jubeat2019 reflecbeat launch arkkdm beatstream jgt museca
+                   popn22 popn21 popn20 popn19 arkmdxbio2 arkmdxp3 arkmdxp4 mdxja_945 mdxja_hm65 ddr
+                   gdxg nostalgia bsch popn client arkklp arkkgg arkmmd scotto arko26 superstep
+                   weac12_bootstrap_release arknck arkkep arkndd arkjc9""".split()
+        paths = [write(self.game / f"{name}.dll", pe()) for name in names]
+        for path in paths:
+            with self.subTest(dll=path.name):
+                detected = game.detect_game_data(self.game)
+                self.assertEqual(detected.dll_name, path.name)
+                self.assertEqual(detected.dll_path, path)
+                self.assertTrue(detected.title)
+                path.unlink()
+        self.assertIsNone(game.detect_game_data(self.game))
+
+    def test_root_before_modules_and_case_insensitive_lookup(self):
+        nested = write(self.game / "MODULES/BM2DX.DLL", pe(0x014C))
+        root = write(self.game / "SoundVoltex.DLL", pe())
+        self.assertEqual(game.detect_game_data(self.game), game.DetectedGameData(
+            "soundvoltex.dll", root, self.game, "x64", "spice64.exe", "SOUND VOLTEX"))
+        exact = write(self.game / "soundvoltex.dll", pe(0x014C))
+        self.assertEqual(game.detect_game_data(self.game).dll_path, exact)
+        exact.unlink()
+        root.write_bytes(b"invalid")
+        self.assertEqual(game.detect_game_data(self.game), game.DetectedGameData(
+            "bm2dx.dll", nested, nested.parent, "x86", "spice.exe", "beatmania IIDX"))
+
+    def test_modules_override_changes_search_base(self):
+        write(self.game / "bm2dx.dll", pe())
+        custom = self.home / "custom"
+        nested = write(custom / "modules/DDR.dll", pe())
+        self.assertEqual(game.detect_game_data(self.game, modules_override=custom).dll_path, nested)
+        top = write(custom / "jubeat.dll", pe())
+        self.assertEqual(game.detect_game_data(self.game, modules_override=custom).dll_path, top)
+        relative = write(self.game / "alt/nostalgia.dll", pe())
+        self.assertEqual(game.detect_game_data(self.game, modules_override=Path("alt")).dll_path, relative)
+
+    def test_case_folding_scans_once_per_folder_and_keeps_dll_priority(self):
+        first = write(self.game / "modules/ARKNDD.DLL", pe())
+        write(self.game / "modules/arkjc9.dll", pe())
+        with mock.patch.object(Path, "iterdir", autospec=True, side_effect=Path.iterdir) as scan:
+            self.assertEqual(game.detect_game_data(self.game).dll_path, first)
+            self.assertEqual(scan.call_args_list, [mock.call(self.game), mock.call(first.parent)])
+
+    def test_non_game_and_invalid_pe_headers(self):
+        self.assertIsNone(game.detect_game_data(self.home / "missing"))
+        self.assertIsNone(game.detect_game_data(self.game))
+        write(self.game / "spice64.exe", pe())
+        write(self.game / "unrelated.dll", pe())
+        for bad in (b"", b"MZ", pe(0xAA64), pe()[:-1], pe().replace(b"PE", b"XX"),
+                    pe().replace(b"MZ", b"XX"), pe()[:60] + bytes(4) + pe()[64:]):
+            with self.subTest(bad=bad):
+                write(self.game / "bm2dx.dll", bad)
+                self.assertIsNone(game.detect_game_data(self.game))
+
+    def test_system_requires_valid_marker_in_same_directory(self):
+        for marker in ("shogi_engine.dll", "allinone.dll"):
+            with self.subTest(marker=marker):
+                root = self.game / marker
+                path = write(root / "modules" / marker, pe())
+                write(root / "system.dll", pe())
+                self.assertIsNone(game.detect_game_data(root))
+                system = write(root / "modules/SYSTEM.DLL", b"bad")
+                self.assertIsNone(game.detect_game_data(root))
+                system.write_bytes(pe())
+                path.write_bytes(b"bad")
+                self.assertIsNone(game.detect_game_data(root))
+                path.write_bytes(pe())
+                write(root / "modules/arkmmd.dll", pe())
+                detected = game.detect_game_data(root)
+                self.assertEqual((detected.dll_name, detected.dll_path), ("system.dll", system))
+                write(root / "modules/launch.dll", pe())
+                expected = "system.dll" if marker == "shogi_engine.dll" else "launch.dll"
+                self.assertEqual(game.detect_game_data(root).dll_name, expected)
+
+    def test_system_with_mfc_ini_relative_to_game_dir(self):
+        system = write(self.game / "modules/system.dll", pe(0x014C))
+        write(self.game / "modules/data/mfc.ini")
+        self.assertIsNone(game.detect_game_data(self.game))
+        write(self.game / "DATA/MFC.INI")
+        self.assertEqual(game.detect_game_data(self.game), game.DetectedGameData(
+            "system.dll", system, system.parent, "x86", "spice.exe", "Mahjong Fight Club"))
+
+    def test_kamunity_requires_matching_file_or_directory(self):
+        dll = write(self.game / "modules/KAMUNITY.DLL", pe())
+        self.assertIsNone(game.detect_game_data(self.game))
+        for name in ("chaseproject.exe", "uks.exe", "MFGClient_Data", "svm.exe",
+                     "dancearound_Data", "tcs.exe", "bsac_app.exe"):
+            with self.subTest(name=name):
+                marker = self.game / "Game" / name.upper()
+                for is_file in (True, False):
+                    if is_file:
+                        write(marker)
+                    else:
+                        marker.mkdir()
+                    detected = game.detect_game_data(self.game)
+                    if is_file == name.endswith(".exe"):
+                        self.assertEqual(detected.dll_path, dll)
+                        self.assertTrue(detected.title)
+                    else:
+                        self.assertIsNone(detected)
+                    if is_file:
+                        marker.unlink()
+                    else:
+                        marker.rmdir()
 
 
 class WineTests(RuntimeTest):
@@ -232,6 +434,242 @@ class DxvkInstallTests(RuntimeTest):
         self.assertFalse(self.runtime.exists())
 
 
+class Spice2xInstallTests(RuntimeTest):
+    url = "https://github.com/spice2x/spice2x.github.io/releases/download/26-12-21/spice2x-26-12-21.zip"
+    stubs = {f"stubs/64/{name}": pe() + name.encode() for name in setup.NVIDIA_STUB_DLLS}
+    files = {
+        "extras/winxp/spice.exe": b"not the stock build",
+        "spice64.exe": pe() + b"launcher",
+        "spice.exe": pe(0x014C) + b"launcher",
+        "spicecfg.exe": pe(0x014C) + b"config",
+        **stubs,
+    }
+
+    def release(self, url=url, name="spice2x-26-12-21.zip", digest="sha256:" + "0" * 64):
+        return io.BytesIO(json.dumps([{"tag_name": "26-12-21", "prerelease": True, "assets": [
+            {"name": "spice2x-26-12-21-full.zip", "browser_download_url": "https://github.com/full"},
+            {"name": name, "browser_download_url": url, "digest": digest},
+        ]}]).encode())
+
+    def downloads(self, archive):
+        """The release list with this archive's checksum, then the archive."""
+        return [self.release(digest="sha256:" + hashlib.sha256(archive.getvalue()).hexdigest()), archive]
+
+    def archive(self, files):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+            for name, data in files.items():
+                archive.writestr(name, data)
+        buf.seek(0)
+        return buf
+
+    def published(self, *releases):
+        self.urlopen.side_effect = [io.BytesIO(json.dumps([
+            {"tag_name": tag, "prerelease": pre, "draft": draft, "assets": [
+                {"name": f"spice2x-{tag}.zip", "browser_download_url": f"https://github.com/{tag}",
+                 "digest": "sha256:" + "a" * 64}]}
+            for tag, pre, draft in releases]).encode())]
+
+    def test_release_must_support_wine_and_prefers_stable(self):
+        def pick(*releases, channel=None):
+            self.published(*releases)
+            return setup._spice2x_release(channel, setup._SPICE2X_API, 10).tag
+
+        old = ("26-12-07", False, False)  # GitHub's "latest" while 26-12-21 was a pre-release.
+        first = ("26-12-21", True, False)
+        self.assertEqual(pick(old, first), "26-12-21")
+        self.assertEqual(pick(first, ("26-12-28", True, False), ("27-02-01", True, True), old), "26-12-28")
+        self.assertEqual(pick(("27-01-09", True, False), ("27-01-02", False, False), first), "27-01-02")
+        for releases in ((old,), (), (("nightly", False, False),)):
+            with self.assertRaisesRegex(RuntimeError, "26-12-21 or later|No spice2x release"):
+                pick(*releases)
+        # An explicit choice wins, even for a stable release without Wine support.
+        self.assertEqual(pick(old, first, channel="stable"), "26-12-07")
+        self.assertEqual(pick(("27-01-09", True, False), ("27-01-02", False, False), channel="prerelease"), "27-01-09")
+        with self.assertRaisesRegex(RuntimeError, "newer than stable spice2x 27-01-02"):
+            pick(first, ("27-01-02", False, False), channel="prerelease")
+        with self.assertRaisesRegex(RuntimeError, "No stable"):
+            pick(first, channel="stable")
+
+    def test_versions_list_default_first_and_skip_superseded_prereleases(self):
+        def versions(*releases):
+            self.published(*releases)
+            return [(r.channel, r.tag, r.supports_wine) for r in setup.spice2x_releases()]
+
+        old, first = ("26-12-07", False, False), ("26-12-21", True, False)
+        self.assertEqual(versions(old, first), [("prerelease", "26-12-21", True), ("stable", "26-12-07", False)])
+        self.assertEqual(versions(("27-01-09", True, False), ("27-01-02", False, False), first, old),
+                         [("stable", "27-01-02", True), ("prerelease", "27-01-09", True)])
+        self.assertEqual(versions(first, ("27-01-02", False, False)), [("stable", "27-01-02", True)])
+
+    def test_download_must_match_published_checksum(self):
+        dll = write(self.game / "bm2dx.dll", pe())
+        existing = write(self.game / "spice64.exe", b"previous")
+        self.urlopen.side_effect = [self.release(), self.archive(self.files)]
+        with self.assertRaisesRegex(RuntimeError, "SHA-256.*Nothing was installed"):
+            setup.install_spice2x(self.game, self.runtime, include_nvidia_stubs=True)
+        for digest in (None, "", "sha256:abc", "md5:" + "0" * 64):
+            with self.subTest(digest=digest), self.assertRaisesRegex(RuntimeError, "no SHA-256"):
+                self.urlopen.side_effect = [self.release(digest=digest)]
+                setup.install_spice2x(self.game, self.runtime)
+        self.assertEqual(existing.read_bytes(), b"previous")
+        self.assertEqual(set(self.game.iterdir()), {existing, dll})
+        self.assertFalse(self.runtime.exists())
+
+    def test_supports_wine(self):
+        exe = write(self.game / "spice64.exe", pe())
+        self.assertFalse(setup.supports_wine(exe))
+        write(exe, pe() + b"\0wine_get_version\0")
+        self.assertTrue(setup.supports_wine(exe))
+        self.assertTrue(setup.supports_wine(self.game / "absent.exe"))
+
+    def test_release_filters_names_and_hosts(self):
+        for url in ("http://github.com/a", "https://github.com.evil.example/a",
+                    "https://github.com@evil.example/a", "https://evil.example@github.com/a"):
+            with self.subTest(url=url), self.assertRaisesRegex(RuntimeError, "HTTPS"):
+                self.urlopen.side_effect = [self.release(url)]
+                setup.install_nvidia_stubs(self.runtime)
+        for name in ("spice2x-26-12-21-full.zip", "other.zip", "spice2x-bad/path.zip", "spice2x-x.zip.txt"):
+            with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, "HTTPS"):
+                self.urlopen.side_effect = [self.release(name=name)]
+                setup.install_nvidia_stubs(self.runtime)
+        url = "https://objects.githubusercontent.com/asset"
+        self.urlopen.side_effect = [self.release(url)]
+        release = setup._spice2x_release(None, setup._SPICE2X_API, 10)
+        self.assertEqual((release.url, release.tag), (url, "26-12-21"))
+        self.assertFalse(self.runtime.exists())
+
+    def test_invalid_game_fails_before_download_or_writes(self):
+        for folder in (self.game, self.game / "missing"):
+            with self.subTest(folder=folder), self.assertRaisesRegex(ValueError, "no supported game DLL"):
+                setup.install_spice2x(folder, self.runtime, include_nvidia_stubs=True)
+        self.urlopen.assert_not_called()
+        self.assertFalse(self.runtime.exists())
+        self.assertEqual(list(self.game.iterdir()), [])
+
+    def test_combined_install_one_archive_and_no_stubs_in_game(self):
+        write(self.game / "modules/SOUNDVOLTEX.DLL", pe())
+        old = write(self.game / "spice64.exe", b"existing launcher")
+        backup = self.home / "backup"
+        backup.hardlink_to(old)
+        self.urlopen.side_effect = self.downloads(self.archive(self.files))
+        result = setup.install_spice2x(self.game, self.runtime, include_nvidia_stubs=True, timeout=7)
+        self.assertEqual(result.tag, "26-12-21")
+        self.assertEqual(result.detected, game.detect_game_data(self.game))
+        self.assertEqual(result.spice_exe_path, old)
+        self.assertEqual(result.spicecfg_path, self.game / "spicecfg.exe")
+        self.assertEqual(backup.read_bytes(), b"existing launcher")
+        self.assertEqual(set(self.game.iterdir()), {old, self.game / "modules", result.spicecfg_path})
+        for path in (old, result.spicecfg_path):
+            self.assertEqual(path.read_bytes(), self.files[path.name])
+        dest = self.runtime / "stubs64"
+        self.assertEqual(stat.S_IMODE(dest.stat().st_mode), 0o700)
+        self.assertEqual(result.stubs_installed, {name: dest / name for name in setup.NVIDIA_STUB_DLLS})
+        for name, path in result.stubs_installed.items():
+            self.assertEqual(path.read_bytes(), self.stubs[f"stubs/64/{name}"])
+        self.assertEqual([call.args[0].full_url for call in self.urlopen.call_args_list],
+                         [setup._SPICE2X_API, self.url])
+        self.assertEqual([call.kwargs["timeout"] for call in self.urlopen.call_args_list], [7, 7])
+
+    def test_x86_installs_only_root_launcher_and_configurator(self):
+        dll = write(self.game / "popn19.dll", pe(0x014C))
+        files = {**self.files, "spicecfg.exe": pe()}
+        self.urlopen.side_effect = self.downloads(self.archive(files))
+        result = setup.install_spice2x(self.game, self.runtime)
+        self.assertEqual(result.spice_exe_path, self.game / "spice.exe")
+        self.assertEqual(set(self.game.iterdir()), {dll, result.spice_exe_path, result.spicecfg_path})
+        self.assertEqual(result.spice_exe_path.read_bytes(), files["spice.exe"])
+        self.assertEqual(result.spicecfg_path.read_bytes(), files["spicecfg.exe"])
+        self.assertFalse(result.stubs_installed)
+        self.assertFalse(self.runtime.exists())
+
+    def test_standalone_stubs_and_verified_bundled_fallback(self):
+        self.urlopen.side_effect = self.downloads(self.archive(self.stubs))
+        paths, tag = setup.install_nvidia_stubs(self.runtime)
+        self.assertEqual(tag, "26-12-21")
+        self.assertEqual(paths, {name: self.runtime / "stubs64" / name for name in setup.NVIDIA_STUB_DLLS})
+        self.assertEqual(set((self.runtime / "stubs64").iterdir()), set(paths.values()))
+        self.assertEqual(list(self.game.iterdir()), [])
+        bundled = self.home / "bundled"
+        with mock.patch.object(setup.config, "bundled_runtime_dir", return_value=bundled):
+            self.assertEqual(setup.find_nvidia_stubs(self.runtime), (paths, []))
+            write(bundled / "stubs64/nvcuda.dll", pe())
+            fallback = write(bundled / "stubs64/nvcuvid.dll", pe())
+            paths["nvcuvid.dll"].write_bytes(pe(0x014C))
+            paths["nvEncodeAPI64.dll"].unlink()
+            write(bundled / "stubs64/nvEncodeAPI64.dll", b"invalid")
+            self.assertEqual(setup.find_nvidia_stubs(self.runtime),
+                             ({"nvcuda.dll": paths["nvcuda.dll"], "nvcuvid.dll": fallback}, ["nvEncodeAPI64.dll"]))
+
+    def test_reject_unsafe_zip_members_and_download_limits(self):
+        link = zipfile.ZipInfo("unrelated/link")
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        with mock.patch.object(setup, "_MIB", 1024):
+            for name in ("/tmp/file", "../file", "dir/../file", "dir\\file", "C:/file", link, "large"):
+                with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, "Unsafe"):
+                    data = bytes(32 * 1024 + 1) if name == "large" else b"file"
+                    self.urlopen.side_effect = self.downloads(self.archive({**self.stubs, name: data}))
+                    setup.install_nvidia_stubs(self.runtime)
+            self.urlopen.side_effect = self.downloads(io.BytesIO(bytes(64 * 1024 + 1)))
+            with self.assertRaisesRegex(RuntimeError, "limit"):
+                setup.install_nvidia_stubs(self.runtime)
+        self.assertFalse(self.runtime.exists())
+
+    def test_invalid_archive_or_binary_preserves_all_existing_files(self):
+        dll = write(self.game / "bm2dx.dll", pe())
+        existing = write(self.game / "spice64.exe", b"previous")
+        for name, data in (("spice64.exe", pe(0x014C)), ("spice.exe", pe()), ("spicecfg.exe", b"invalid"),
+                           ("stubs/64/nvcuda.dll", pe(0x014C)), ("stubs/64/nvcuvid.dll", b"bad"),
+                           ("stubs/64/nvEncodeAPI64.dll", pe(0x014C))):
+            with self.subTest(name=name):
+                dll.write_bytes(pe(0x014C) if name == "spice.exe" else pe())
+                self.urlopen.side_effect = self.downloads(self.archive({**self.files, name: data}))
+                with self.assertRaisesRegex(RuntimeError, name):
+                    setup.install_spice2x(self.game, self.runtime, include_nvidia_stubs=True)
+        for archive in (io.BytesIO(b"bad zip"), self.archive({"spice64.exe": pe()})):
+            self.urlopen.side_effect = self.downloads(archive)
+            with self.assertRaises(RuntimeError):
+                setup.install_spice2x(self.game, self.runtime)
+        self.assertEqual(existing.read_bytes(), b"previous")
+        self.assertEqual(set(self.game.iterdir()), {existing, dll})
+        self.assertFalse(self.runtime.exists())
+
+    def test_reject_escaping_destinations_before_network_or_writes(self):
+        dll = write(self.game / "bm2dx.dll", pe())
+        outside = write(self.home / "outside", b"preserve")
+        for name in ("spice64.exe", "spicecfg.exe"):
+            link = self.game / name
+            link.symlink_to(outside)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "symlink"):
+                setup.install_spice2x(self.game, self.runtime)
+            link.unlink()
+        self.runtime.mkdir()
+        (self.runtime / "stubs64").symlink_to(self.game)
+        for runtime in (self.game, self.game / "runtime", self.runtime):
+            with self.subTest(runtime=runtime):
+                with self.assertRaisesRegex(ValueError, "outside the game"):
+                    setup.install_spice2x(self.game, runtime, include_nvidia_stubs=True)
+                with self.assertRaises(ValueError):
+                    setup.install_nvidia_stubs(runtime)
+        self.urlopen.assert_not_called()
+        self.assertEqual(outside.read_bytes(), b"preserve")
+        self.assertEqual(list(self.game.iterdir()), [dll])
+
+    def test_reject_runtime_redirected_to_game_during_download(self):
+        dll = write(self.game / "bm2dx.dll", pe())
+
+        def responses():
+            release, archive = self.downloads(self.archive(self.files))
+            yield release
+            self.runtime.symlink_to(self.game)
+            yield archive
+
+        self.urlopen.side_effect = responses()
+        with self.assertRaisesRegex(ValueError, "changed during download"):
+            setup.install_spice2x(self.game, self.runtime, include_nvidia_stubs=True)
+        self.assertEqual(list(self.game.iterdir()), [dll])
+
+
 class DirectxInstallTests(RuntimeTest):
     def test_missing_extractor_skips_download(self):
         with mock.patch("shutil.which", return_value=None), self.assertRaisesRegex(RuntimeError, "cabextract or bsdtar"):
@@ -276,6 +714,51 @@ class DirectxInstallTests(RuntimeTest):
 
 
 class CliTests(RuntimeTest):
+    def test_spice2x_and_stubs_flags_separately_and_together(self):
+        write(self.game / "bm2dx.dll", pe(0x014C))
+        stubs = {name: self.runtime / "stubs64" / name for name in setup.NVIDIA_STUB_DLLS}
+        for install, include in ((True, False), (False, True), (True, True)):
+            flags = (["--install-spice2x"] if install else []) + (["--install-nvidia-stubs"] if include else [])
+            opts, args = cli.parse_cli(["--game", str(self.game), "--runtime", str(self.runtime),
+                                        *flags, "--", "--install-spice2x", "--install-nvidia-stubs"])
+            self.assertEqual(args, ["--install-spice2x", "--install-nvidia-stubs"])
+            result = setup.Spice2xInstallResult("v1", self.game / "spice.exe", self.game / "spicecfg.exe",
+                                                stubs if include else {}, game.detect_game_data(self.game))
+            with (
+                self.subTest(flags=flags),
+                mock.patch.object(setup, "install_spice2x", return_value=result) as spice,
+                mock.patch.object(setup, "install_nvidia_stubs", return_value=(stubs, "v1")) as standalone,
+                mock.patch.object(setup, "select_wine") as wine,
+                mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
+            ):
+                self.assertEqual(cli.run(opts, args), 0)
+                wine.assert_not_called()
+                if install:
+                    spice.assert_called_once_with(self.game, self.runtime, include_nvidia_stubs=include, channel=None)
+                    standalone.assert_not_called()
+                    self.assertIn("--exe spice.exe", stdout.getvalue())
+                else:
+                    standalone.assert_called_once_with(self.runtime)
+                    spice.assert_not_called()
+                self.assertEqual("stubs64" in stdout.getvalue(), include)
+                self.assertIn("v1", stdout.getvalue())
+
+    def test_spice2x_channel(self):
+        opts, args = cli.parse_cli(["--game", str(self.game), "--install-spice2x", "--spice2x-channel=stable"])
+        result = setup.Spice2xInstallResult("26-12-07", self.game / "spice64.exe", self.game / "spicecfg.exe", {},
+                                            mock.Mock(title="beatmania IIDX"))
+        with (
+            mock.patch.object(setup, "install_spice2x", return_value=result) as install,
+            mock.patch("sys.stdout", new_callable=io.StringIO) as stdout,
+        ):
+            self.assertEqual(cli.run(opts, args), 0)
+        self.assertEqual(install.call_args.kwargs["channel"], "stable")
+        self.assertIn("Warning: versions before 26-12-21 can crash", stdout.getvalue())
+        with self.assertRaisesRegex(ValueError, "stable or prerelease"):
+            cli.parse_cli(["--spice2x-channel", "nightly"])
+        with self.assertRaisesRegex(ValueError, "needs --install-spice2x"):
+            cli.run({"game": str(self.game), "spice2x-channel": "stable"}, [])
+
     def test_installs_can_run_together_without_game_executable_or_wine(self):
         opts, args = cli.parse_cli(["--game", str(self.game), "--runtime", str(self.runtime),
                                     "--install-dxvk", "--install-directx", "--", "--install-dxvk"])
@@ -297,9 +780,11 @@ class CliTests(RuntimeTest):
     def test_reject_install_inside_game_including_symlink(self):
         self.runtime.mkdir()
         (self.runtime / "dxvk").symlink_to(self.game)
+        (self.runtime / "stubs64").symlink_to(self.game)
         for runtime in (self.game, self.game / "runtime", self.runtime):
-            with self.subTest(runtime=runtime), self.assertRaisesRegex(RuntimeError, "outside the game"):
-                cli.run({"game": str(self.game), "runtime": str(runtime), "install-dxvk": True}, [])
+            for flag in ("install-dxvk", "install-nvidia-stubs"):
+                with self.subTest(runtime=runtime, flag=flag), self.assertRaisesRegex(RuntimeError, "outside the game"):
+                    cli.run({"game": str(self.game), "runtime": str(runtime), flag: True}, [])
         self.urlopen.assert_not_called()
         self.assertEqual(list(self.game.iterdir()), [])
 

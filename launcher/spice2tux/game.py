@@ -1,7 +1,10 @@
 """Game detection, spicecfg inspection, and non-destructive option handling."""
+import io
+import mmap
 import os
 from pathlib import Path, PureWindowsPath
 import pwd
+import struct
 from typing import NamedTuple
 import xml.etree.ElementTree as ET
 
@@ -18,6 +21,192 @@ GAMES = {
     "LDJ": Title("Beatmania IIDX", "beatmania IIDX", "bm2dx.dll", 44100),
     "M39": Title("Pop'n Music", "pop'n music", "popn.dll", 44100),
 }
+
+# Match the order of check_dll calls in spice2x launcher.cpp, including
+# the markers for games that load system.dll. Profiles are a separate concern.
+_GAME_DLLS = {
+    "bm2dx.dll": GAMES["LDJ"].display_name,
+    "soundvoltex.dll": GAMES["KFC"].display_name,
+    "jubeat.dll": "jubeat",
+    "jubeat2019.dll": "jubeat",
+    "reflecbeat.dll": "REFLEC BEAT",
+    "shogi_engine.dll": "Tenkaichi Shogikai",
+    "launch.dll": "Charge Machine",
+    "arkkdm.dll": "DanceEvolution ARCADE",
+    "beatstream.dll": "BeatStream",
+    "jgt.dll": "Road Fighters 3D",
+    "museca.dll": "MÚSECA",
+    "popn22.dll": "pop'n music",
+    "popn21.dll": "pop'n music",
+    "popn20.dll": "pop'n music",
+    "popn19.dll": "pop'n music",
+    "arkmdxbio2.dll": "DanceDanceRevolution",
+    "arkmdxp3.dll": "DanceDanceRevolution",
+    "arkmdxp4.dll": "DanceDanceRevolution",
+    "mdxja_945.dll": "DanceDanceRevolution",
+    "mdxja_hm65.dll": "DanceDanceRevolution",
+    "ddr.dll": "DanceDanceRevolution",
+    "gdxg.dll": "GITADORA",
+    "nostalgia.dll": "NOSTALGIA",
+    "bsch.dll": "Bishi Bashi Channel",
+    "popn.dll": GAMES["M39"].display_name,
+    "client.dll": "Quiz Magic Academy",
+    "arkklp.dll": "LovePlus",
+    "arkkgg.dll": "Steel Chronicle",
+    "allinone.dll": "Mahjong Fight Club",
+    "system.dll": "Mahjong Fight Club",
+    "arkmmd.dll": "FutureTomTom",
+    "scotto.dll": "Scotto",
+    "arko26.dll": "Tsum Tsum",
+    "superstep.dll": "DANCERUSH STARDOM",
+    "weac12_bootstrap_release.dll": "Winning Eleven 2012",
+    "arknck.dll": "Winning Eleven 2014",
+    "arkkep.dll": "Otoca D'or",
+    "arkndd.dll": "Silent Scope: Bone Eater",
+    "arkjc9.dll": "Ongaku Paradise",
+    "kamunity.dll": "",  # The companion file or directory determines the title.
+}
+
+_KAMUNITY_GAMES = (
+    ("chaseproject.exe", Path.is_file, "Chase Chase Jokers"),
+    ("uks.exe", Path.is_file, "QuizKnock STADIUM"),
+    ("MFGClient_Data", Path.is_dir, "Mahjong Fight Girl"),
+    ("svm.exe", Path.is_file, "Polaris Chord"),
+    ("dancearound_Data", Path.is_dir, "DANCE aROUND"),
+    ("tcs.exe", Path.is_file, "Card Connect"),
+    ("bsac_app.exe", Path.is_file, "Busou Shinki: Armored Princess Battle Conductor"),
+)
+
+
+class DetectedGameData(NamedTuple):
+    dll_name: str
+    dll_path: Path
+    modules_dir: Path
+    arch: str
+    spice_exe: str
+    title: str
+
+
+def pe_machine(data_or_path: bytes | bytearray | str | Path) -> str | None:
+    """Read the DOS header, PE signature and COFF machine without loading a DLL."""
+    try:
+        if isinstance(data_or_path, (bytes, bytearray)):
+            stream = io.BytesIO(data_or_path)
+        else:
+            path = Path(data_or_path)
+            if not path.is_file():
+                return None
+            stream = path.open("rb")
+        with stream:
+            header = stream.read(64)
+            if len(header) < 64 or header[:2] != b"MZ":
+                return None
+            offset, = struct.unpack_from("<I", header, 0x3C)
+            if offset < 64:
+                return None
+            stream.seek(offset)
+            pe = stream.read(6)
+            if len(pe) != 6 or pe[:4] != b"PE\0\0":
+                return None
+            machine, = struct.unpack_from("<H", pe, 4)
+            return {0x8664: "x64", 0x014C: "x86"}.get(machine)
+    except OSError:
+        return None
+
+
+def imported_dlls(path: Path) -> set[str]:
+    """Lowercase names of the DLLs an x64 binary needs before Windows will load it."""
+    names: set[str] = set()
+    if pe_machine(path) != "x64":
+        return names
+    try:
+        with path.open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            pe, = struct.unpack_from("<I", data, 0x3C)
+            count, = struct.unpack_from("<H", data, pe + 6)
+            optional_size, = struct.unpack_from("<H", data, pe + 20)
+            table = pe + 24 + optional_size
+            sections = [struct.unpack_from("<IIII", data, table + 40 * i + 8) for i in range(count)]
+
+            def offset(rva: int) -> int:
+                for size, start, raw_size, raw in sections:
+                    if start <= rva < start + max(size, raw_size):
+                        return rva - start + raw
+                raise ValueError("RVA outside every section")
+
+            # The import table is the second PE32+ data directory. A zeroed entry ends it.
+            rva, = struct.unpack_from("<I", data, pe + 24 + 112 + 8)
+            pos = offset(rva) if rva else 0
+            while pos and any(data[pos:pos + 20]):
+                start = offset(struct.unpack_from("<I", data, pos + 12)[0])
+                end = data.find(b"\0", start, start + 260)
+                if end < 0:
+                    break
+                names.add(data[start:end].decode("ascii", "replace").lower())
+                pos += 20
+    except (OSError, ValueError, struct.error):
+        pass
+    return names
+
+
+def detect_game_data(game_dir: Path, *, modules_override: Path | None = None) -> DetectedGameData | None:
+    """Probe spice2x's module path and its modules/ fallback, independent of EA3 configuration."""
+    directories: dict[Path, dict[str, Path]] = {}
+
+    def child(folder: Path | None, name: str) -> Path | None:
+        # Prefer the exact spelling. Index each directory only on the first miss.
+        if folder is None:
+            return None
+        if folder not in directories:
+            path = folder / name
+            if path.exists():
+                return path
+            entries = directories[folder] = {}
+            try:
+                for entry in folder.iterdir():
+                    entries[entry.name] = entry
+                    entries.setdefault(entry.name.casefold(), entry)
+            except OSError:
+                pass
+        entries = directories[folder]
+        return entries.get(name) or entries.get(name.casefold())
+
+    base = game_dir / modules_override if modules_override is not None else game_dir
+    for subdir in ("", "modules"):
+        try:
+            folder = child(base, subdir) if subdir else base
+            if folder is None or not folder.is_dir():
+                continue
+            for name, title in _GAME_DLLS.items():
+                path = child(folder, name)
+                if path is None or not (arch := pe_machine(path)):
+                    continue
+                if name in ("shogi_engine.dll", "allinone.dll"):
+                    name = "system.dll"
+                    path = child(folder, name)
+                    if path is None or not (arch := pe_machine(path)):
+                        continue
+                elif name == "system.dll":
+                    ini = child(child(game_dir, "data"), "mfc.ini")
+                    if ini is None or not ini.is_file():
+                        continue
+                elif name == "launch.dll":
+                    ess = child(folder, "ess.dll")
+                    if ess and pe_machine(ess):
+                        title = "Metal Gear Arcade"
+                elif name == "kamunity.dll":
+                    assets = child(game_dir, "game")
+                    for marker, matches, title in _KAMUNITY_GAMES:
+                        companion = child(assets, marker)
+                        if companion and matches(companion):
+                            break
+                    else:
+                        continue
+                exe = "spice64.exe" if arch == "x64" else "spice.exe"
+                return DetectedGameData(name, path, folder, arch, exe, title)
+        except OSError:
+            continue
+    return None
+
 
 # Canonicalize known spice2x option aliases so host checks never miss user config.
 ALIASES = {
