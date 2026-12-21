@@ -273,6 +273,18 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                 self.assertTrue(ok)
                 self.assertEqual("sudo apt install cabextract" in report, expect)
 
+    def test_pcsc_check_shows_ignored_yubikey_separately(self):
+        key = "Yubico YubiKey OTP+FIDO+CCID 00 00"
+        self.reader = self.reader._replace(readers=["ACS ACR122U 00 00"], ignored_readers=(key,))
+        report, ok = self.check_setup({}, tools=("wine",))
+        self.assertTrue(ok)
+        self.assertIn(f"PC/SC readers     ACS ACR122U 00 00 (ignored: {key})", report)
+
+        self.reader = self.reader._replace(readers=[])
+        report, ok = self.check_setup({}, tools=("wine",))
+        self.assertTrue(ok)
+        self.assertIn(f"no usable readers (ignored: {key})", report)
+
     def test_inactive_installed_pcscd_on_void(self):
         self.reader = self.reader._replace(socket_present=False)
         self.distro = diagnostics.DistroInfo("void", "Void Linux")

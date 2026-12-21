@@ -9,10 +9,11 @@ PW_CFLAGS := $(shell pkg-config --cflags libpipewire-0.3 2>/dev/null)
 PW_LIBS := $(shell pkg-config --libs libpipewire-0.3 2>/dev/null)
 
 OUT := out
+PCSC_FILTER := $(OUT)/libspice2tux-pcsc-filter.so
 
-.PHONY: all pipewire asio-dll dsdmo-dll wma-dll play-video-dll plugins install test clean
+.PHONY: all pipewire pcsc-filter asio-dll dsdmo-dll wma-dll play-video-dll plugins install test clean
 
-all: pipewire
+all: pipewire pcsc-filter
 
 $(OUT):
 	mkdir -p $(OUT)
@@ -21,6 +22,11 @@ pipewire: $(OUT)/spice2tux-pipewire
 
 $(OUT)/spice2tux-pipewire: audio/pipewire_daemon.c audio/pcm_ring.h | $(OUT)
 	$(CC) $(CFLAGS) $(PW_CFLAGS) audio/pipewire_daemon.c $(PW_LIBS) -o $@
+
+pcsc-filter: $(PCSC_FILTER)
+
+$(PCSC_FILTER): pcsc/pcsc_filter.c pcsc/pcsc_filter.h | $(OUT)
+	$(CC) $(CFLAGS) -shared -fPIC pcsc/pcsc_filter.c -o $@ -ldl
 
 asio-dll: $(OUT)/plugins/SpicePipeWireASIO.dll
 
@@ -47,11 +53,15 @@ plugins: asio-dll dsdmo-dll wma-dll play-video-dll
 install:
 	bash install.sh
 
-test: | $(OUT)
+test: pcsc-filter | $(OUT)
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Iaudio audio/test_pcm.c -o $(OUT)/test_pcm
 	$(OUT)/test_pcm
 	$(CXX) $(CXXFLAGS) -Iaudio tests/test_pcm_clock.cpp -o $(OUT)/test_pcm_clock
 	$(OUT)/test_pcm_clock
+	$(CC) $(CFLAGS) -shared -fPIC -Wl,-soname,libpcsclite.so.1 pcsc/mock_pcsc.c -o $(OUT)/mock_pcsc.so
+	$(CC) $(CFLAGS) pcsc/test_pcsc_filter.c -o $(OUT)/test_pcsc_filter -ldl
+	LD_PRELOAD=$(PCSC_FILTER) $(OUT)/test_pcsc_filter $(OUT)/mock_pcsc.so
+	LD_PRELOAD=$(PCSC_FILTER):$(OUT)/mock_pcsc.so $(OUT)/test_pcsc_filter $(OUT)/mock_pcsc.so
 	PYTHONPATH=launcher $(PYTHON) -B -m unittest discover -s tests -v
 
 clean:

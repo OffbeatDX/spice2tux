@@ -9,7 +9,7 @@ install_root=${SPICE2TUX_HOME:-"$data_home/spice2tux"}
 runtime_dir="$install_root/runtime"
 bin_dir=${SPICE2TUX_BIN_DIR:-"$HOME/.local/bin"}
 
-mkdir -p "$install_root/bin" "$install_root/launcher" "$runtime_dir/bin" \
+mkdir -p "$install_root/bin" "$install_root/launcher" "$runtime_dir/bin" "$runtime_dir/lib" \
          "$runtime_dir/plugins/record" "$runtime_dir/dxvk" \
          "$runtime_dir/directx" "$runtime_dir/stubs64" "$bin_dir"
 
@@ -36,6 +36,12 @@ installed=()
 if copy_if_present "$src_dir/runtime/bin/spice2tux-pipewire" "$runtime_dir/bin/spice2tux-pipewire" 755 || \
    copy_if_present "$src_dir/out/spice2tux-pipewire" "$runtime_dir/bin/spice2tux-pipewire" 755; then
     installed+=("spice2tux-pipewire")
+fi
+
+filter=libspice2tux-pcsc-filter.so
+if copy_if_present "$src_dir/runtime/lib/$filter" "$runtime_dir/lib/$filter" 755 || \
+   copy_if_present "$src_dir/out/$filter" "$runtime_dir/lib/$filter" 755; then
+    installed+=("$filter")
 fi
 
 if copy_if_present "$src_dir/runtime/alsa.conf" "$runtime_dir/alsa.conf" 644 || \

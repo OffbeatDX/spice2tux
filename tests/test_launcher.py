@@ -11,6 +11,58 @@ from spice2tux import audio, config, display, game, pcsc
 
 
 class LauncherTests(unittest.TestCase):
+    def test_pcsc_filter_only_changes_game_environment(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp}, clear=True):
+            root = Path(tmp)
+            runtime = root / "runtime"
+            lib = runtime / "lib/libspice2tux-pcsc-filter.so"
+            info = game.GameInfo("LDJ", "D", None, root / "m", {"scard": ""}, "")
+
+            def environment():
+                return cli.build_environment(
+                    {}, root / "pfx", root / "logs", runtime, info,
+                    linked_dlls=[], software_recorder=False, synced_120hz=False, host_rotated=False,
+                )
+
+            with mock.patch.object(config, "install_root", return_value=root / "src"):
+                self.assertNotIn("LD_PRELOAD", environment())
+                built = root / "src/out" / lib.name
+                built.parent.mkdir(parents=True)
+                built.touch()
+                self.assertEqual(environment()["LD_PRELOAD"], str(built))
+            lib.parent.mkdir(parents=True)
+            lib.touch()
+            self.assertEqual(environment()["LD_PRELOAD"], str(lib))
+            self.assertNotIn("LD_PRELOAD", os.environ)
+
+            original = f"first.so  {lib}:second.so::\tthird.so {lib}"
+            os.environ["LD_PRELOAD"] = original
+            os.environ["SPICE2TUX_ALLOW_YUBIKEY"] = "0"
+            self.assertEqual(environment()["LD_PRELOAD"], f"{lib}:first.so:second.so:third.so")
+            self.assertEqual(os.environ["LD_PRELOAD"], original)
+            os.environ["SPICE2TUX_ALLOW_YUBIKEY"] = "1"
+            os.environ["LD_PRELOAD"] = "first.so second.so"
+            self.assertEqual(environment()["LD_PRELOAD"], "first.so second.so")
+
+    def test_pcsc_inspect_separates_ignored_readers_in_order(self):
+        names = ["Vendor YUBIKEY 00", "ACS ACR122U 00 00", "yubico CCID", "Sony PaSoRi"]
+        self.assertEqual([pcsc.is_ignored_reader(name) for name in names], [True, False, True, False])
+        with (
+            mock.patch.dict(os.environ, {"SPICE2TUX_ALLOW_YUBIKEY": ""}),
+            mock.patch.object(Path, "is_socket", return_value=True),
+            mock.patch.object(pcsc, "list_readers", return_value=names),
+            mock.patch.object(pcsc, "has_pn533_usb_conflict", return_value=False),
+            mock.patch.object(pcsc, "has_acr122u", return_value=False),
+        ):
+            status = pcsc.inspect()
+            self.assertEqual(status.readers, [names[1], names[3]])
+            self.assertEqual(status.ignored_readers, (names[0], names[2]))
+            self.assertEqual(pcsc.inspect(filter_available=False).readers, names)
+            os.environ["SPICE2TUX_ALLOW_YUBIKEY"] = "yes"
+            status = pcsc.inspect()
+            self.assertEqual(status.readers, names)
+            self.assertEqual(status.ignored_readers, ())
+
     def test_parse_spice_args_preserves_negative_windowpos(self):
         parsed = game.parse_spice_args(["-windowpos", "-1920,0", "-w", "-sp2x-iidxtdjw"])
         self.assertEqual(parsed["windowpos"], "-1920,0")
@@ -246,6 +298,9 @@ class LauncherTests(unittest.TestCase):
             daemon.chmod(0o755)
             alsa = bundled_rt / "alsa.conf"
             alsa.write_text("# alsa\n")
+            pcsc_filter = bundled_rt / "lib/libspice2tux-pcsc-filter.so"
+            pcsc_filter.parent.mkdir()
+            pcsc_filter.touch()
             asio = bundled_rt / "plugins/SpicePipeWireASIO.dll"
             asio.write_bytes(b"MZ")
             dsdmo = bundled_rt / "plugins/dsdmo.dll"
@@ -255,7 +310,8 @@ class LauncherTests(unittest.TestCase):
             rec = bundled_rt / "plugins/record/nvEncodeAPI64.dll"
             rec.write_bytes(b"MZ")
 
-            with mock.patch.object(config, "bundled_runtime_dir", return_value=bundled_rt):
+            with (mock.patch.object(config, "bundled_runtime_dir", return_value=bundled_rt),
+                  mock.patch.dict(os.environ, {"SPICE2TUX_ALLOW_YUBIKEY": ""})):
                 self.assertEqual(audio.find_pipewire_daemon(user_rt), daemon)
                 self.assertEqual(audio.find_asio_dll(user_rt), asio)
                 self.assertEqual(audio.find_alsa_conf(user_rt), alsa)
@@ -273,6 +329,7 @@ class LauncherTests(unittest.TestCase):
                 self.assertIn(cli._wine_path(bundled_rt / "plugins"), env["WINEPATH"])
                 self.assertIn(cli._wine_path(bundled_rt / "plugins/record"), env["WINEPATH"])
                 self.assertEqual(env.get("ALSA_CONFIG_PATH"), str(alsa))
+                self.assertEqual(env["LD_PRELOAD"].split(":")[0], str(pcsc_filter))
 
                 # User runtime overrides take precedence over bundled runtime files.
                 (user_rt / "plugins").mkdir(parents=True)

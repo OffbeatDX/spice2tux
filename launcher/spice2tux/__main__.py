@@ -275,6 +275,18 @@ def _link_prefix_dlls(prefix: Path, dlls: dict[str, Path], log) -> list[str]:
     return linked
 
 
+def _pcsc_filter_path(runtime: Path) -> str | None:
+    filename = "libspice2tux-pcsc-filter.so"
+    lib = config.runtime_file(runtime, "lib", filename) or config.install_root() / "out" / filename
+    if not lib.is_file():
+        return None
+    path = str(lib.resolve())
+    # LD_PRELOAD has no escaping for separators inside a filename.
+    if ":" in path or any(c.isspace() for c in path):
+        return None
+    return path
+
+
 def build_environment(
     opts: dict,
     prefix: Path,
@@ -292,6 +304,10 @@ def build_environment(
     env["WINEPREFIX"] = str(prefix)
     env["DXVK_LOG_PATH"] = str(log_dir)
     env.setdefault("WINEDEBUG", "-all")
+
+    if pcsc.filter_enabled() and (pcsc_filter := _pcsc_filter_path(runtime)):
+        existing = env.get("LD_PRELOAD", "").replace(":", " ").split()
+        env["LD_PRELOAD"] = ":".join([pcsc_filter] + [p for p in existing if p != pcsc_filter])
 
     overrides = ["winemenubuilder.exe=d", "mscoree,mshtml="]
     if opts.get("wine-effects"):
@@ -506,13 +522,16 @@ def check_setup(
         if (missing or has_cabs) and not (shutil.which("cabextract") or shutil.which("bsdtar")):
             notes.append("DirectX cabinet extraction needs cabextract or bsdtar." + hint("cabextract"))
 
-    sc = pcsc.inspect()
+    sc = pcsc.inspect(filter_available=_pcsc_filter_path(runtime) is not None)
     if sc.pn533_conflict:
         notes.append("ACR122U is bound to pn533_usb. Blacklist and unload the conflicting NFC drivers.")
     if sc.acr122u_missing_acsccid:
         notes.append("ACR122U detected without the acsccid driver; FeliCa reads may fail with generic ccid." + hint("acsccid"))
     if sc.socket_present:
-        lines.append("PC/SC readers     " + (", ".join(sc.readers) if sc.readers else "pcscd running, no reader connected"))
+        readers = ", ".join(sc.readers) or "pcscd running, no usable readers"
+        if sc.ignored_readers:
+            readers += f" (ignored: {', '.join(sc.ignored_readers)})"
+        lines.append("PC/SC readers     " + readers)
     else:
         lines.append(f"PC/SC             system pcscd not active ({sc.socket_path}); optional for -scard")
         if not shutil.which("pcscd"):

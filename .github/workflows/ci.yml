@@ -32,8 +32,8 @@ jobs:
           path: ~/.cache/spice2tux-plugins
           key: plugins-ubuntu24-${{ hashFiles('plugins/wma_keysounds/build.sh', 'plugins/play_video/build.sh') }}
 
-      - name: Build native PipeWire daemon & run tests
-        run: make pipewire test
+      - name: Build native PipeWire daemon and PC/SC filter & run tests
+        run: make all test
 
       - name: Build Wine DLL plugins
         run: make plugins
@@ -44,6 +44,7 @@ jobs:
           XDG_DATA_HOME="$tmp/share" SPICE2TUX_BIN_DIR="$tmp/bin" bash install.sh
           "$tmp/bin/spice2tux" --help >/dev/null
           test -x "$tmp/share/spice2tux/runtime/bin/spice2tux-pipewire"
+          test -f "$tmp/share/spice2tux/runtime/lib/libspice2tux-pcsc-filter.so"
           test -f "$tmp/share/spice2tux/runtime/plugins/SpicePipeWireASIO.dll"
           test -f "$tmp/share/spice2tux/runtime/plugins/dsdmo.dll"
           test -f "$tmp/share/spice2tux/runtime/plugins/SpiceWMA.dll"

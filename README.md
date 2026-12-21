@@ -89,6 +89,8 @@ These are `spice2tux`'s own Linux options (any standard spice2x flags like `-sca
    *(Or manually enable `pcscd.socket` and, for ACR122U readers, blacklist `pn533`, `pn533_usb`, and `nfc` in `/etc/modprobe.d/blacklist-pn533.conf`.)*
 2. Confirm your reader shows up under `PC/SC readers` with `spice2tux --game /path/to/game --check`.
 
+Games launched by `spice2tux` automatically ignore YubiKey readers so your card reader gets slot 1. Other applications can still use your YubiKey. Run `--check` to see which readers are ignored, or set `SPICE2TUX_ALLOW_YUBIKEY=1` to show them in the game too.
+
 ---
 
 <details>
@@ -97,8 +99,8 @@ These are `spice2tux`'s own Linux options (any standard spice2x flags like `-sca
 Requirements: `gcc`/`g++`, `make`, `pkg-config`, `libpipewire-0.3-dev`, `python3`, and (for the Windows DLL plugins) `x86_64-w64-mingw32-g++` (POSIX threads), `nasm`, `curl`, `tar`.
 
 ```bash
-# Build native PipeWire daemon and run unit tests
-make pipewire test
+# Build the native PipeWire daemon and PC/SC filter, then run unit tests
+make all test
 
 # Build all Wine DLL plugins (SpicePipeWireASIO, dsdmo, SpiceWMA, software recorder)
 make plugins

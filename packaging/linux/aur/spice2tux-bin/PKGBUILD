@@ -48,6 +48,7 @@ package() {
     python -m compileall -q -f -d /usr/lib/spice2tux/launcher "$root/launcher/spice2tux"
 
     install -Dm755 runtime/bin/spice2tux-pipewire "$root/runtime/bin/spice2tux-pipewire"
+    install -Dm755 runtime/lib/libspice2tux-pcsc-filter.so "$root/runtime/lib/libspice2tux-pcsc-filter.so"
     install -Dm644 runtime/alsa.conf "$root/runtime/alsa.conf"
     local dll
     for dll in SpicePipeWireASIO.dll dsdmo.dll SpiceWMA.dll; do

@@ -93,7 +93,7 @@ jobs:
           key: plugins-ubuntu24-${{ hashFiles('plugins/wma_keysounds/build.sh', 'plugins/play_video/build.sh') }}
 
       - name: Build binaries, Wine DLLs, and run tests
-        run: make pipewire plugins test
+        run: make all plugins test
 
       - name: Package release tarball
         env:
@@ -121,6 +121,7 @@ jobs:
           install -Dm644 assets/spice2tux.svg "$stage/share/icons/hicolor/scalable/apps/$id.svg"
 
           install -m 755 out/spice2tux-pipewire "$stage/runtime/bin/spice2tux-pipewire"
+          install -Dm755 out/libspice2tux-pcsc-filter.so "$stage/runtime/lib/libspice2tux-pcsc-filter.so"
           install -m 644 audio/alsa.conf "$stage/runtime/alsa.conf"
           install -m 755 out/plugins/SpicePipeWireASIO.dll "$stage/runtime/plugins/SpicePipeWireASIO.dll"
           install -m 755 out/plugins/dsdmo.dll "$stage/runtime/plugins/dsdmo.dll"
@@ -135,6 +136,7 @@ jobs:
           test -s "$tmp/share/applications/spice2tux.desktop"
           test -s "$tmp/share/icons/hicolor/scalable/apps/spice2tux.svg"
           test -s "$tmp/share/spice2tux/assets/spice2tux.svg"
+          test -f "$tmp/share/spice2tux/runtime/lib/libspice2tux-pcsc-filter.so"
           got=$("$tmp/bin/spice2tux" --version)
           if [ "$got" != "spice2tux $VERSION" ]; then
             echo "::error::expected version 'spice2tux $VERSION', got '$got'"; exit 1
