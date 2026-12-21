@@ -1,5 +1,6 @@
 """Multi-DE display detection, refresh probing, and optional temporary rotation."""
 import contextlib
+from dataclasses import dataclass, field, replace
 from itertools import combinations
 import json
 import math
@@ -9,13 +10,18 @@ import shutil
 import subprocess as sp
 import sys
 import time
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 
 # Match Spice2x graphics_orientation -> KScreen rotation bits and xrandr names.
 KSCREEN_ROTATION = {"0": 2, "1": 8, "2": 1, "3": 4}
 KSCREEN_NAMES = {1: "none", 2: "left", 4: "inverted", 8: "right"}
 XRANDR_ROTATION = {"0": "left", "1": "right", "2": "normal", "3": "inverted"}
+_WAYLAND_ROTATION = {"0": "90", "1": "270", "2": "normal", "3": "180"}
+_TRANSFORMS = ("normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270")
+_PORTRAIT = {"90", "270", "flipped-90", "flipped-270", "left", "right"}
+_DISPLAY_ERRORS = (OSError, sp.SubprocessError, ValueError, LookupError, TypeError,
+                   AttributeError, ArithmeticError, StopIteration, RuntimeError)
 
 
 class Monitor(NamedTuple):
@@ -54,17 +60,226 @@ def parse_xrandr_monitors(listmonitors_out: str, query_out: str = "") -> dict[st
     return monitors
 
 
-def list_monitors() -> dict[str, Monitor]:
-    if not shutil.which("xrandr") or not os.getenv("DISPLAY"):
+@dataclass(frozen=True)
+class _Output:
+    """Keep the physical mode separate from the desktop's logical geometry."""
+    width: int
+    height: int
+    hz: float
+    x: int
+    y: int
+    scale: float
+    transform: str
+    rates: tuple[float, ...] = field(default=(), compare=False)
+    gdctl_args: tuple[str, ...] = ()
+    multiple: bool = False
+
+    def __post_init__(self):
+        if (self.width <= 0 or self.height <= 0 or self.scale <= 0
+                or not math.isfinite(self.scale) or not math.isfinite(self.hz)):
+            raise ValueError("invalid display mode or scale")
+        if self.transform not in _TRANSFORMS and self.transform not in XRANDR_ROTATION.values():
+            raise ValueError("unknown display transform")
+
+    def monitor(self) -> Monitor:
+        w, h = self.width, self.height
+        if self.transform in _PORTRAIT:
+            w, h = h, w
+        return Monitor(math.ceil(w / self.scale), math.ceil(h / self.scale), self.x, self.y, self.hz)
+
+
+def parse_xrandr_modes_for_output(query_out: str, name: str) -> tuple[str, float, list[float]] | None:
+    """Return the active mode name, starred rate and rates for that resolution.
+
+    Use the mode line, since the connection header reports rotated dimensions.
+    """
+    selected = False
+    for line in query_out.splitlines():
+        if not line.startswith((" ", "\t")):
+            selected = line.split()[:2] == [name, "connected"]
+        elif selected and "*" in line:
+            mode, *values = line.split()
+            if not re.fullmatch(r"\d+x\d+", mode):
+                return None
+            rates = []
+            current = None
+            for value in values:
+                match = re.fullmatch(r"(\d+(?:\.\d+)?)([*+]*)", value)
+                if match:
+                    rates.append(float(match[1]))
+                    if "*" in match[2]:
+                        current = rates[-1]
+            if current is not None:
+                return mode, current, rates
+    return None
+
+
+def _xrandr_output(raw: str, name: str) -> _Output:
+    headers = re.findall(r"^(\S+) connected (?:primary )?(\d+)x(\d+)([+-]\d+)([+-]\d+)([^(\n]*)",
+                         raw, re.M)
+    _, w, h, x, y, rotation = next(header for header in headers if header[0] == name)
+    rotation = rotation.strip() or "normal"
+    if rotation not in XRANDR_ROTATION.values():
+        raise ValueError("unknown or reflected X11 rotation")
+    active = parse_xrandr_modes_for_output(raw, name)
+    if active:
+        mode, hz, rates = active
+        w, h = mode.split("x")
+    else:
+        # Rotation only needs the connection header, even with custom modes.
+        if rotation in _PORTRAIT:
+            w, h = h, w
+        hz, rates = 0.0, []
+    return _Output(int(w), int(h), hz, int(x), int(y), 1.0, rotation, tuple(rates), multiple=len(headers) > 1)
+
+
+def _hyprland_output(data: dict) -> _Output:
+    w, h = data["width"], data["height"]
+    if data["transform"] not in range(len(_TRANSFORMS)):
+        raise ValueError("unknown Hyprland transform")
+    rates = []
+    for mode in data.get("availableModes", []):
+        match = re.fullmatch(rf"{w}x{h}@([0-9]+(?:\.[0-9]+)?)(?:Hz)?", mode, re.I)
+        if match:
+            rates.append(float(match[1]))
+    return _Output(w, h, float(data["refreshRate"]), data["x"], data["y"],
+                   float(data["scale"]), _TRANSFORMS[data["transform"]], tuple(rates))
+
+
+def _wlr_output(data: dict) -> _Output:
+    current = next(m for m in data["modes"] if m.get("current"))
+    w, h = current["width"], current["height"]
+    rates = tuple(float(m["refresh"]) for m in data["modes"] if (m["width"], m["height"]) == (w, h))
+    pos = data["position"]
+    return _Output(w, h, float(current["refresh"]), pos["x"], pos["y"],
+                   float(data["scale"]), data["transform"], rates)
+
+
+def _wayland_monitors(raw: str, parse_output: Callable) -> dict[str, Monitor]:
+    monitors = {}
+    primary = None
+    for output in json.loads(raw):
+        if output.get("disabled") or not output.get("enabled", True):
+            continue
+        try:
+            name = output["name"]
+            monitors[name] = parse_output(output).monitor()
+            if output.get("focused") or output.get("primary"):
+                primary = name
+        except _DISPLAY_ERRORS:
+            continue
+    return {primary: monitors[primary], **monitors} if primary else monitors
+
+
+def parse_hyprland_monitors(raw: str) -> dict[str, Monitor]:
+    """Parse hyprctl monitors -j, listing the focused output first."""
+    return _wayland_monitors(raw, _hyprland_output)
+
+
+def parse_wlr_randr_monitors(raw: str) -> dict[str, Monitor]:
+    """Parse wlr-randr --json, ignoring disabled outputs and inactive modes."""
+    return _wayland_monitors(raw, _wlr_output)
+
+
+def _gnome_output(raw: str) -> tuple[str, _Output]:
+    # gdctl set replaces the entire layout. Only round-trip one physical
+    # monitor with one primary logical monitor, and require an exact mode ID.
+    lines = [line.lstrip(" ├└│─") for line in raw.splitlines()]
+    names = [line.split()[1] for line in lines if line.startswith("Monitor ")]
+    if (len(names) != 1 or sum(line.startswith("Logical monitor #") for line in lines) != 1
+            or "Monitors: (1)" not in lines or "Primary: yes" not in lines or "Position: (0, 0)" not in lines):
+        raise ValueError("gdctl requires a single primary display")
+    mode = lines[lines.index("Current mode") + 1]
+    match = re.fullmatch(r"(\d+)x(\d+)@(\d+(?:\.\d+)?)(?:\+vrr)?", mode)
+    props = dict(line.split(": ", 1) for line in lines if ": " in line)
+    if not match or props["Transform"] not in _TRANSFORMS:
+        raise ValueError("unsupported gdctl mode or transform")
+    options = ["--monitor", names[0], "--mode", mode]
+    for line in lines:
+        key, sep, value = line.partition(" ⇒ ")
+        if sep and key in ("color-mode", "rgb-range"):
+            options.extend(["--" + key, value.strip()])
+    return names[0], _Output(int(match[1]), int(match[2]), float(match[3]), 0, 0,
+                             float(props["Scale"]), props["Transform"], gdctl_args=tuple(options))
+
+
+def _gnome_monitors(raw: str) -> dict[str, Monitor]:
+    name, output = _gnome_output(raw)
+    return {name: output.monitor()}
+
+
+def _kde_monitors(raw: str) -> dict[str, Monitor]:
+    monitors = {}
+    primary = None
+    for output in json.loads(raw)["outputs"]:
+        if not output["enabled"]:
+            continue
+        size, pos, scale = output["size"], output["pos"], output["scale"]
+        hz = next((m["refreshRate"] for m in output.get("modes", [])
+                   if m["id"] == output.get("currentModeId")), 0.0)
+        name = output["name"]
+        monitors[name] = Monitor(math.ceil(size["width"] / scale), math.ceil(size["height"] / scale),
+                                 pos["x"], pos["y"], hz)
+        if output.get("primary") or output.get("priority") == 1:
+            primary = name
+    return {primary: monitors[primary], **monitors} if primary else monitors
+
+
+_QUERIES = {
+    "hyprctl": ["hyprctl", "monitors", "-j"],
+    "wlr-randr": ["wlr-randr", "--json"],
+    "kscreen-doctor": ["kscreen-doctor", "-j"],
+    "gdctl": ["gdctl", "show", "--properties"],
+    "xrandr": ["xrandr", "--query"],
+}
+
+
+def _query(tool: str) -> str:
+    return sp.check_output(_QUERIES[tool], text=True, timeout=5, stderr=sp.PIPE)
+
+
+def _wayland_tools():
+    if os.getenv("HYPRLAND_INSTANCE_SIGNATURE"):
+        yield "hyprctl"
+    if os.getenv("WAYLAND_DISPLAY"):
+        yield "wlr-randr"
+
+
+def _list_xrandr_monitors() -> dict[str, Monitor]:
+    lm = sp.run(["xrandr", "--listmonitors"], capture_output=True, text=True, timeout=5)
+    if lm.returncode:
         return {}
     try:
-        lm = sp.run(["xrandr", "--listmonitors"], capture_output=True, text=True, timeout=5)
-        if lm.returncode != 0:
-            return {}
         q = sp.run(["xrandr", "--query"], capture_output=True, text=True, timeout=5)
-        return parse_xrandr_monitors(lm.stdout, q.stdout if q.returncode == 0 else "")
+        query = q.stdout if q.returncode == 0 else ""
     except (OSError, sp.SubprocessError):
-        return {}
+        query = ""
+    return parse_xrandr_monitors(lm.stdout, query)
+
+
+def list_monitors() -> dict[str, Monitor]:
+    if os.getenv("DISPLAY") and shutil.which("xrandr"):
+        try:
+            monitors = _list_xrandr_monitors()
+            if monitors:
+                return monitors
+        except _DISPLAY_ERRORS:
+            pass
+
+    parsers = {"hyprctl": parse_hyprland_monitors, "wlr-randr": parse_wlr_randr_monitors,
+               "kscreen-doctor": _kde_monitors, "gdctl": _gnome_monitors}
+    for tool in (*_wayland_tools(), "kscreen-doctor", "gdctl"):
+        if tool == "gdctl" and not os.getenv("WAYLAND_DISPLAY"):
+            continue
+        if not shutil.which(tool):
+            continue
+        try:
+            monitors = parsers[tool](_query(tool))
+            if monitors:
+                return monitors
+        except _DISPLAY_ERRORS:
+            continue
+    return {}
 
 
 def fit_workarea(mon: Monitor) -> Monitor:
@@ -91,78 +306,21 @@ def requested_orientation(options: dict[str, str]) -> str | None:
     return "0" if "adjustorientation" in options else None
 
 
+def _near_120(hz: float) -> bool:
+    return abs(hz - 120.0) < 0.5
+
+
 def is_refresh_120(mon: Monitor | None) -> bool:
-    return mon is not None and abs(mon.refresh_hz - 120.0) < 0.5
+    return mon is not None and _near_120(mon.refresh_hz)
 
 
 def _kde_output(name: str):
-    data = json.loads(sp.check_output(["kscreen-doctor", "-j"], timeout=5))
+    data = json.loads(_query("kscreen-doctor"))
     return next((d for d in data["outputs"] if d["name"] == name and d["enabled"]), None)
 
 
 def _kde_set_mode(name: str, mode_id: str) -> None:
     sp.run(["kscreen-doctor", f"output.{name}.mode.{mode_id}"], timeout=8, check=True)
-    time.sleep(0.5)
-
-
-@contextlib.contextmanager
-def temporary_refresh_120(monitors: dict[str, Monitor], request_switch: bool, log=None):
-    """Yield whether the primary display is running at ~120 Hz.
-
-    Works on ALL desktops (not just KDE): on non-KDE desktops, reads the actual
-    XRandR refresh rate so a 120 Hz GNOME/Hyprland/Sway/X11 monitor is detected
-    correctly instead of falsely forcing presentInterval=0.
-    """
-    primary_name = next(iter(monitors), None)
-    primary_mon = monitors.get(primary_name) if primary_name else None
-
-    if not request_switch or not primary_name or not shutil.which("kscreen-doctor"):
-        yield is_refresh_120(primary_mon)
-        return
-
-    old_mode = target_mode = None
-    old_hz = None
-    errors = (OSError, sp.SubprocessError, ValueError, KeyError, TypeError, StopIteration)
-    try:
-        output = _kde_output(primary_name)
-        if output:
-            old_mode = output["currentModeId"]
-            current = next(m for m in output["modes"] if m["id"] == old_mode)
-            old_hz = current.get("refreshRate")
-            target_mode = next(
-                (m["id"] for m in (current, *output["modes"])
-                 if m["size"] == current["size"] and abs(m["refreshRate"] - 120.0) < 0.1),
-                None,
-            )
-    except errors as err:
-        print(f"Keeping desktop refresh rate ({err}).", file=log or sys.stderr, flush=True)
-
-    changed = target_mode is not None and target_mode != old_mode
-    synced = (target_mode is not None and old_mode == target_mode) or is_refresh_120(primary_mon)
-    try:
-        if changed:
-            try:
-                _kde_set_mode(primary_name, target_mode)
-                now = _kde_output(primary_name)
-                synced = now is not None and now["currentModeId"] == target_mode
-                if synced and log is not None:
-                    hz_label = f"{old_hz:.0f}Hz" if isinstance(old_hz, (int, float)) else str(old_mode)
-                    print(f"Refresh rate: {primary_name} {hz_label} -> 120Hz", file=log, flush=True)
-            except errors as err:
-                changed = False
-                print(f"Could not switch to 120 Hz ({err}); continuing with desktop mode.", file=log or sys.stderr, flush=True)
-        yield synced
-    finally:
-        if changed and old_mode is not None:
-            try:
-                now = _kde_output(primary_name)
-                if now and now["currentModeId"] == target_mode:
-                    _kde_set_mode(primary_name, old_mode)
-                    if log is not None:
-                        hz_label = f"{old_hz:.0f}Hz" if isinstance(old_hz, (int, float)) else str(old_mode)
-                        print(f"Refresh rate: restored {primary_name} -> {hz_label}", file=log, flush=True)
-            except errors as err:
-                print(f"Could not restore desktop refresh rate ({err}).", file=log or sys.stderr, flush=True)
 
 
 class KScreenLayout(NamedTuple):
@@ -175,7 +333,7 @@ class KScreenLayout(NamedTuple):
 
 
 def _kde_layout() -> dict[str, KScreenLayout]:
-    data = json.loads(sp.check_output(["kscreen-doctor", "-j"], timeout=5))
+    data = json.loads(_query("kscreen-doctor"))
     result: dict[str, KScreenLayout] = {}
     for output in data["outputs"]:
         if not output["enabled"]:
@@ -226,63 +384,227 @@ def _apply_kde_layout(before: dict[str, KScreenLayout], after: dict[str, KScreen
     sp.run(["kscreen-doctor", *changes], check=True, timeout=8, stdout=sp.DEVNULL)
 
 
-@contextlib.contextmanager
-def temporary_orientation(monitors: dict[str, Monitor], orient_code: str, refresh_monitors, log):
-    """Attempt temporary rotation on KDE. Yields (monitors, handled_by_host).
+class _Change(NamedTuple):
+    before: _Output | dict[str, KScreenLayout] | str
+    after: _Output | dict[str, KScreenLayout] | str
+    read: Callable
+    apply: Callable
 
-    Unlike earlier prototypes, `handled_by_host` is True ONLY when rotation
-    succeeded or the display was already in the requested orientation, so
-    non-KDE desktops are never wrongly told to suppress fallback rotation.
-    """
-    name = next(iter(monitors), None)
-    target = KSCREEN_ROTATION[orient_code]
-    errors = (OSError, sp.SubprocessError, ValueError, KeyError, TypeError, ZeroDivisionError)
 
-    def report(msg: str, warn: bool = False) -> None:
-        print(f"Rotate Monitor: {msg}", file=log, flush=True)
-        if warn:
-            print(f"Rotate Monitor: {msg}", file=sys.stderr)
-
-    try:
-        if not name or not shutil.which("kscreen-doctor"):
-            raise ValueError("kscreen-doctor or XRandR unavailable")
+def _kde_change(name: str, orient_code: str | None) -> _Change:
+    if orient_code is not None:
         before = _kde_layout()
-        after = compute_rotated_layout(before, name, target)
-    except errors as err:
-        report(f"keeping desktop orientation ({err})", True)
-        yield monitors, False
-        return
+        after = compute_rotated_layout(before, name, KSCREEN_ROTATION[orient_code])
+        return _Change(before, after, _kde_layout, _apply_kde_layout)
 
-    if before == after:
-        report(f"{name} already set to {KSCREEN_NAMES[target]}")
-        yield monitors, True
-        return
+    output = _kde_output(name)
+    if not output:
+        raise KeyError(name)
+    old = output["currentModeId"]
+    current = next(m for m in output["modes"] if m["id"] == old)
+    target = next((m["id"] for m in (current, *output["modes"])
+                   if m["size"] == current["size"] and _near_120(m["refreshRate"])), None)
+    if target is None:
+        raise ValueError("no 120 Hz mode at the current resolution")
+    return _Change(old, target, lambda: _kde_output(name)["currentModeId"],
+                   lambda previous, mode: _kde_set_mode(name, mode))
 
-    try:
-        report(f"{name} {KSCREEN_NAMES[before[name].rotation]} -> {KSCREEN_NAMES[target]}")
-        _apply_kde_layout(before, after)
-        current = monitors
-        for _ in range(20):
-            time.sleep(0.1)
-            current = refresh_monitors()
-            if (next(iter(current), None) == name and current.keys() == monitors.keys()
-                    and (current[name].width > current[name].height) == (after[name].width > after[name].height)):
-                break
+
+def _read_output(tool: str, name: str) -> _Output:
+    raw = _query(tool)
+    if tool == "xrandr":
+        return _xrandr_output(raw, name)
+    if tool == "gdctl":
+        connector, output = _gnome_output(raw)
+        # With one physical and one logical monitor, XWayland's synthetic
+        # name is unambiguous. Keep the actual connector in gdctl_args.
+        if connector != name and not re.fullmatch(r"XWAYLAND\d+", name):
+            raise ValueError("gdctl connector does not match the primary display")
+        return output
+
+    data = next(d for d in json.loads(raw) if d["name"] == name
+                and d.get("enabled", True) and not d.get("disabled"))
+    if tool == "hyprctl":
+        if data.get("mirrorOf") not in (None, "none", ""):
+            raise ValueError("mirrored display")
+        return _hyprland_output(data)
+    return _wlr_output(data)
+
+
+def _set_output(tool: str, name: str, old: _Output, new: _Output) -> None:
+    mode = f"{new.width}x{new.height}"
+    if tool == "hyprctl":
+        spec = (f"{name},{mode}@{new.hz},{new.x}x{new.y},{new.scale},"
+                f"transform,{_TRANSFORMS.index(new.transform)}")
+        args = [tool, "keyword", "monitor", spec]
+    elif tool == "gdctl":
+        args = [tool, "set", "--logical-monitor", "--primary", "--scale", str(new.scale),
+                "--transform", new.transform, *new.gdctl_args]
+    else:
+        args = [tool, "--output", name]
+        if old.transform != new.transform:
+            args.extend(["--rotate" if tool == "xrandr" else "--transform", new.transform])
+        elif tool == "xrandr":
+            args.extend(["--mode", mode, "--rate", str(new.hz)])
         else:
-            raise RuntimeError("XRandR did not reflect rotated geometry")
-        if _kde_layout() != after:
-            raise RuntimeError("KDE did not apply requested display layout")
-        yield current, True
+            args.extend(["--mode", f"{mode}@{new.hz}"])
+    sp.run(args, check=True, timeout=8, stdout=sp.DEVNULL)
+
+
+def _change_for(monitors: dict[str, Monitor], orient_code: str | None) -> _Change:
+    name = next(iter(monitors))
+    # Utilities may be installed for another session. Probe before choosing
+    # a backend, but never retry a failed write through a second utility.
+    if shutil.which("kscreen-doctor"):
+        try:
+            return _kde_change(name, orient_code)
+        except (OSError, sp.SubprocessError, json.JSONDecodeError, KeyError, StopIteration):
+            pass
+
+    tools = [tool for tool in _wayland_tools() if shutil.which(tool)]
+    if os.getenv("WAYLAND_DISPLAY"):
+        if orient_code is not None and shutil.which("gdctl"):
+            tools.append("gdctl")
+    elif os.getenv("DISPLAY") and shutil.which("xrandr"):
+        tools.append("xrandr")
+
+    for tool in tools:
+        try:
+            before = _read_output(tool, name)
+            break
+        except _DISPLAY_ERRORS as err:
+            if tool == tools[-1]:
+                reason = str(err) or "no matching active output"
+                raise ValueError(f"{tool} could not read {name}: {reason}") from err
+    else:
+        raise ValueError("no supported display controller")
+
+    if orient_code is None:
+        hz = next((rate for rate in (before.hz, *before.rates) if _near_120(rate)), None)
+        if hz is None:
+            raise ValueError("no 120 Hz mode at the current resolution")
+        if before.hz <= 0:
+            raise ValueError("unknown original refresh rate")
+        after = replace(before, hz=hz)
+    else:
+        target = (XRANDR_ROTATION if tool == "xrandr" else _WAYLAND_ROTATION)[orient_code]
+        swaps = (before.transform in _PORTRAIT) != (target in _PORTRAIT)
+        if tool == "xrandr" and swaps and (len(monitors) > 1 or before.multiple):
+            raise ValueError("multi-monitor X11 rotation could overlap displays")
+        if tool == "gdctl" and len(monitors) > 1:
+            raise ValueError("gdctl requires a single display")
+        after = replace(before, transform=target)
+
+    return _Change(before, after, lambda: _read_output(tool, name),
+                   lambda old, new: _set_output(tool, name, old, new))
+
+
+def _set_and_verify(change: _Change, old, new):
+    change.apply(old, new)
+    for _ in range(20):
+        time.sleep(0.1)
+        now = change.read()
+        # Hyprland rounds advertised mode rates to fewer digits than the
+        # active rate. Remember the exact readback for the external-change guard.
+        if now == new:
+            return now
+        if (isinstance(new, _Output) and abs(now.hz - new.hz) < 0.01
+                and _near_120(now.hz) == _near_120(new.hz) and replace(now, hz=new.hz) == new):
+            return now
+    raise RuntimeError("display did not apply the requested settings")
+
+
+def _restore(change: _Change, applied, log) -> None:
+    try:
+        now = change.read()
+    except (OSError, sp.SubprocessError, json.JSONDecodeError):
+        # Retry a transient query failure before restoring. Never replay a
+        # whole GNOME configuration without checking for a new monitor.
+        try:
+            now = change.read()
+        except (OSError, sp.SubprocessError, json.JSONDecodeError):
+            if isinstance(change.before, _Output) and change.before.gdctl_args:
+                raise
+            now = None
+
+    if now == change.before:
+        return
+    if applied is not None and now is not None and now != applied:
+        print("Display settings changed externally, leaving new settings.", file=log or sys.stderr)
+        return
+    _set_and_verify(change, change.after, change.before)
+    if log is not None:
+        print("Restored previous display settings.", file=log, flush=True)
+
+
+@contextlib.contextmanager
+def _temporary_change(change: _Change, log):
+    # Even a timed-out command may have changed the display. Start the
+    # finally block's protection before the first write.
+    applied = None
+    try:
+        applied = _set_and_verify(change, change.before, change.after)
+        yield
     finally:
         try:
-            now = _kde_layout()
-            if now == after:
-                _apply_kde_layout(after, before)
-                report("restored previous layout")
-            elif now != before:
-                report("display layout changed externally; leaving new layout")
-        except errors as err:
-            report(f"could not restore display layout ({err})", True)
+            _restore(change, applied, log)
+        except _DISPLAY_ERRORS as err:
+            print(f"Could not restore display settings ({err}).", file=log or sys.stderr, flush=True)
+
+
+@contextlib.contextmanager
+def temporary_refresh_120(monitors: dict[str, Monitor], request_switch: bool, log=None):
+    """Yield whether the primary display is running at ~120 Hz."""
+    name = next(iter(monitors), None)
+    synced = is_refresh_120(monitors.get(name))
+    with contextlib.ExitStack() as stack:
+        if request_switch and name and not synced:
+            try:
+                change = _change_for(monitors, None)
+                if change.before != change.after:
+                    stack.enter_context(_temporary_change(change, log))
+                    if log is not None:
+                        print(f"Refresh rate: {name} -> 120 Hz", file=log, flush=True)
+                synced = True
+            except _DISPLAY_ERRORS as err:
+                print(f"Could not switch {name} to 120 Hz ({err}). Keeping desktop mode.",
+                      file=log or sys.stderr, flush=True)
+        yield synced
+
+
+@contextlib.contextmanager
+def temporary_orientation(monitors: dict[str, Monitor], orient_code: str, refresh_monitors, log):
+    """Yield (monitors, handled_by_host) only claiming a verified rotation."""
+    with contextlib.ExitStack() as stack:
+        current, handled = monitors, False
+        try:
+            if not monitors:
+                raise ValueError("no active display")
+            name = next(iter(monitors))
+            target = XRANDR_ROTATION[orient_code]
+            change = _change_for(monitors, orient_code)
+            if change.before != change.after:
+                stack.enter_context(_temporary_change(change, log))
+                expected = change.after.monitor() if isinstance(change.after, _Output) else change.after[name]
+                landscape = expected.width > expected.height
+                for _ in range(20):
+                    updated = refresh_monitors()
+                    if (next(iter(updated), None) == name and updated.keys() == monitors.keys()
+                            and (updated[name].width > updated[name].height) == landscape):
+                        current = updated
+                        break
+                    time.sleep(0.1)
+                else:
+                    raise RuntimeError("monitor geometry did not reflect the rotation")
+            print(f"Rotate Monitor: {name} set to {target}", file=log, flush=True)
+            handled = True
+        except Exception as err:
+            # The caller's refresh callback can also fail. Roll back before
+            # yielding, and leave exceptions from the game itself untouched.
+            stack.close()
+            current = monitors
+            print(f"Rotate Monitor: keeping desktop orientation ({err})", file=log or sys.stderr, flush=True)
+        yield current, handled
 
 
 def dxvk_config(synced_120hz: bool) -> str:

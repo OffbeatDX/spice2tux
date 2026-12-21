@@ -1,0 +1,450 @@
+"""Display command fixtures. No test touches a real display server."""
+import io
+import json
+import os
+import subprocess
+import unittest
+from unittest import mock
+
+from spice2x_linux import display
+
+
+LANDSCAPE = {"DP-1": display.Monitor(1920, 1080, 0, 0, 59.94)}
+PORTRAIT = {"DP-1": display.Monitor(1080, 1920, 0, 0, 59.94)}
+
+
+def hypr(hz=59.94, transform=0, target=119.88):
+    return json.dumps([{
+        "name": "DP-1", "focused": True, "disabled": False,
+        "width": 1920, "height": 1080, "refreshRate": hz,
+        "x": 0, "y": 0, "scale": 1.0, "transform": transform,
+        "availableModes": ["1280x720@120.00Hz", "1920x1080@59.94Hz", f"1920x1080@{target}Hz"],
+    }])
+
+
+def wlr(hz=59.94, transform="normal", target=119.88):
+    return json.dumps([{
+        "name": "DP-1", "enabled": True, "position": {"x": 0, "y": 0},
+        "scale": 1.0, "transform": transform,
+        "modes": [
+            {"width": 1280, "height": 720, "refresh": 120, "current": False, "preferred": True},
+            {"width": 1920, "height": 1080, "refresh": hz, "current": True},
+            {"width": 1920, "height": 1080, "refresh": target, "current": False},
+        ],
+    }])
+
+
+def xrandr(hz=59.94, transform="normal", target=119.88):
+    size = "1080x1920" if transform in ("left", "right") else "1920x1080"
+    rotation = "" if transform == "normal" else transform + " "
+    return (f"DP-1 connected primary {size}+0+0 {rotation}(normal left inverted right x axis y axis)\n"
+            "   1280x720    120.00+\n"
+            f"   1920x1080    {hz:.2f}*   {target:.2f}\n"
+            "HDMI-1 disconnected (normal left inverted right x axis y axis)\n")
+
+
+def kde(hz=59.94, rotation=1, target=119.88):
+    size = {"width": 1920, "height": 1080}
+    return json.dumps({"outputs": [{
+        "name": "DP-1", "enabled": True, "priority": 1, "scale": 1.0,
+        "size": size if rotation == 1 else {"width": 1080, "height": 1920},
+        "pos": {"x": 0, "y": 0}, "rotation": rotation,
+        "currentModeId": "1" if hz == 59.94 else "2",
+        "modes": [{"id": "1", "refreshRate": 59.94, "size": size},
+                  {"id": "2", "refreshRate": target, "size": size}],
+    }]})
+
+
+def gnome(transform="normal"):
+    return f"""Monitors:
+└──Monitor DP-1 (Acme)
+   ├──Current mode
+   │   └──1920x1080@59.940+vrr
+   └──Properties: (2)
+       ├──color-mode ⇒  default
+       └──rgb-range ⇒  auto
+
+Logical monitors:
+└──Logical monitor #1
+   ├──Position: (0, 0)
+   ├──Scale: 1.0
+   ├──Transform: {transform}
+   ├──Primary: yes
+   └──Monitors: (1)
+       └──DP-1 (Acme)
+"""
+
+
+class ParserTests(unittest.TestCase):
+    def test_hyprland_focused_first_scaled_rotated_and_disabled(self):
+        main = dict(json.loads(hypr(transform=3))[0], scale=1.5, x=-720, y=12)
+        outputs = [dict(main, name="DP-2", focused=False), {"disabled": True}, main]
+        monitors = display.parse_hyprland_monitors(json.dumps(outputs))
+        self.assertEqual(list(monitors), ["DP-1", "DP-2"])
+        self.assertEqual(monitors["DP-1"], display.Monitor(720, 1280, -720, 12, 59.94))
+
+    def test_wlr_current_mode_position_and_primary(self):
+        main = dict(json.loads(wlr(transform="90"))[0], position={"x": 12, "y": -800}, primary=True)
+        outputs = [dict(main, name="DP-2", primary=False), {"enabled": False}, main]
+        monitors = display.parse_wlr_randr_monitors(json.dumps(outputs))
+        self.assertEqual(list(monitors), ["DP-1", "DP-2"])
+        self.assertEqual(monitors["DP-1"], display.Monitor(1080, 1920, 12, -800, 59.94))
+
+    def test_xrandr_starred_mode_for_selected_output_only(self):
+        raw = ("DP-2 connected 800x600-800+0\n   800x600    120.00*+\n"
+               "DP-1 connected primary 1080x1920+0+0 left (normal left inverted right)\n"
+               "   1280x720   120.00+\n   1920x1080   60.00    59.94*+   119.88\n"
+               "DP-3 connected (normal left inverted right)\n   800x600    120.00+\n")
+        self.assertEqual(display.parse_xrandr_modes_for_output(raw, "DP-1"),
+                         ("1920x1080", 59.94, [60, 59.94, 119.88]))
+        self.assertIsNone(display.parse_xrandr_modes_for_output(raw, "DP-3"))
+        self.assertIsNone(display.parse_xrandr_modes_for_output(raw, "DP-4"))
+
+
+REFRESH = {
+    "hyprctl": (hypr, ["hyprctl", "keyword", "monitor", "DP-1,1920x1080@119.88,0x0,1.0,transform,0"],
+                ["hyprctl", "keyword", "monitor", "DP-1,1920x1080@59.94,0x0,1.0,transform,0"]),
+    "wlr-randr": (wlr, ["wlr-randr", "--output", "DP-1", "--mode", "1920x1080@119.88"],
+                  ["wlr-randr", "--output", "DP-1", "--mode", "1920x1080@59.94"]),
+    "xrandr": (xrandr, ["xrandr", "--output", "DP-1", "--mode", "1920x1080", "--rate", "119.88"],
+               ["xrandr", "--output", "DP-1", "--mode", "1920x1080", "--rate", "59.94"]),
+    "kscreen-doctor": (kde, ["kscreen-doctor", "output.DP-1.mode.2"], ["kscreen-doctor", "output.DP-1.mode.1"]),
+}
+
+
+def gdctl_set(transform):
+    return ["gdctl", "set", "--logical-monitor", "--primary", "--scale", "1.0",
+            "--transform", transform, "--monitor", "DP-1", "--mode", "1920x1080@59.940+vrr",
+            "--color-mode", "default", "--rgb-range", "auto"]
+
+
+ROTATE = {
+    "hyprctl": (hypr(), hypr(transform=1),
+                ["hyprctl", "keyword", "monitor", "DP-1,1920x1080@59.94,0x0,1.0,transform,1"],
+                ["hyprctl", "keyword", "monitor", "DP-1,1920x1080@59.94,0x0,1.0,transform,0"]),
+    "wlr-randr": (wlr(), wlr(transform="90"), ["wlr-randr", "--output", "DP-1", "--transform", "90"],
+                  ["wlr-randr", "--output", "DP-1", "--transform", "normal"]),
+    "xrandr": (xrandr(), xrandr(transform="left"), ["xrandr", "--output", "DP-1", "--rotate", "left"],
+               ["xrandr", "--output", "DP-1", "--rotate", "normal"]),
+    "kscreen-doctor": (kde(), kde(rotation=2), ["kscreen-doctor", "output.DP-1.rotation.left"],
+                       ["kscreen-doctor", "output.DP-1.rotation.none"]),
+    "gdctl": (gnome(), gnome("90"), gdctl_set("90"), gdctl_set("normal")),
+}
+
+
+class DisplayTests(unittest.TestCase):
+    def setUp(self):
+        for patcher in (mock.patch.dict(os.environ, {}, clear=True), mock.patch("time.sleep")):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.which = self.patch("shutil.which")
+        self.query = self.patch("subprocess.check_output")
+        self.run = self.patch("subprocess.run")
+        self.log = io.StringIO()
+
+    def patch(self, name):
+        patcher = mock.patch(name)
+        self.addCleanup(patcher.stop)
+        return patcher.start()
+
+    def desktop(self, tool, before, *responses):
+        """Read the current state repeatedly, advancing once per write."""
+        os.environ.clear()
+        if tool == "xrandr":
+            os.environ["DISPLAY"] = ":0"
+        else:
+            os.environ["WAYLAND_DISPLAY"] = "wayland-0"
+        if tool == "hyprctl":
+            os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = "test"
+        self.which.side_effect = lambda name: name if name == tool else None
+        self.query.reset_mock(side_effect=True)
+        self.run.reset_mock(side_effect=True)
+        self.query.return_value = before
+        pending = iter(responses)
+
+        def apply(args, **kwargs):
+            self.assertTrue(kwargs["check"])
+            self.query.return_value = next(pending, before)
+            return subprocess.CompletedProcess(args, 0)
+
+        self.run.side_effect = apply
+
+    def writes(self):
+        return [call.args[0] for call in self.run.call_args_list]
+
+    def rotate(self, monitors=LANDSCAPE, code="0", refresh=lambda: PORTRAIT):
+        return display.temporary_orientation(monitors, code, refresh, self.log)
+
+    def test_native_fallback_without_xrandr(self):
+        for tool, cmd in (("hyprctl", ["hyprctl", "monitors", "-j"]),
+                          ("wlr-randr", ["wlr-randr", "--json"]),
+                          ("kscreen-doctor", ["kscreen-doctor", "-j"]),
+                          ("gdctl", ["gdctl", "show", "--properties"])):
+            with self.subTest(tool=tool):
+                self.desktop(tool, ROTATE[tool][0])
+                self.assertEqual(display.list_monitors(), LANDSCAPE)
+                self.assertEqual(self.query.call_args.args[0], cmd)
+
+    def test_xrandr_preferred_then_empty_falls_back_to_native(self):
+        self.desktop("hyprctl", hypr())
+        os.environ["DISPLAY"] = ":0"
+        self.which.side_effect = lambda tool: tool
+        lm = "Monitors: 1\n 0: +*DP-1 1080/300x1920/500+0+0  DP-1\n"
+        self.run.side_effect = [subprocess.CompletedProcess([], 0, stdout=text)
+                                for text in (lm, xrandr(transform="left"), "Monitors: 0\n", "")]
+        self.assertEqual(display.list_monitors(), PORTRAIT)
+        self.query.assert_not_called()
+        self.assertEqual(display.list_monitors(), LANDSCAPE)
+
+    def test_invalid_queries_fall_through(self):
+        self.desktop("hyprctl", "")
+        self.which.side_effect = lambda tool: tool
+        self.query.side_effect = ["invalid", subprocess.TimeoutExpired("wlr-randr", 5), kde()]
+        self.assertEqual(display.list_monitors(), LANDSCAPE)
+        self.query.side_effect = OSError("no display")
+        self.assertEqual(display.list_monitors(), {})
+
+    def test_refresh_switch_and_restore(self):
+        for tool, (state, switch, restore) in REFRESH.items():
+            with self.subTest(tool=tool):
+                self.desktop(tool, state(), state(119.88))
+                with display.temporary_refresh_120(LANDSCAPE, True, self.log) as synced:
+                    self.assertTrue(synced)
+                    self.assertEqual(self.writes(), [switch])
+                self.assertEqual(self.writes(), [switch, restore])
+
+    def test_refresh_already_synced_or_missing_at_current_resolution(self):
+        for tool, (state, _, _) in REFRESH.items():
+            for raw, expected in ((state(119.88), True), (state(target=119.50), False)):
+                with self.subTest(tool=tool, expected=expected):
+                    self.desktop(tool, raw)
+                    with display.temporary_refresh_120(LANDSCAPE, True, self.log) as synced:
+                        self.assertEqual(synced, expected)
+                    self.run.assert_not_called()
+
+    def test_refresh_no_request_or_already_synced_does_not_write(self):
+        self.desktop("wlr-randr", wlr())
+        with display.temporary_refresh_120(LANDSCAPE, False, self.log) as synced:
+            self.assertFalse(synced)
+        with display.temporary_refresh_120({"DP-1": LANDSCAPE["DP-1"]._replace(refresh_hz=120)}, True) as synced:
+            self.assertTrue(synced)
+        self.run.assert_not_called()
+
+    def test_refresh_failed_or_ignored(self):
+        for tool, (state, _, _) in REFRESH.items():
+            for failure in (False, True):
+                with self.subTest(tool=tool, failure=failure):
+                    self.desktop(tool, state())
+                    if failure:
+                        self.run.side_effect = subprocess.CalledProcessError(1, tool)
+                    with display.temporary_refresh_120(LANDSCAPE, True, self.log) as synced:
+                        self.assertFalse(synced)
+                    self.assertIn("120 Hz", self.log.getvalue())
+
+    def test_refresh_external_change_preserved(self):
+        for tool, (state, switch, _) in REFRESH.items():
+            with self.subTest(tool=tool):
+                self.desktop(tool, state(), state(119.88))
+                with display.temporary_refresh_120(LANDSCAPE, True, self.log) as synced:
+                    self.assertTrue(synced)
+                    self.query.return_value = state(144) if tool != "kscreen-doctor" else kde()
+                self.assertEqual(self.writes(), [switch])
+
+    def test_rotation_and_restore_on_game_exception(self):
+        for tool, (before, after, switch, restore) in ROTATE.items():
+            with self.subTest(tool=tool):
+                self.desktop(tool, before, after)
+                with self.assertRaisesRegex(RuntimeError, "game failed"):
+                    with self.rotate() as result:
+                        self.assertEqual(result, (PORTRAIT, True))
+                        self.assertEqual(self.writes(), [switch])
+                        raise RuntimeError("game failed")
+                self.assertEqual(self.writes(), [switch, restore])
+
+    def test_already_rotated(self):
+        for tool, (_, after, _, _) in ROTATE.items():
+            with self.subTest(tool=tool):
+                self.desktop(tool, after)
+                with self.rotate(PORTRAIT) as result:
+                    self.assertEqual(result, (PORTRAIT, True))
+                self.run.assert_not_called()
+
+    def test_unverified_or_failed_rotation_does_not_claim_success(self):
+        for tool, (before, _, _, _) in ROTATE.items():
+            for failure in (False, True):
+                with self.subTest(tool=tool, failure=failure):
+                    self.desktop(tool, before)
+                    if failure:
+                        self.run.side_effect = subprocess.CalledProcessError(1, tool)
+                    with self.rotate() as result:
+                        self.assertEqual(result, (LANDSCAPE, False))
+
+    def test_stale_geometry_rolls_back_before_yield(self):
+        for tool, (before, after, switch, restore) in ROTATE.items():
+            with self.subTest(tool=tool):
+                self.desktop(tool, before, after)
+                with self.rotate(refresh=lambda: LANDSCAPE) as result:
+                    self.assertEqual(result, (LANDSCAPE, False))
+                    self.assertEqual(self.writes(), [switch, restore])
+
+    def test_same_geometry_wrong_rotation_is_not_success(self):
+        self.desktop("xrandr", xrandr(transform="right"))
+        with self.rotate(PORTRAIT) as result:
+            self.assertEqual(result, (PORTRAIT, False))
+
+    def test_x11_multi_monitor_declines_even_if_second_output_just_connected(self):
+        extra = "HDMI-2 connected 800x600+1920+0 (normal left inverted right)\n"
+        for raw, monitors in ((xrandr() + extra, LANDSCAPE), (xrandr(), {**LANDSCAPE, "HDMI-2": LANDSCAPE["DP-1"]})):
+            self.desktop("xrandr", raw)
+            with self.rotate(monitors) as result:
+                self.assertEqual(result, (monitors, False))
+            self.run.assert_not_called()
+            self.assertIn("multi-monitor X11", self.log.getvalue())
+
+    def test_xwayland_is_never_used_for_writes(self):
+        self.desktop("xrandr", xrandr())
+        os.environ["WAYLAND_DISPLAY"] = "wayland-0"
+        with self.rotate() as result:
+            self.assertEqual(result, (LANDSCAPE, False))
+        with display.temporary_refresh_120(LANDSCAPE, True, self.log) as synced:
+            self.assertFalse(synced)
+        self.run.assert_not_called()
+
+    def test_kde_precedes_other_tools_and_unavailable_kde_falls_through(self):
+        self.desktop("hyprctl", kde(rotation=2))
+        self.which.side_effect = lambda tool: tool
+        with self.rotate(PORTRAIT) as result:
+            self.assertEqual(result, (PORTRAIT, True))
+        self.assertEqual(self.query.call_args.args[0], ["kscreen-doctor", "-j"])
+        self.query.side_effect = [OSError(), hypr(transform=1)]
+        with self.rotate(PORTRAIT) as result:
+            self.assertEqual(result, (PORTRAIT, True))
+        self.assertEqual(self.query.call_args.args[0], ["hyprctl", "monitors", "-j"])
+
+    def test_nested_refresh_and_rotation_restore_in_reverse(self):
+        self.desktop("hyprctl", hypr(), hypr(transform=1), hypr(119.883, 1), hypr(transform=1))
+        with self.rotate() as (monitors, handled):
+            self.assertTrue(handled)
+            with display.temporary_refresh_120(monitors, True, self.log) as synced:
+                self.assertTrue(synced)
+        self.assertEqual([args[-1] for args in self.writes()], [
+            "DP-1,1920x1080@59.94,0x0,1.0,transform,1",
+            "DP-1,1920x1080@119.88,0x0,1.0,transform,1",
+            "DP-1,1920x1080@59.94,0x0,1.0,transform,1",
+            "DP-1,1920x1080@59.94,0x0,1.0,transform,0",
+        ])
+
+    def test_external_transform_change_preserved(self):
+        self.desktop("wlr-randr", wlr(), wlr(transform="90"))
+        with self.rotate() as result:
+            self.assertEqual(result, (PORTRAIT, True))
+            self.query.return_value = wlr(transform="270")
+        self.assertEqual(len(self.writes()), 1)
+
+    def test_gnome_declines_ambiguous_layout(self):
+        self.desktop("gdctl", gnome().replace("Monitors: (1)", "Monitors: (2)"))
+        with self.rotate() as result:
+            self.assertEqual(result, (LANDSCAPE, False))
+        self.run.assert_not_called()
+
+    def test_gnome_uses_real_connector_for_single_xwayland_monitor(self):
+        self.desktop("gdctl", gnome(), gnome("90"))
+        os.environ["DISPLAY"] = ":0"
+        initial = {"XWAYLAND0": LANDSCAPE["DP-1"]}
+        rotated = {"XWAYLAND0": PORTRAIT["DP-1"]}
+        with self.rotate(initial, refresh=lambda: rotated) as result:
+            self.assertEqual(result, (rotated, True))
+        self.assertEqual(self.writes(), [gdctl_set("90"), gdctl_set("normal")])
+
+    def test_restore_rechecks_layout_after_query_timeout(self):
+        self.desktop("gdctl", gnome(), gnome("90"))
+        with self.rotate() as result:
+            self.assertEqual(result, (PORTRAIT, True))
+            self.query.side_effect = [subprocess.TimeoutExpired("gdctl", 5), gnome("270")]
+        self.assertEqual(self.writes(), [gdctl_set("90")])
+
+    def test_refresh_callback_exception_rolls_back_before_yield(self):
+        self.desktop("wlr-randr", wlr(), wlr(transform="90"))
+        refresh = mock.Mock(side_effect=Exception("monitor API unavailable"))
+        with self.rotate(refresh=refresh) as result:
+            self.assertEqual(result, (LANDSCAPE, False))
+            self.assertEqual(self.writes(), list(ROTATE["wlr-randr"][2:]))
+
+    def test_hotplug_does_not_restore_single_monitor_layout(self):
+        for tool in ("gdctl", "xrandr"):
+            with self.subTest(tool=tool):
+                before, after, switch, _ = ROTATE[tool]
+                self.desktop(tool, before, after)
+                with self.rotate() as result:
+                    self.assertEqual(result, (PORTRAIT, True))
+                    if tool == "gdctl":
+                        self.query.return_value = after.replace("Monitors: (1)", "Monitors: (2)")
+                    else:
+                        self.query.return_value = after + "HDMI-1 connected 800x600+1080+0\n"
+                self.assertEqual(self.writes(), [switch])
+
+    def test_timeout_after_write_rolls_back_before_yield(self):
+        for tool, (before, after, switch, restore) in ROTATE.items():
+            with self.subTest(tool=tool):
+                self.desktop(tool, before, after)
+                apply = self.run.side_effect
+
+                def timeout(args, **kwargs):
+                    apply(args, **kwargs)
+                    if args == switch:
+                        raise subprocess.TimeoutExpired(tool, 8)
+
+                self.run.side_effect = timeout
+                with self.rotate() as result:
+                    self.assertEqual(result, (LANDSCAPE, False))
+                    self.assertEqual(self.writes(), [switch, restore])
+
+    def test_bad_orientation_or_missing_monitor_never_writes(self):
+        self.desktop("hyprctl", hypr())
+        for monitors, code in (({}, "0"), (LANDSCAPE, "4"), ({"DP-2": LANDSCAPE["DP-1"]}, "0")):
+            with self.rotate(monitors, code) as result:
+                self.assertEqual(result, (monitors, False))
+        self.run.assert_not_called()
+
+    def test_wayland_transform_mappings_and_non_normal_restore(self):
+        for code, number, transform in (("0", 1, "90"), ("1", 3, "270"), ("2", 0, "normal"), ("3", 2, "180")):
+            initial = PORTRAIT if number % 2 == 0 else LANDSCAPE
+            expected = LANDSCAPE if number % 2 == 0 else PORTRAIT
+            old_number, old_transform = (3, "270") if initial is PORTRAIT else (2, "180")
+            for tool, before, after, new, old in (
+                ("hyprctl", hypr(transform=old_number), hypr(transform=number),
+                 f"transform,{number}", f"transform,{old_number}"),
+                ("wlr-randr", wlr(transform=old_transform), wlr(transform=transform), transform, old_transform),
+            ):
+                with self.subTest(tool=tool, code=code):
+                    self.desktop(tool, before, after)
+                    with self.rotate(initial, code, lambda: expected) as result:
+                        self.assertEqual(result, (expected, True))
+                    switch, restore = self.writes()
+                    self.assertTrue(switch[-1].endswith(new))
+                    self.assertTrue(restore[-1].endswith(old))
+
+    def test_hyprland_refresh_preserves_position_scale_and_transform(self):
+        def custom(hz):
+            output = json.loads(hypr(hz, transform=3))[0]
+            return json.dumps([dict(output, x=-720, y=12, scale=1.5)])
+
+        self.desktop("hyprctl", custom(59.94), custom(119.88))
+        with display.temporary_refresh_120(PORTRAIT, True, self.log) as synced:
+            self.assertTrue(synced)
+        self.assertEqual([cmd[-1] for cmd in self.writes()], [
+            "DP-1,1920x1080@119.88,-720x12,1.5,transform,3",
+            "DP-1,1920x1080@59.94,-720x12,1.5,transform,3",
+        ])
+
+    def test_x11_rotated_refresh_uses_unrotated_mode(self):
+        self.desktop("xrandr", xrandr(transform="left"), xrandr(119.88, "left"))
+        with self.assertRaisesRegex(ValueError, "game failed"):
+            with display.temporary_refresh_120(PORTRAIT, True, self.log) as synced:
+                self.assertTrue(synced)
+                raise ValueError("game failed")
+        self.assertEqual(self.writes(), list(REFRESH["xrandr"][1:]))
+
+
+if __name__ == "__main__":
+    unittest.main()
