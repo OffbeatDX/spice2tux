@@ -7,11 +7,13 @@ import json
 import os
 from pathlib import Path
 import secrets
+import select
 import shlex
 import shutil
 import subprocess as sp
 import sys
 import threading
+import time
 from urllib.parse import parse_qs
 import webbrowser
 import xml.etree.ElementTree as ET
@@ -37,6 +39,8 @@ except ImportError:
 
 LAUNCHER_BIN = Path(__file__).resolve().parents[2] / "bin/spice2tux"
 MAX_BODY = 64 * 1024
+# Long enough for a page reload to reconnect.
+WINDOW_GRACE = 5.0
 BROWSERS = (
     "chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
     "brave", "brave-browser", "vivaldi", "microsoft-edge",
@@ -361,9 +365,21 @@ class LauncherState:
         self.lock = threading.Lock()
         self.processes: dict[Path, sp.Popen] = {}
         self.installing: set[Path] = set()  # Folders getting spice2x. Guarded by lock.
+        self.presence = threading.Lock()
+        self.windows = self.requests = 0
+        self.idle_since: float | None = None  # Stays None until a window connects.
         self.initial_game = initial_game.resolve() if initial_game else None
         if self.initial_game:
             _register(self.initial_game)
+
+    def abandoned(self) -> bool:
+        """Whether every window has closed with no request, game or spicecfg still active."""
+        with self.presence:
+            if self.windows or self.requests or self.idle_since is None:
+                return False
+            if any(proc.poll() is None for proc in list(self.processes.values())):
+                return False
+            return time.monotonic() - self.idle_since >= WINDOW_GRACE
 
     def state(self) -> dict:
         entries = config.load_registry()
@@ -506,6 +522,12 @@ class LauncherServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), LauncherHandler)
         self.host = f"127.0.0.1:{self.server_port}"
 
+    def exit_when_abandoned(self, stop: threading.Event):
+        while not stop.wait(0.5):
+            if self.state.abandoned():
+                self.shutdown()
+                return
+
 
 class LauncherHandler(BaseHTTPRequestHandler):
     server: LauncherServer
@@ -584,13 +606,40 @@ class LauncherHandler(BaseHTTPRequestHandler):
             return _spice2x_versions()
         raise RequestError(404, "Unknown endpoint.")
 
+    def _hold_window(self):
+        """Keep one response open per window. Closing the window closes the socket."""
+        state = self.server.state
+        with state.presence:
+            state.windows += 1
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            # The page sends nothing more on this connection, so readable means closed.
+            while not select.select([self.connection], [], [], 15)[0]:
+                self.wfile.write(b"\n")
+        except OSError:
+            pass
+        finally:
+            with state.presence:
+                state.windows -= 1
+                state.idle_since = time.monotonic()
+
     def _post(self) -> dict:
-        data = json.loads(self.rfile.read(self.length).decode("utf-8")) if self.length else {}
-        if not isinstance(data, dict):
-            raise ValueError("Expected a JSON object.")
-        if self.route == "/api/shutdown":
-            return {"ok": True}
-        return self.server.state.post(self.route, data)
+        state = self.server.state
+        # An install or a final save must finish even if its window has closed.
+        with state.presence:
+            state.requests += 1
+        try:
+            data = json.loads(self.rfile.read(self.length).decode("utf-8")) if self.length else {}
+            if not isinstance(data, dict):
+                raise ValueError("Expected a JSON object.")
+            if self.route == "/api/shutdown":
+                return {"ok": True}
+            return state.post(self.route, data)
+        finally:
+            with state.presence:
+                state.requests -= 1
 
     def _handle(self):
         try:
@@ -606,6 +655,9 @@ class LauncherHandler(BaseHTTPRequestHandler):
                 page = page.replace("__SPICE2TUX_NONCE__", self.nonce)
                 page = page.replace("__SPICE2TUX_TOKEN__", json.dumps(self.server.state.token))
                 self._send(200, "text/html; charset=utf-8", page.encode())
+                return
+            if self.command == "GET" and self.route == "/api/window":
+                self._hold_window()
                 return
             self._json(self._get() if self.command == "GET" else self._post())
             if self.route == "/api/shutdown":
@@ -647,8 +699,12 @@ def serve_gui(*, open_browser: bool = True, initial_game: Path | None = None) ->
         print(f"Spice2Tux: {url}", flush=True)
         if open_browser:
             threading.Thread(target=open_ui_window, args=(url,), daemon=True).start()
+        stop = threading.Event()
+        threading.Thread(target=server.exit_when_abandoned, args=(stop,), daemon=True).start()
         try:
             server.serve_forever(poll_interval=0.1)
         except KeyboardInterrupt:
             pass
+        finally:
+            stop.set()
     return 0

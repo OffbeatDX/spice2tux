@@ -15,6 +15,7 @@ import subprocess as sp
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 from urllib.parse import urlencode
@@ -220,6 +221,7 @@ class ServerTests(IsolatedLibrary):
             const setInterval = (fn, delay) => { events[delay] = fn; };
             const addEventListener = (name, fn) => { events[name] = fn; };
             const window = {addEventListener};
+            const fetch = () => new Promise(() => {});  // Keeps the window connection open.
             class ResizeObserver { observe() {} }
             const name = {type: "text", name: "name", value: "Cabinet"};
             const flags = {type: "text", name: "extra_spice_args", value: ""};
@@ -1258,6 +1260,62 @@ class ServerTests(IsolatedLibrary):
         self.thread.join(timeout=3)
         self.assertFalse(self.thread.is_alive())
         self.assertEqual(self.server.fileno(), -1)
+
+    def open_window(self):
+        connection = HTTPConnection(*self.server.server_address, timeout=4)
+        self.addCleanup(connection.close)
+        connection.request("GET", "/api/window", headers={"X-Spice2Tux-Token": self.server.state.token})
+        response = connection.getresponse()
+        self.assertEqual(response.status, 200)
+        return connection, response
+
+    @staticmethod
+    def close_window(window):
+        for part in reversed(window):
+            part.close()
+
+    def wait_for(self, condition):
+        deadline = time.monotonic() + 3
+        while not condition():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.01)
+
+    def test_exits_after_last_window_closes(self):
+        state = self.server.state
+        with mock.patch.object(web_gui, "WINDOW_GRACE", 0.2):
+            self.assertFalse(state.abandoned())  # No browser has connected yet.
+            first, second = self.open_window(), self.open_window()
+            self.wait_for(lambda: state.windows == 2)
+            self.close_window(first)
+            self.wait_for(lambda: state.windows == 1)
+            time.sleep(0.3)
+            self.assertFalse(state.abandoned())
+            self.close_window(second)
+            self.thread.join(timeout=3)
+        self.assertFalse(self.thread.is_alive())
+
+    def test_stays_open_for_reloads_games_and_requests(self):
+        state = self.server.state
+        with mock.patch.object(web_gui, "WINDOW_GRACE", 60):
+            self.close_window(self.open_window())
+            self.wait_for(lambda: state.idle_since is not None)
+            self.assertFalse(state.abandoned())
+        state.idle_since -= 60
+        proc = mock.Mock()
+        proc.poll.return_value = None
+        # Keep the watchdog from acting between the checks below.
+        with mock.patch.object(self.server, "shutdown"):
+            state.processes[self.game] = proc
+            self.assertFalse(state.abandoned())
+            proc.poll.return_value = 0
+            state.requests = 1
+            self.assertFalse(state.abandoned())
+            state.requests = 0
+            self.assertTrue(state.abandoned())
+
+    def test_window_connection_needs_the_session_token(self):
+        self.request("/api/window", auth=False, status=403)
+        self.assertEqual(self.server.state.windows, 0)
 
 
 class EntryPointTests(IsolatedLibrary):

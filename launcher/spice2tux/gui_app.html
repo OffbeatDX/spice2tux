@@ -1181,7 +1181,7 @@ async function flushSettings({leaving = false, automatic = false} = {}) {
   return game === selected;
 }
 
-// Closing the window can beat the typing delay.
+// Closing the window can beat the typing delay. The launcher waits for this request before it exits.
 window.addEventListener("pagehide", () => {
   if (!selected || !dirty || closed) return;
   clearTimeout(saveTimer);
@@ -1522,6 +1522,18 @@ onClick("quit", async () => {
   $("closed").hidden = false;
   window.close();
 });
+// The launcher exits after this connection closes, once no game or install is running.
+async function holdWindow() {
+  while (!closed) {
+    try {
+      const response = await fetch("/api/window", {headers: {"X-Spice2Tux-Token": token}});
+      const reader = response.body.getReader();
+      while (!(await reader.read()).done);
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+}
+holdWindow();
 start().then(poll).catch(error => notice("Couldn’t load the library", error.message));
 </script>
 </body>
