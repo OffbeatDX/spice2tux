@@ -45,6 +45,7 @@ Linux options:
   --fps                   Show DXVK FPS HUD
   --no-profile            Skip automatic game-specific window/audio defaults
   --check                 Print detected setup and diagnostics without launching
+  --gui                   Open the desktop launcher (default with no arguments on a desktop)
   --diagnostics           Print setup, desktop details and recent logs with home paths shortened
   --fix-card-reader       Fix ACR122U driver conflicts and enable pcscd.socket (requires root)
   --setup                 Open optional KDialog/Zenity setup menu
@@ -63,7 +64,7 @@ BOOL_FLAGS = {
     "--save-config", "--list-games", "--add-game",
     "--refresh-120", "--keep-refresh", "--wine-effects", "--wine-keysounds",
     "--software-recorder", "--guest", "--fps", "--install-dxvk", "--install-directx",
-    "--no-profile", "--check", "--diagnostics", "--fix-card-reader", "--setup",
+    "--no-profile", "--check", "--diagnostics", "--fix-card-reader", "--gui", "--setup",
     "--create-shortcut", "--add-to-steam", "--version", "--help",
 }
 
@@ -583,6 +584,9 @@ def run(opts: dict, spice_args: list[str]) -> int:
             installed = runtime_setup.install_directx(runtime)
             print("Installed DirectX June 2010 libraries:", ", ".join(map(str, installed.values())))
         return 0
+    if opts.get("gui"):
+        from . import web_gui
+        return web_gui.serve_gui(initial_game=game_dir if opts.get("game") else None)
     registering = opts.get("add-game") or opts.get("save-config")
     if registering and not game_dir.is_dir():
         raise RuntimeError(f"Game directory not found: {game_dir}")
@@ -592,6 +596,9 @@ def run(opts: dict, spice_args: list[str]) -> int:
     opts = merge_config_opts(saved, opts)
     spice_args = merge_spice_args(saved.extra_spice_args, spice_args)
     exe_name = opts.get("exe") or "spice64.exe"
+    if opts.get("setup") and not opts.get("game") and not (game_dir / exe_name).is_file():
+        from . import web_gui
+        return web_gui.serve_gui()
     if registering or (game_dir / exe_name).is_file():
         if any(p.resolve().is_relative_to(game_dir) for p in (config.data_root(), state_dir)):
             raise RuntimeError("Set XDG_DATA_HOME outside the game directory")
@@ -826,7 +833,14 @@ def _on_signal(signum, _frame):
 def main(argv: list[str] | None = None) -> int:
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(sig, _on_signal)
-    opts, spice_args = parse_cli(sys.argv[1:] if argv is None else argv)
+    argv = sys.argv[1:] if argv is None else argv
+    if not argv:
+        if os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"):
+            from . import web_gui
+            return web_gui.serve_gui()
+        print(HELP, end="")
+        return 0
+    opts, spice_args = parse_cli(argv)
     return run(opts, spice_args)
 
 

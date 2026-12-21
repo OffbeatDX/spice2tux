@@ -1,0 +1,734 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spice2x Linux</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #100c0d; --sidebar: #161113; --card: #1d1618; --field: #120e10;
+  --line: #342529; --muted: #b5a3a9; --accent: #ff6e66; --primary: #d92626;
+  --green: #69db9e; --amber: #ffca7a; --red: #ff8e99;
+  font: 14px/1.5 system-ui, sans-serif;
+  color: #f7f2f3;
+  background: var(--bg);
+}
+* { box-sizing: border-box }
+body, h1, h2, p { margin: 0 }
+[hidden] { display: none !important }
+button, input, select { font: inherit; color: inherit; border-radius: 8px; min-width: 0 }
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;
+  background: #2b2024; border: 1px solid #443137; padding: 8px 14px; font-weight: 580;
+  transition: background .14s, border-color .14s;
+}
+button:hover { background: #39292e; border-color: #5e424a }
+button:disabled { opacity: .48; cursor: default }
+button[aria-busy=true] { cursor: progress }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+.primary { color: white; background: var(--primary); border-color: #f25c54 }
+.primary:hover { background: #ea3835 }
+.quiet { color: var(--muted); background: transparent; border-color: transparent }
+.quiet:hover { color: white; background: #ffffff0b; border-color: transparent }
+.danger:hover, #stop { color: var(--red); background: #3b171d; border-color: #87323f }
+svg { display: block; width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
+      stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+.row, .spread { display: flex; align-items: center; flex-wrap: wrap; gap: 10px }
+.spread { justify-content: space-between }
+.muted, small { color: var(--muted) }
+.eyebrow { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase }
+aside { position: fixed; inset: 0 auto 0 0; width: 250px; display: flex; flex-direction: column;
+        padding: 26px 16px 16px; background: var(--sidebar); border-right: 1px solid var(--line) }
+.brand { display: flex; align-items: center; gap: 12px; padding: 0 8px 27px; line-height: 1.2 }
+.brand strong { display: block; font-size: 18px; letter-spacing: -.03em }
+.brand svg { width: 42px; height: 42px; stroke: none }
+.brand small { display: block; margin-top: 4px }
+#add { background: #2f171b; border-color: #662b32; color: #ffb5b0; padding: 10px }
+#add:hover { background: #411e24 }
+.library-label { margin: 28px 8px 10px }
+nav { overflow-y: auto; flex: 1 }
+nav button { width: 100%; text-align: left; background: none; border-color: transparent;
+             justify-content: start; padding: 11px 9px; gap: 10px; margin-bottom: 5px }
+nav button[aria-current=true] { background: #371a1f; border-color: #703038 }
+nav span { min-width: 0; flex: 1 }
+nav b, nav small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+nav b { font-weight: 610 }
+nav small { font-size: 12px; font-weight: 450; margin-top: 2px }
+nav .badge { flex: none; font-size: 10px; font-weight: 650; color: #ffb5b0;
+             background: #e5222226; border-radius: 5px; padding: 2px 6px }
+nav svg, h2 svg { color: var(--accent) }
+nav svg { width: 23px; height: 23px }
+#quit { justify-content: start; margin-top: 12px }
+main { margin-left: 250px; padding: clamp(20px, 3.5vw, 48px) }
+#game { max-width: 1100px; margin: auto }
+h1 { font-size: clamp(26px, 3vw, 38px); line-height: 1.2; letter-spacing: -.035em; overflow-wrap: anywhere }
+h2 { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 640; letter-spacing: -.015em }
+h2 svg { width: 21px; height: 21px }
+#welcome { min-height: 78vh; display: grid; place-items: center; text-align: center;
+           background: radial-gradient(ellipse at center, #d9262620, transparent 65%) }
+#welcome p { max-width: 425px; margin: 14px auto 25px; font-size: 16px }
+#welcome svg.art { width: min(210px, 72%); height: auto; margin: 0 auto 10px; stroke: none }
+#welcome .primary { padding: 12px 23px }
+.hero { position: relative; margin-bottom: 26px }
+#title { margin: 10px 0 6px }
+#profile { color: var(--accent) }
+#remove { font-size: 12px; padding: 6px 8px }
+#directory { overflow-wrap: anywhere; font-size: 13px }
+.folder-path { flex-wrap: nowrap; color: var(--muted) }
+.folder-path svg { width: 16px }
+.actions { margin-top: 22px }
+.actions button { min-height: 44px; padding-inline: 20px }
+#play, #stop { min-width: 130px; font-size: 16px }
+#launch-status { font-weight: 550; font-size: 13px; overflow-wrap: anywhere }
+.live { color: var(--green) }
+.live::before, nav button.running::after {
+  content: ""; display: inline-block; vertical-align: middle; width: 7px; height: 7px;
+  border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px #69db9e18; margin: 0 7px 2px 3px;
+}
+.warning { color: var(--amber) }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 15px;
+        padding: 21px 23px; margin-top: 18px; box-shadow: 0 3px 8px #0002 }
+#health { border-radius: 9px; padding: 12px 15px; margin-top: 15px; font-size: 13px;
+          color: #d4c4c9; background: #291f23; overflow-wrap: anywhere }
+#health strong { margin-right: 7px }
+#health.ready { color: var(--green); background: #152e27 }
+#health.attention { color: var(--amber); background: #36251f }
+summary { cursor: pointer; color: var(--accent); font-weight: 560; width: fit-content }
+#report-details { margin-top: 14px }
+pre { font: 12px/1.65 ui-monospace, monospace; background: var(--field); white-space: pre-wrap;
+      overflow-wrap: anywhere; padding: 14px; border-radius: 8px; max-height: 320px; overflow: auto; margin-bottom: 0 }
+.fixes { margin-top: 15px }
+.fixes button, #logs button { font-size: 13px; padding: 6px 11px }
+.grid, .checks { display: grid; gap: 16px 18px; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 20px }
+label { display: block; color: #e6d7dc; font-size: 13px; font-weight: 530 }
+input:not([type=checkbox]), select {
+  display: block; width: 100%; height: 40px; margin-top: 7px; background: var(--field);
+  color: #f7f0f2; padding: 0 10px; font-size: 14px; font-weight: 430; border: 1px solid #443137;
+}
+input::placeholder { color: #9a868d }
+select {
+  appearance: none; padding-right: 28px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+                    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-position: right 16px center, right 11px center;
+  background-size: 5px 5px; background-repeat: no-repeat;
+}
+.checks { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; padding: 20px 0; margin-bottom: 18px;
+          border-block: 1px solid var(--line) }
+.checks label { display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 440 }
+input[type=checkbox] { margin: 0; width: 16px; height: 16px; accent-color: var(--primary); flex: none }
+#flags { font-family: ui-monospace, monospace; font-size: 13px }
+.chips { margin: 10px 0 20px; font-size: 12px; gap: 7px }
+.chips button { padding: 4px 9px; font: 12px ui-monospace, monospace; color: #ffb5b0; border-radius: 20px }
+#logs summary { display: flex; align-items: center; gap: 10px; width: 100% }
+#logs summary::-webkit-details-marker { display: none }
+.chevron { margin-left: auto }
+#logs[open] .chevron { transform: rotate(180deg) }
+#logs .row, #shortcuts .row { margin-top: 15px }
+#shortcuts p { margin-top: 8px; font-size: 13px }
+dialog { background: var(--card); border: 1px solid #4d353c; border-radius: 16px; padding: 23px;
+         color: inherit; width: min(600px, 95vw); box-shadow: 0 20px 70px #000a }
+dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
+#browse { margin: 15px auto 10px; flex-wrap: nowrap; gap: 6px }
+#browse input { flex: 1; margin: 0 }
+#folders { padding: 5px; background: var(--field); border-radius: 8px; overflow: auto; height: min(44vh, 390px); margin-bottom: 14px }
+#folders button { width: 100%; justify-content: start; text-align: left; overflow-wrap: anywhere;
+                  background: none; border: none; font-weight: 450 }
+#folders button:hover { background: #332227 }
+#folders svg { color: var(--accent) }
+#folders small { margin-left: auto; color: var(--green); white-space: nowrap }
+#folder-error, #message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 15px 0 }
+#toast { position: fixed; bottom: 24px; right: 24px; max-width: min(420px, 88vw); overflow-wrap: anywhere;
+         background: #352126; border: 1px solid #6b3b44; border-radius: 10px; padding: 14px 18px; box-shadow: 0 6px 28px #0007 }
+#closed { text-align: center; margin: 35vh auto }
+@media (max-width: 1080px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
+@media (max-width: 840px) {
+  aside { width: 212px; padding-inline: 10px }
+  main { margin-left: 212px; padding: 20px }
+  .brand { gap: 8px }
+  .brand strong { font-size: 16px }
+  .card { padding: 16px }
+  .checks { grid-template-columns: 1fr }
+  .actions button { padding-inline: 12px }
+}
+@media (max-width: 710px) {
+  aside { position: static; width: 100%; padding: 16px; display: grid; grid-template-columns: 1fr auto auto; gap: 8px }
+  .brand { padding: 0 }
+  .brand svg { width: 30px }
+  #quit { margin: 0 }
+  .library-label { display: none }
+  nav { grid-row: 2; grid-column: 1 / -1; display: flex; gap: 8px; overflow-x: auto }
+  nav button { max-width: 200px; flex: none; margin: 5px 0 0 }
+  main { margin: 0; padding: 16px }
+  #welcome { min-height: 65vh }
+}
+@media (max-width: 520px) {
+  .grid { grid-template-columns: 1fr }
+  .brand svg, #quit svg, #add svg { display: none }
+  .actions button { flex: 1 1 auto }
+  .chips { gap: 4px }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute;width:0;height:0" aria-hidden="true">
+  <defs>
+    <linearGradient id="logo-cab" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#32323a"/><stop offset=".5" stop-color="#1a1a20"/><stop offset="1" stop-color="#0f0f13"/></linearGradient>
+    <linearGradient id="logo-cone" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#484852"/><stop offset=".45" stop-color="#141418"/><stop offset="1" stop-color="#34343d"/></linearGradient>
+    <linearGradient id="logo-tux" x1=".3" y1="0" x2=".7" y2="1"><stop offset="0" stop-color="#383a46"/><stop offset=".4" stop-color="#181920"/><stop offset="1" stop-color="#0d0d11"/></linearGradient>
+    <linearGradient id="logo-pep" x1=".1" y1=".2" x2=".85" y2=".9"><stop offset="0" stop-color="#ff3b26"/><stop offset=".55" stop-color="#df1919"/><stop offset="1" stop-color="#9e0b0b"/></linearGradient>
+    <linearGradient id="logo-stem" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#46b543"/><stop offset="1" stop-color="#1a6620"/></linearGradient>
+    <g id="logo-spk">
+      <path d="M3 66l4-3h24l2 3v58H3Z" fill="url(#logo-cab)" stroke="#2c2c34" stroke-width="1.2" stroke-linejoin="round"/>
+      <path d="M4 66h28" stroke="#52525c"/>
+      <circle cx="18" cy="80" r="10.6" fill="#0d0d10" stroke="#e52222" stroke-width="2.2"/><circle cx="18" cy="80" r="7.8" fill="url(#logo-cone)" stroke="#9a9ca6" stroke-width=".9"/><circle cx="18" cy="80" r="3.2" fill="#18181d"/>
+      <circle cx="18" cy="95.5" r="2.8" fill="#0a0a0d" stroke="#7d808a"/>
+      <circle cx="18" cy="111" r="10.6" fill="#0d0d10" stroke="#e52222" stroke-width="2.2"/><circle cx="18" cy="111" r="7.8" fill="url(#logo-cone)" stroke="#9a9ca6" stroke-width=".9"/><circle cx="18" cy="111" r="3.2" fill="#18181d"/>
+    </g>
+  </defs>
+  <symbol id="spice2x-logo" viewBox="0 0 128 128">
+    <use href="#logo-spk"/><use href="#logo-spk" transform="translate(128) scale(-1 1)"/>
+    <path d="M35 88l4-6h50l4 6v36H35Z" fill="url(#logo-cab)" stroke="#2c2c34" stroke-width="1.2" stroke-linejoin="round"/>
+    <path d="M36 88h56" stroke="#52525c"/>
+    <circle cx="64" cy="101.5" r="8.8" fill="#15151a" stroke="#e52222" stroke-width="2"/><circle cx="64" cy="101.5" r="6.6" fill="url(#logo-cone)" stroke="#b0b2bc" stroke-width="1.2"/><circle cx="64" cy="101.5" r="2.5" fill="#0e0e12"/>
+    <rect x="46" y="113" width="36" height="6.8" rx="1.5" fill="#0b0b0e" stroke="#60626c"/>
+    <g transform="translate(61 36)">
+      <path d="M-24 24c-6-13 1-48 24-48s30 35 24 48l-3 18h-42Z" fill="url(#logo-tux)" stroke="#5b5f70" stroke-width="1.8"/>
+      <path d="M-22 12c-11 6-14 19-5 25 5-2 8-9 9-17Zm44 0c11 6 14 19 5 25-5-2-8-9-9-17Z" fill="url(#logo-tux)" stroke="#5b5f70" stroke-width="1.4"/>
+      <path d="M-13-17c6-5 20-5 26 0" fill="none" stroke="#7d8296" stroke-width="2" stroke-linecap="round" opacity=".7"/>
+      <ellipse cy="25" rx="17" ry="20" fill="#f7f5f2"/>
+      <ellipse cx="-7.5" cy="-6" rx="5.6" ry="7.4" fill="#fff"/><ellipse cx="7.5" cy="-6" rx="5.6" ry="7.4" fill="#fff"/>
+      <circle cx="-5.8" cy="-5.4" r="3" fill="#111114"/><circle cx="5.8" cy="-5.4" r="3" fill="#111114"/>
+      <circle cx="-6.9" cy="-6.8" r="1.1" fill="#fff"/><circle cx="4.7" cy="-6.8" r="1.1" fill="#fff"/>
+      <path d="M-10.5 3.6c5.4-4.2 15.6-4.2 21 0-2.8 7.2-18.2 7.2-21 0Z" fill="#f59e0b" stroke="#b45309" stroke-width="1.3" stroke-linejoin="round"/>
+      <path d="M-7.8 3.6c4.6 3 11 3 15.6 0" fill="none" stroke="#b45309" stroke-width="1.1" stroke-linecap="round"/>
+    </g>
+    <path d="M18 42c2 18 20 29 44 28 20-1 31-19 41-27 6-4 13 0 15 8-7 19-26 37-55 37S13 70 18 42Z" fill="url(#logo-pep)" stroke="#8c0d0d" stroke-width="1.2" stroke-linejoin="round"/>
+    <path d="M20 51c4 15 21 25 44 24 19-1 29-15 39-27" fill="none" stroke="#ff9688" stroke-width="2.6" stroke-linecap="round" opacity=".78"/>
+    <path d="M33 76c11 5 28 7 43 3" fill="none" stroke="#ff6b5a" stroke-width="1.8" stroke-linecap="round" opacity=".58"/>
+    <path d="M104 43c3-5 8-6 12-9 4-5 6-12 6-16 0-2.5 4-2.5 4.5 0 .5 8-3.5 19-6.5 28-1 3-1 7-3 8-1-3-3-6-6-6-1-2-4-4-7-5Z" fill="url(#logo-stem)" stroke="#144d19" stroke-linejoin="round"/>
+    <path d="M109 41c5-4 10-11 13-20" fill="none" stroke="#7fe070" stroke-width="1.6" stroke-linecap="round" opacity=".78"/>
+  </symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20"/></symbol>
+  <symbol id="pad" viewBox="0 0 24 24"><path d="M8 6h8c3 0 4 2 5 6l1 5c.5 3-2.5 4-4.5 2L15 16H9l-2.5 3c-2 2-5 1-4.5-2l1-5c1-4 2-6 5-6Z"/><path d="M6 11h4m-2-2v4m7-1h.1m2-2h.1"/></symbol>
+  <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
+  <symbol id="refresh-icon" viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M5 9a8 8 0 0 1 15 1m-1 5a8 8 0 0 1-15-1"/></symbol>
+</svg>
+<aside>
+  <div class="brand">
+    <svg viewBox="0 0 128 128" aria-hidden="true"><use href="#spice2x-logo"/></svg>
+    <div><strong>Spice2x Linux</strong><small id="version"></small></div>
+  </div>
+  <button id="add"><svg><use href="#plus"/></svg>Add Game</button>
+  <div class="spread library-label eyebrow">Library<span id="count"></span></div>
+  <nav id="library" aria-label="Saved games"></nav>
+  <button class="quiet" id="quit"><svg viewBox="0 0 24 24"><path d="M12 3v9M6 6a9 9 0 1 0 12 0"/></svg>Quit</button>
+</aside>
+<main>
+  <section id="welcome" hidden>
+    <div>
+      <svg class="art" viewBox="0 0 128 128" aria-hidden="true"><use href="#spice2x-logo"/></svg>
+      <h1>Add your first game</h1>
+      <p class="muted">Choose the folder containing <b>spice64.exe</b>. Linux settings and logs stay outside your game folder.</p>
+      <button class="primary" id="first"><svg><use href="#plus"/></svg>Add Game</button>
+    </div>
+  </section>
+  <section id="game" hidden>
+    <header class="hero">
+      <div class="spread">
+        <span class="eyebrow" id="profile"></span>
+        <button id="remove" class="quiet danger">Remove from library</button>
+      </div>
+      <h1 id="title"></h1>
+      <div class="row folder-path"><svg><use href="#folder"/></svg><span id="directory"></span></div>
+      <div class="row actions">
+        <button id="play" class="primary"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l14-8Z"/></svg>Play</button>
+        <button id="stop" hidden><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>Stop</button>
+        <button id="cfg"><svg><use href="#pad"/></svg>Configure Controls (SpiceCfg)</button>
+        <span id="launch-status" role="status"></span>
+      </div>
+    </header>
+    <section class="card">
+      <div class="spread">
+        <h2><svg viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>Setup &amp; Health</h2>
+        <button id="check"><svg><use href="#refresh-icon"/></svg>Check</button>
+      </div>
+      <div id="health" role="status"><strong id="health-title"></strong><span id="summary"></span></div>
+      <details id="report-details" hidden><summary>Full report</summary><pre id="report"></pre></details>
+      <div class="row fixes" id="fixes" hidden>
+        <button data-cap="can_install_dxvk" data-action="install-dxvk" hidden>Install DXVK</button>
+        <button data-cap="can_install_directx" data-action="install-directx" hidden>Install DirectX</button>
+        <button data-cap="can_fix_card_reader" data-action="fix-card-reader" hidden>Fix Card Reader</button>
+        <button data-cap="can_diagnostics" id="diagnostics" hidden>Copy Diagnostics</button>
+      </div>
+    </section>
+    <form class="card" id="settings">
+      <div class="spread">
+        <h2><svg><use href="#sliders"/></svg>Game Settings</h2>
+        <small id="dirty" class="warning" hidden>Unsaved changes</small>
+      </div>
+      <div class="grid">
+        <label>Display Name<input name="name" autocomplete="off"></label>
+        <label>Audio Backend<select name="audio">
+          <option value="auto">Auto (PipeWire ASIO)</option><option value="pipewire">PipeWire ASIO</option>
+          <option value="wineasio">WineASIO</option><option value="wasapi">WASAPI</option>
+        </select></label>
+        <label>Audio Stability<select name="audio_preset">
+          <option value="">Default</option><option value="low">Ultra-Low (32f)</option>
+          <option value="balanced">Balanced (64f)</option><option value="safe">Safe (128f)</option>
+        </select></label>
+        <label>Controller Mode<select name="controller_mode">
+          <option value="">Default</option><option value="raw">Arcade HID (raw)</option>
+          <option value="mapped">Standard Gamepad (mapped)</option>
+        </select></label>
+        <label>Secondary Touch Panel<select id="panel" name="panel"></select></label>
+        <label>AMDGPU Clock Lock<select name="gpu_profile">
+          <option value="auto">Auto</option><option value="standard">Standard</option><option value="peak">Peak</option>
+        </select></label>
+      </div>
+      <div class="checks">
+        <label><input type="checkbox" name="keep_refresh">Keep desktop refresh rate</label>
+        <label><input type="checkbox" name="software_recorder">Software video recorder (IIDX)</label>
+        <label><input type="checkbox" name="fps">Show FPS counter</label>
+        <label><input type="checkbox" name="guest">Local guest mode (-ea)</label>
+        <label><input type="checkbox" name="wine_effects">Use Wine built-in audio effects</label>
+        <label><input type="checkbox" name="wine_keysounds">Use Wine built-in WMA keysounds</label>
+      </div>
+      <label>Extra Spice2x flags<input id="flags" name="extra_spice_args" placeholder="Separate flags with spaces. Quote values containing spaces." spellcheck="false" autocomplete="off"></label>
+      <div class="row chips muted">Quick add
+        <button type="button" data-flag="-scard">-scard</button>
+        <button type="button" data-flag="-iidxtdj">-iidxtdj</button>
+        <button type="button" data-flag="-autoorientation 0">-autoorientation 0</button>
+      </div>
+      <div class="spread"><small>Changes apply on the next launch.</small><button class="primary" id="save">Save Settings</button></div>
+    </form>
+    <section class="card" id="shortcuts" data-cap="can_shortcuts" hidden>
+      <h2><svg viewBox="0 0 24 24"><path d="M13 4h7v7m0-7L10 14m-1-9H4v15h15v-5"/></svg>Shortcuts</h2>
+      <p class="muted">Launch directly from the desktop or Steam. Close Steam before adding a game.</p>
+      <div class="row">
+        <button data-action="create-shortcut">Create Desktop Shortcut</button>
+        <button data-action="add-to-steam">Add to Steam</button>
+      </div>
+    </section>
+    <details class="card" id="logs">
+      <summary><h2><svg viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></svg>Recent Log</h2>
+        <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+      </summary>
+      <div class="row"><button id="refresh">Refresh</button><button id="copy">Copy</button><small id="exit"></small></div>
+      <pre id="log"></pre>
+    </details>
+  </section>
+</main>
+<dialog id="picker" aria-labelledby="pick-title">
+  <h2 id="pick-title">Choose a game folder</h2>
+  <form id="browse">
+    <div class="row" style="flex-wrap:nowrap">
+      <button type="button" id="up">Up</button>
+      <input id="location" aria-label="Folder path" placeholder="Enter a folder path" autocomplete="off">
+      <button>Go</button>
+    </div>
+  </form>
+  <div id="folders"></div>
+  <p class="warning" id="folder-error" role="alert"></p>
+  <div class="spread"><button class="quiet" id="cancel">Cancel</button><button id="select" class="primary">Add This Folder</button></div>
+</dialog>
+<dialog id="notice" aria-labelledby="notice-title">
+  <h2 id="notice-title"></h2><p id="message"></p><button id="dismiss">Close</button>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<div id="closed" hidden><h1>Launcher closed</h1><p class="muted">You can close this window.</p></div>
+<script nonce="__SPICE2X_NONCE__">
+"use strict";
+const token = __SPICE2X_TOKEN__;
+const $ = id => document.getElementById(id);
+const fields = document.querySelectorAll("#settings [name]");
+let games = [], monitors = [], selected = null, toastTimer, closed = false;
+const running = new Set(), stopping = new Set(), reports = new Map(), exits = new Map();
+
+async function api(route, body) {
+  const response = await fetch("/api/" + route, {
+    method: body === undefined ? "GET" : "POST",
+    headers: {"X-Spice2x-Token": token, "Content-Type": "application/json"},
+    body: JSON.stringify(body)
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "Request failed.");
+  return result;
+}
+
+function toast(message) {
+  clearTimeout(toastTimer);
+  $("toast").textContent = message;
+  $("toast").hidden = false;
+  toastTimer = setTimeout(() => $("toast").hidden = true, 4000);
+}
+
+function notice(title, message) {
+  $("notice-title").textContent = title;
+  $("message").textContent = message;
+  $("notice").showModal();
+}
+$("dismiss").onclick = () => $("notice").close();
+
+async function perform(button, task) {
+  if (button.disabled) return;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  updateStatus();
+  try {
+    await task();
+  } catch (error) {
+    if ($("picker").open) $("folder-error").textContent = error.message;
+    else notice("Couldn’t complete that action", error.message);
+  } finally {
+    button.removeAttribute("aria-busy");
+    button.disabled = false;
+    updateStatus();
+  }
+}
+
+function onClick(id, task) {
+  const button = $(id);
+  button.onclick = () => perform(button, task);
+}
+
+async function copyText(text) {
+  if (!text) throw new Error("Nothing to copy yet.");
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Copied to clipboard.");
+  } catch {
+    notice("Select and copy the text below", text);
+  }
+}
+
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  const use = document.createElementNS(ns, "use");
+  use.setAttribute("href", "#" + name);
+  svg.append(use);
+  return svg;
+}
+
+function discardChanges() {
+  return $("dirty").hidden || confirm("Discard your unsaved settings?");
+}
+
+function renderLibrary() {
+  $("count").textContent = games.length;
+  $("library").replaceChildren();
+  for (const game of games) {
+    const button = document.createElement("button");
+    const text = document.createElement("span");
+    const title = document.createElement("b");
+    const profile = document.createElement("small");
+    title.textContent = game.name;
+    profile.textContent = game.title && game.title !== game.name ? game.title :
+      game.profile ? "Profile detected" : "Generic profile";
+    text.append(title, profile);
+    button.append(icon("pad"), text);
+    if (game.profile) {
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = game.profile;
+      button.append(badge);
+    }
+    button.title = game.path;
+    button.classList.toggle("running", running.has(game.path));
+    button.setAttribute("aria-current", String(game === selected));
+    button.onclick = () => {
+      if (game !== selected && discardChanges()) selectGame(game);
+    };
+    $("library").append(button);
+  }
+}
+
+function showHealth() {
+  const result = reports.get(selected.path);
+  const missing = !selected.has_spice_exe;
+  $("health").className = result ? (result.ok ? "ready" : "attention") : missing ? "attention" : "";
+  $("health-title").textContent = result ? (result.ok ? "Ready" : "Needs attention") :
+    missing ? "Missing executable" : "Not checked yet";
+  $("summary").textContent = result ? result.summary : missing ?
+    "Look for " + (selected.config.exe || "spice64.exe") + " in your game folder." :
+    "Run a check to verify Wine, graphics and audio.";
+  $("report-details").hidden = !result;
+  $("report").textContent = result?.report || "";
+}
+
+function updateStatus() {
+  if (!selected) return;
+  const path = selected.path;
+  const active = running.has(path), code = exits.get(path);
+  const pending = $("play").hasAttribute("aria-busy") || $("cfg").hasAttribute("aria-busy");
+  const stopped = !active && stopping.has(path);
+  $("play").hidden = active;
+  $("play").disabled = pending;
+  $("stop").hidden = !active;
+  $("stop").disabled = stopping.has(path) || $("stop").hasAttribute("aria-busy");
+  $("cfg").disabled = active || pending;
+  $("remove").disabled = active || pending || $("remove").hasAttribute("aria-busy");
+  const status = $("launch-status");
+  status.className = active ? "live" : code && !stopped ? "warning" : "muted";
+  status.textContent = active ? (stopping.has(path) ? "Stopping…" : "Running") :
+    stopped ? "Stopped" : code ? "Exited with code " + code + ". Check setup or open Recent Log." : "";
+  $("exit").textContent = active ? "Running" : code == null ? "" : "Exit code " + code;
+}
+
+function showTitle(game) {
+  $("profile").textContent = [game.title !== game.name && game.title,
+    game.profile ? game.profile + " profile" : "Generic profile"].filter(Boolean).join(" · ");
+  $("title").textContent = game.name;
+}
+
+function selectGame(game) {
+  selected = game;
+  $("dirty").hidden = true;
+  renderLibrary();
+  $("game").hidden = !game;
+  $("welcome").hidden = Boolean(game);
+  if (!game) return;
+  showTitle(game);
+  $("directory").textContent = game.path;
+  const panel = $("panel");
+  panel.replaceChildren(new Option("Automatic", ""));
+  // The CLI uses the first monitor as the main display.
+  for (const m of monitors.slice(1)) {
+    const hz = m.refresh_hz ? " · " + Math.round(m.refresh_hz) + " Hz" : "";
+    panel.add(new Option(m.name + " · " + m.width + "×" + m.height + hz, m.name));
+  }
+  const saved = game.config.panel;
+  if (saved && !Array.from(panel.options).some(option => option.value === saved)) {
+    panel.add(new Option(saved + " (unavailable)", saved));
+  }
+  for (const field of fields) {
+    if (field.type === "checkbox") field.checked = game.config[field.name];
+    else if (field.name === "name") field.value = game.name;
+    else if (field.name === "extra_spice_args") field.value = game.flags;
+    else field.value = game.config[field.name];
+  }
+  $("logs").open = $("report-details").open = false;
+  $("log").textContent = "";
+  showHealth();
+  updateStatus();
+  window.scrollTo(0, 0);
+}
+
+async function start() {
+  const state = await api("state");
+  games = state.games;
+  monitors = state.monitors;
+  for (const path of state.running) running.add(path);
+  $("version").textContent = "Version " + state.version;
+  for (const element of document.querySelectorAll("[data-cap]")) {
+    element.hidden = !state.capabilities[element.dataset.cap];
+  }
+  $("fixes").hidden = !document.querySelector("#fixes button:not([hidden])");
+  selectGame(games[0]);
+}
+
+async function addGame(path) {
+  const game = await api("games/add", {path});
+  games = games.filter(item => item.path !== game.path);
+  games.push(game);
+  $("picker").close();
+  selectGame(game);
+  toast(game.name + " is in your library.");
+}
+
+async function browse(path) {
+  $("folder-error").textContent = "";
+  $("select").disabled = true;
+  try {
+    const folder = await api("fs/list?path=" + encodeURIComponent(path));
+    $("location").value = folder.path;
+    $("up").disabled = folder.parent === folder.path;
+    $("up").onclick = () => browse(folder.parent);
+    $("folders").replaceChildren();
+    for (const dir of folder.dirs) {
+      const button = document.createElement("button");
+      button.append(icon("folder"), document.createTextNode(dir.name));
+      if (dir.has_spice) {
+        const label = document.createElement("small");
+        label.textContent = "Spice2x found";
+        button.append(label);
+      }
+      button.onclick = () => browse(dir.path);
+      $("folders").append(button);
+    }
+    if (!folder.dirs.length) $("folders").textContent = "No subfolders here.";
+    $("folders").scrollTop = 0;
+    $("select").disabled = false;
+  } catch (error) {
+    $("folder-error").textContent = error.message;
+  }
+}
+
+async function pickFolder() {
+  if (!discardChanges()) return;
+  const result = await api("games/pick-folder", {});
+  if (result.unsupported) {
+    $("picker").showModal();
+    await browse("");
+  } else if (result.path) await addGame(result.path);
+}
+onClick("first", pickFolder);
+onClick("add", pickFolder);
+$("browse").onsubmit = event => {
+  event.preventDefault();
+  browse($("location").value);
+};
+$("cancel").onclick = () => $("picker").close();
+onClick("select", () => addGame($("location").value));
+onClick("remove", async () => {
+  const game = selected;
+  if (!confirm("Remove " + game.name + " from your library? Your game files and saved settings will stay in place.")) return;
+  await api("games/remove", {path: game.path});
+  games = games.filter(item => item !== game);
+  reports.delete(game.path);
+  stopping.delete(game.path);
+  exits.delete(game.path);
+  if (game === selected) selectGame(games[0]);
+  else renderLibrary();
+  toast("Removed from library.");
+});
+
+$("settings").oninput = () => $("dirty").hidden = false;
+for (const chip of document.querySelectorAll("[data-flag]")) {
+  chip.onclick = () => {
+    $("flags").value = ($("flags").value.trim() + " " + chip.dataset.flag).trim();
+    $("dirty").hidden = false;
+    $("flags").focus();
+  };
+}
+$("settings").onsubmit = event => {
+  event.preventDefault();
+  perform($("save"), async () => {
+    const game = selected;
+    const config = {};
+    for (const field of fields) {
+      config[field.name] = field.type === "checkbox" ? field.checked : field.value;
+    }
+    config.name = config.name.trim();
+    if (config.name === game.name) delete config.name;
+    const updated = await api("games/config", {path: game.path, config});
+    Object.assign(game, updated);
+    reports.delete(game.path);
+    if (game === selected) {
+      showTitle(game);
+      $("settings").elements.namedItem("name").value = game.name;
+      $("flags").value = game.flags;
+      $("dirty").hidden = true;
+      showHealth();
+    }
+    renderLibrary();
+    toast("Settings saved.");
+  });
+};
+
+function requireSaved() {
+  if (!$("dirty").hidden) throw new Error("Save Settings first to apply your changes.");
+}
+
+async function checkSetup() {
+  requireSaved();
+  const game = selected;
+  const result = await api("games/check", {path: game.path});
+  reports.set(game.path, result);
+  if (game === selected) showHealth();
+  return result;
+}
+onClick("check", checkSetup);
+onClick("diagnostics", async () => copyText((await checkSetup()).support_report));
+for (const button of document.querySelectorAll("[data-action]")) {
+  button.onclick = () => perform(button, async () => {
+    const action = button.dataset.action;
+    if (action === "fix-card-reader" && !confirm("Apply system card reader fixes? You may be asked for administrator permission.")) return;
+    const text = button.textContent;
+    button.textContent = "Working…";
+    try {
+      const result = await api("actions/" + action, {path: selected.path, desktop_copy: true});
+      if (!result.ok) notice(text, result.message);
+      else {
+        toast(result.message);
+        if (button.closest("#fixes")) {
+          reports.clear();
+          if (selected) showHealth();
+        }
+      }
+    } finally {
+      button.textContent = text;
+    }
+  });
+}
+
+async function launch(mode) {
+  requireSaved();
+  const path = selected.path;
+  await api("games/launch", {path, mode});
+  running.add(path);
+  stopping.delete(path);
+  exits.delete(path);
+  renderLibrary();
+}
+onClick("play", () => launch("play"));
+onClick("cfg", () => launch("cfg"));
+onClick("stop", async () => {
+  const path = selected.path;
+  await api("games/stop", {path});
+  stopping.add(path);
+});
+
+async function readLog(path) {
+  const result = await api("games/log?path=" + encodeURIComponent(path));
+  if (result.running !== running.has(path)) {
+    if (result.running) {
+      running.add(path);
+      stopping.delete(path);
+    }
+    else {
+      running.delete(path);
+      if (!stopping.has(path) && result.exit_code) toast("Game exited with code " + result.exit_code + ".");
+    }
+    renderLibrary();
+  }
+  exits.set(path, result.exit_code);
+  if (selected?.path === path) {
+    $("log").textContent = result.log || "No log yet. Launch a game to see its output here.";
+    $("copy").disabled = !result.log;
+    updateStatus();
+  }
+}
+$("logs").ontoggle = () => {
+  if ($("logs").open) perform($("refresh"), () => readLog(selected.path));
+};
+onClick("refresh", () => readLog(selected.path));
+onClick("copy", () => copyText($("log").textContent));
+
+async function poll() {
+  try {
+    await Promise.all(Array.from(running, readLog));
+  } catch {
+    if (!closed) toast("Can’t reach the launcher. Retrying…");
+  }
+  if (!closed) setTimeout(poll, 1800);
+}
+onClick("quit", async () => {
+  if (!discardChanges()) return;
+  if (running.size && !confirm("Quit the launcher? Running games will stay open.")) return;
+  await api("shutdown", {});
+  closed = true;
+  document.querySelector("aside").hidden = document.querySelector("main").hidden = true;
+  $("closed").hidden = false;
+  window.close();
+});
+start().then(poll).catch(error => notice("Couldn’t load the library", error.message));
+</script>
+</body>
+</html>
