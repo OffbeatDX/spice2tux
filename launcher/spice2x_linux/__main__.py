@@ -9,7 +9,7 @@ import signal
 import subprocess as sp
 import sys
 
-from . import amdgpu, audio, config, directx, display, game, gui, pcsc, runtime_setup
+from . import amdgpu, audio, config, diagnostics, directx, display, game, gui, pcsc, runtime_setup
 
 HELP = """spice2x-linux [Linux options] [--] [Spice2x arguments...]
 
@@ -45,6 +45,8 @@ Linux options:
   --fps                   Show DXVK FPS HUD
   --no-profile            Skip automatic game-specific window/audio defaults
   --check                 Print detected setup and diagnostics without launching
+  --diagnostics           Print setup, desktop details and recent logs with home paths shortened
+  --fix-card-reader       Fix ACR122U driver conflicts and enable pcscd.socket (requires root)
   --setup                 Open optional KDialog/Zenity setup menu
   --version               Show version and exit
   --help                  Show this help
@@ -59,7 +61,7 @@ BOOL_FLAGS = {
     "--save-config", "--list-games", "--add-game",
     "--refresh-120", "--keep-refresh", "--wine-effects", "--wine-keysounds",
     "--software-recorder", "--guest", "--fps", "--install-dxvk", "--install-directx",
-    "--no-profile", "--check", "--setup", "--version", "--help",
+    "--no-profile", "--check", "--diagnostics", "--fix-card-reader", "--setup", "--version", "--help",
 }
 
 
@@ -399,6 +401,11 @@ def check_setup(
     opts: dict,
     buffers: dict,
 ) -> tuple[str, bool]:
+    distro = diagnostics.detect_distro()
+
+    def hint(topic: str) -> str:
+        return "\n      " + diagnostics.install_hint(distro.family, topic)
+
     lines = [
         f"Game folder       {game_dir}",
         f"Spice executable  {game_dir / exe_name}",
@@ -410,22 +417,24 @@ def check_setup(
     ]
     errors: list[str] = []
     notes: list[str] = []
+    if profile_note := diagnostics.profile_hint(info):
+        notes.append(profile_note)
 
     if not (game_dir / exe_name).is_file():
         errors.append(f"Missing {exe_name} in {game_dir}. Download stock upstream Spice2x into the game folder.")
 
     wine_exe = shutil.which(wine)
     if not wine_exe:
-        errors.append(f"Cannot find {wine}. Install 64-bit Wine or pass --wine PATH.")
+        errors.append(f"Cannot find {wine}. Install 64-bit Wine 10.1+ or pass --wine PATH." + hint("wine"))
     else:
         ver = _wine_version(wine_exe)
         lines.append(f"Wine              {wine_exe} ({ver})")
         version = runtime_setup.parse_wine_version(ver)
         if version and version < (10, 1):
-            notes.append("DXVK 3 requires Wine 10.1 or later.")
+            notes.append(f"DXVK 3 requires Wine 10.1 or later. Upgrade {ver} or pass --wine PATH to a newer build.")
 
     if not _has_lib("libvulkan.so.1"):
-        errors.append("Install the 64-bit Vulkan loader and your GPU Vulkan driver.")
+        errors.append("Install the 64-bit Vulkan loader and your GPU Vulkan driver." + hint("vulkan"))
     dxvk, source = runtime_setup.find_dxvk_d3d9(game_dir, runtime)
     if dxvk:
         lines.append(f"DXVK              {dxvk} ({source})")
@@ -433,6 +442,11 @@ def check_setup(
         notes.append("Game d3d9.dll is not a valid x64 DLL and blocks DXVK overrides from --install-dxvk.")
     else:
         notes.append("No DXVK d3d9.dll found. WineD3D will be used. Run --install-dxvk to install DXVK.")
+
+    video_ok, missing_video = diagnostics.check_gstreamer_h264()
+    lines.append("Video (H.264)     " + ("available" if video_ok else "missing " + ", ".join(missing_video)))
+    if not video_ok:
+        notes.append("For in-game H.264 playback, install GStreamer and its plugins." + hint("gstreamer"))
 
     if monitors:
         desc = ", ".join(
@@ -478,19 +492,31 @@ def check_setup(
     if info.profile in ("LDJ", "KFC"):
         dx_found = directx.available(game_dir, runtime / "directx", opts.get("dx-redist"))
         missing = [f"{lib}.dll" for lib in directx.LIBS if lib not in dx_found]
+        has_cabs = any(path.suffix.lower() == ".cab" for path in dx_found.values())
         if missing:
             notes.append("Optional DirectX June 2010 missing for Live2D/shaders: " + ", ".join(missing)
                          + ". Run --install-directx to install.")
+        elif has_cabs:
+            lines.append("DirectX Jun2010   cabinets found")
         else:
             lines.append("DirectX Jun2010   available")
+        if (missing or has_cabs) and not (shutil.which("cabextract") or shutil.which("bsdtar")):
+            notes.append("DirectX cabinet extraction needs cabextract or bsdtar." + hint("cabextract"))
 
     sc = pcsc.inspect()
     if sc.pn533_conflict:
-        notes.append("ACR122U is bound to pn533_usb. Blacklist pn533_usb in /etc/modprobe.d/ and enable pcscd.socket.")
-    elif sc.socket_present:
+        notes.append("ACR122U is bound to pn533_usb. Blacklist and unload the conflicting NFC drivers.")
+    if sc.socket_present:
         lines.append("PC/SC readers     " + (", ".join(sc.readers) if sc.readers else "pcscd running, no reader connected"))
     else:
         lines.append(f"PC/SC             system pcscd not active ({sc.socket_path}); optional for -scard")
+        if not shutil.which("pcscd"):
+            notes.append("For card readers, install pcscd and the CCID driver." + hint("pcsc"))
+    if sc.pn533_conflict or not sc.socket_present:
+        if distro.family == "void" and not sc.socket_present:
+            notes.append("On Void, enable the pcscd service with runit.")
+        else:
+            notes.append("Run spice2x-linux --fix-card-reader to configure PC/SC for -scard.")
 
     if info.ea3_service_url:
         lines.append(f"EA3 service URL   configured in prop/ (not overridden unless --guest or -url)")
@@ -528,6 +554,10 @@ def run(opts: dict, spice_args: list[str]) -> int:
         for entry in entries:
             print(f"{entry.name}\t{entry.path}")
         return 0
+    if opts.get("fix-card-reader"):
+        ok, message = diagnostics.apply_card_reader_fix(pcsc.inspect())
+        print(message)
+        return 0 if ok else 1
 
     game_dir = Path(opts.get("game") or ".").expanduser().resolve()
     if opts.get("game") and not game_dir.is_dir():
@@ -596,10 +626,13 @@ def run(opts: dict, spice_args: list[str]) -> int:
     wine, _ = runtime_setup.select_wine(opts.get("wine") or os.environ.get("SPICE2X_WINE"), runtime)
     monitors = display.list_monitors()
 
-    if opts.get("check") or opts.get("setup"):
+    if opts.get("check") or opts.get("setup") or opts.get("diagnostics"):
         report, ok = check_setup(
             game_dir, exe_name, runtime, state_dir, info, wine, prefix, prefix_source, monitors, opts, buffers
         )
+        if opts.get("diagnostics"):
+            print(diagnostics.build_support_report(report, log_dir / "launcher.log"))
+            return 0
         if opts.get("check"):
             if ok and (game_dir / exe_name).is_file():
                 auto_register()
@@ -756,9 +789,6 @@ def run(opts: dict, spice_args: list[str]) -> int:
         try:
             auto_register()
             rc = proc.wait()
-            if rc:
-                print(f"Spice2x exited with status {rc}. See {log_dir / 'launcher.log'}", file=sys.stderr)
-            return rc if rc >= 0 else 128 - rc
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -767,6 +797,12 @@ def run(opts: dict, spice_args: list[str]) -> int:
                 except sp.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+
+    if rc:
+        message = f"Spice2x exited with status {rc}."
+        print(f"{message} See {log_dir / 'launcher.log'}", file=sys.stderr)
+        diagnostics.show_error_dialog("Spice2x Linux", message, log_dir / "launcher.log")
+    return rc if rc >= 0 else 128 - rc
 
 
 def _on_signal(signum, _frame):
@@ -780,9 +816,15 @@ def main(argv: list[str] | None = None) -> int:
     return run(opts, spice_args)
 
 
-if __name__ == "__main__":
+def entrypoint(argv: list[str] | None = None) -> int:
     try:
-        sys.exit(main())
+        return main(argv)
     except (OSError, ValueError, RuntimeError, sp.SubprocessError) as err:
-        print(f"spice2x-linux: {err}", file=sys.stderr)
-        sys.exit(1)
+        message = f"spice2x-linux: {err}"
+        print(message, file=sys.stderr)
+        diagnostics.show_error_dialog("Spice2x Linux", message)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(entrypoint())

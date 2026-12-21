@@ -1,17 +1,12 @@
 #!/usr/bin/env python3
 """Entry point for running spice2x-linux from a release install or source checkout."""
 from pathlib import Path
-import subprocess as sp
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "launcher"))
 
-from spice2x_linux.__main__ import main  # noqa: E402
+from spice2x_linux.__main__ import entrypoint  # noqa: E402
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main())
-    except (OSError, ValueError, RuntimeError, sp.SubprocessError) as err:
-        print(f"spice2x-linux: {err}", file=sys.stderr)
-        sys.exit(1)
+    sys.exit(entrypoint())
