@@ -44,22 +44,25 @@ class DistroTests(unittest.TestCase):
 
     def test_install_commands(self):
         cases = {
-            "arch": ("sudo pacman -S --needed", "vulkan-icd-loader", "gst-libav", "pcsclite ccid"),
-            "debian": ("sudo apt install", "libvulkan1", "gstreamer1.0-libav", "pcscd libccid"),
-            "fedora": ("sudo dnf install", "vulkan-loader", "gstreamer1-plugin-openh264", "pcsc-lite pcsc-lite-ccid"),
-            "opensuse": ("sudo zypper install", "libvulkan1", "gstreamer-plugin-openh264", "pcsc-lite pcsc-ccid"),
-            "void": ("sudo xbps-install -S", "vulkan-loader", "gst-libav", "pcsclite pcsc-ccid"),
+            "arch": ("sudo pacman -S --needed", "vulkan-icd-loader", "gst-libav", "pcsclite ccid acsccid", "acsccid"),
+            "debian": ("sudo apt install", "libvulkan1", "gstreamer1.0-libav", "pcscd libccid libacsccid1", "libacsccid1"),
+            "fedora": ("sudo dnf install", "vulkan-loader", "gstreamer1-plugin-openh264",
+                       "pcsc-lite pcsc-lite-ccid pcsc-lite-acsccid", "pcsc-lite-acsccid"),
+            "opensuse": ("sudo zypper install", "libvulkan1", "gstreamer-plugin-openh264",
+                         "pcsc-lite pcsc-ccid pcsc-acsccid", "pcsc-acsccid"),
+            "void": ("sudo xbps-install -S", "vulkan-loader", "gst-libav",
+                     "pcsclite pcsc-ccid pcsc-acsccid", "pcsc-acsccid"),
         }
-        for family, (cmd, vulkan, decoder, reader) in cases.items():
+        for family, (cmd, vulkan, decoder, reader, acsccid) in cases.items():
             with self.subTest(family=family):
                 for topic, packages in (("wine", "wine"), ("cabextract", "cabextract"),
-                                        ("vulkan", vulkan), ("pcsc", reader)):
+                                        ("vulkan", vulkan), ("pcsc", reader), ("acsccid", acsccid)):
                     self.assertEqual(diagnostics.install_hint(family, topic), f"{cmd} {packages}")
                 gst = diagnostics.install_hint(family, "gstreamer")
                 self.assertTrue(gst.startswith(cmd + " "))
                 for plugin in ("base", "good", "bad", decoder):
                     self.assertIn(plugin, gst)
-        for topic in ("wine", "vulkan", "gstreamer", "cabextract", "pcsc"):
+        for topic in ("wine", "vulkan", "gstreamer", "cabextract", "pcsc", "acsccid"):
             self.assertIn(topic, diagnostics.install_hint("unknown", topic).lower())
 
 
@@ -252,12 +255,12 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                                    self.info, "wine", self.root / "prefix", "test", {}, {}, {})
 
     def test_preflight_hints_for_missing_dependencies(self):
-        self.reader = self.reader._replace(socket_present=False, pn533_conflict=True)
+        self.reader = self.reader._replace(socket_present=False, pn533_conflict=True, acr122u_missing_acsccid=True)
         report, ok = self.check_setup({}, video=(False, ["h264parse"]), vulkan=False)
         self.assertFalse(ok)
-        for topic in ("wine", "vulkan", "gstreamer", "cabextract", "pcsc"):
+        for topic in ("wine", "vulkan", "gstreamer", "cabextract", "pcsc", "acsccid"):
             self.assertIn(diagnostics.install_hint("debian", topic), report)
-        for text in ("Video (H.264)", "h264parse", "pn533_usb", "--fix-card-reader"):
+        for text in ("Video (H.264)", "h264parse", "pn533_usb", "acsccid", "--fix-card-reader"):
             self.assertIn(text, report)
 
     def test_extraction_hint_only_when_needed(self):

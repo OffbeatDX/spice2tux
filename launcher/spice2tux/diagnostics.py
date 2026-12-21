@@ -59,34 +59,39 @@ _INSTALL = {
         "command": "sudo pacman -S --needed",
         "vulkan": "vulkan-icd-loader",
         "gstreamer": "gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav",
-        "pcsc": "pcsclite ccid",
+        "pcsc": "pcsclite ccid acsccid",
+        "acsccid": "acsccid",
     },
     "debian": {
         "command": "sudo apt install",
         "vulkan": "libvulkan1",
         "gstreamer": ("gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good "
                       "gstreamer1.0-plugins-bad gstreamer1.0-libav"),
-        "pcsc": "pcscd libccid",
+        "pcsc": "pcscd libccid libacsccid1",
+        "acsccid": "libacsccid1",
     },
     "fedora": {
         "command": "sudo dnf install",
         "vulkan": "vulkan-loader",
         "gstreamer": ("gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good "
                       "gstreamer1-plugins-bad-free gstreamer1-plugin-openh264"),
-        "pcsc": "pcsc-lite pcsc-lite-ccid",
+        "pcsc": "pcsc-lite pcsc-lite-ccid pcsc-lite-acsccid",
+        "acsccid": "pcsc-lite-acsccid",
     },
     "opensuse": {
         "command": "sudo zypper install",
         "vulkan": "libvulkan1",
         "gstreamer": ("gstreamer-utils gstreamer-plugins-base gstreamer-plugins-good "
                       "gstreamer-plugins-bad gstreamer-plugin-openh264"),
-        "pcsc": "pcsc-lite pcsc-ccid",
+        "pcsc": "pcsc-lite pcsc-ccid pcsc-acsccid",
+        "acsccid": "pcsc-acsccid",
     },
     "void": {
         "command": "sudo xbps-install -S",
         "vulkan": "vulkan-loader",
         "gstreamer": "gstreamer1 gst-plugins-base1 gst-plugins-good1 gst-plugins-bad1 gst-libav",
-        "pcsc": "pcsclite pcsc-ccid",
+        "pcsc": "pcsclite pcsc-ccid pcsc-acsccid",
+        "acsccid": "pcsc-acsccid",
     },
 }
 _GENERIC = {
@@ -94,7 +99,8 @@ _GENERIC = {
     "vulkan": "Install the 64-bit Vulkan loader (libvulkan.so.1).",
     "gstreamer": "Install GStreamer tools and the base, good, bad and libav plugins.",
     "cabextract": "Install cabextract or bsdtar.",
-    "pcsc": "Install pcscd and the CCID reader driver.",
+    "pcsc": "Install pcscd and the CCID reader driver (plus acsccid for ACS ACR122U/ACR1252U readers).",
+    "acsccid": "Install the ACS CCID driver (acsccid) for ACR122U/ACR1252U readers.",
 }
 
 

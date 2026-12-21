@@ -10,24 +10,48 @@ class PcscStatus(NamedTuple):
     socket_present: bool
     readers: list[str]
     pn533_conflict: bool
+    acr122u_missing_acsccid: bool = False
+
+
+_DEFAULT_DRIVER_DIRS = (
+    Path("/usr/lib/pcsc/drivers"),
+    Path("/usr/lib64/pcsc/drivers"),
+    Path("/usr/local/lib/pcsc/drivers"),
+)
 
 
 def default_socket() -> Path:
     return Path(os.environ.get("PCSCLITE_CSOCK_NAME") or "/run/pcscd/pcscd.comm")
 
 
-def has_pn533_usb_conflict(sys_usb: Path = Path("/sys/bus/usb/devices")) -> bool:
-    """Return True if a connected ACR122U (072f:2200) is bound to the conflicting pn533_usb driver."""
+def _acr122u_devices(sys_usb: Path = Path("/sys/bus/usb/devices")) -> list[Path]:
     if not sys_usb.is_dir():
-        return False
+        return []
+    found = []
     for dev in sys_usb.iterdir():
         try:
             vid = (dev / "idVendor").read_text().strip()
             pid = (dev / "idProduct").read_text().strip()
         except OSError:
             continue
-        if (vid, pid) != ("072f", "2200"):
-            continue
+        if (vid, pid) == ("072f", "2200"):
+            found.append(dev)
+    return found
+
+
+def has_acr122u(sys_usb: Path = Path("/sys/bus/usb/devices")) -> bool:
+    """Return True if an ACR122U (072f:2200) is connected via USB."""
+    return bool(_acr122u_devices(sys_usb))
+
+
+def has_acsccid_driver(driver_dirs: tuple[Path, ...] = _DEFAULT_DRIVER_DIRS) -> bool:
+    """Return True if the PC/SC acsccid driver bundle (ifd-acsccid.bundle) is installed."""
+    return any((d / "ifd-acsccid.bundle").is_dir() for d in driver_dirs)
+
+
+def has_pn533_usb_conflict(sys_usb: Path = Path("/sys/bus/usb/devices")) -> bool:
+    """Return True if a connected ACR122U (072f:2200) is bound to the conflicting pn533_usb driver."""
+    for dev in _acr122u_devices(sys_usb):
         driver_link = dev / f"{dev.name}:1.0" / "driver"
         if driver_link.is_symlink() and driver_link.resolve().name == "pn533_usb":
             return True
@@ -66,4 +90,10 @@ def inspect() -> PcscStatus:
     sock = default_socket()
     present = sock.is_socket()
     readers = list_readers() if present else []
-    return PcscStatus(sock, present, readers, has_pn533_usb_conflict())
+    return PcscStatus(
+        sock,
+        present,
+        readers,
+        has_pn533_usb_conflict(),
+        has_acr122u() and not has_acsccid_driver(),
+    )

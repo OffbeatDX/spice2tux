@@ -509,6 +509,8 @@ def check_setup(
     sc = pcsc.inspect()
     if sc.pn533_conflict:
         notes.append("ACR122U is bound to pn533_usb. Blacklist and unload the conflicting NFC drivers.")
+    if sc.acr122u_missing_acsccid:
+        notes.append("ACR122U detected without the acsccid driver; FeliCa reads may fail with generic ccid." + hint("acsccid"))
     if sc.socket_present:
         lines.append("PC/SC readers     " + (", ".join(sc.readers) if sc.readers else "pcscd running, no reader connected"))
     else:

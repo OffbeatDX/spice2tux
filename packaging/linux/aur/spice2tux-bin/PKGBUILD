@@ -17,6 +17,7 @@ optdepends=(
     'gst-libav: in-game H.264 video playback'
     'pcsclite: smart card reader support (-scard)'
     'ccid: USB CCID smart card reader driver'
+    'acsccid: ACS ACR122U/ACR1252U smart card reader driver'
     'cabextract: DirectX June 2010 cabinet extraction'
     'kdialog: native KDE folder picker and error dialogs'
     'zenity: native GTK folder picker and error dialogs'

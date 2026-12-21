@@ -138,6 +138,13 @@ class LauncherTests(unittest.TestCase):
 
             (iface / "driver").unlink()
             self.assertFalse(pcsc.has_pn533_usb_conflict(sys_usb))
+            self.assertTrue(pcsc.has_acr122u(sys_usb))
+
+            drivers = sys_usb / "pcsc_drivers"
+            drivers.mkdir()
+            self.assertFalse(pcsc.has_acsccid_driver((drivers,)))
+            (drivers / "ifd-acsccid.bundle").mkdir()
+            self.assertTrue(pcsc.has_acsccid_driver((drivers,)))
 
     def test_host_rotated_strips_orientation_flags_and_injects_wma_for_ldj(self):
         info = game.GameInfo("LDJ", "A", "LDJ", Path("/tmp/m"), {"iidxtdj": ""}, "")

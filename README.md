@@ -82,7 +82,7 @@ These are `spice2tux`'s own Linux options (any standard spice2x flags like `-sca
 
 `spice2tux` uses your distro's standard `pcscd` service, so any PC/SC reader (ACR122U, ACR1252U, Sony PaSoRi, etc.) works cleanly:
 
-1. Install `pcsclite` and `ccid`, then click **Fix Card Reader** in the launcher or run:
+1. Install `pcsclite` and `ccid` (plus `acsccid` on Arch / `libacsccid1` on Debian & Ubuntu / `pcsc-lite-acsccid` on Fedora for ACS ACR122U/ACR1252U readers), then click **Fix Card Reader** in the launcher or run:
    ```bash
    spice2tux --fix-card-reader
    ```
