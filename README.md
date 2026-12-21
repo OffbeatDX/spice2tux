@@ -38,9 +38,16 @@ The launcher checks these for each game and gives you the install command for mo
   3. Open **Spice2Tux** from your desktop application menu (or run `spice2tux` in a terminal).
 
 ### 3. Add `spice64.exe` and play
-Download official **[spice2x `26-12-21` or newer](https://github.com/spice2x/spice2x.github.io/releases)** and put `spice64.exe` (and `spicecfg.exe`) into your game folder just like on Windows.
+In the **Spice2Tux** launcher:
 
-In the **Spice2Tux** launcher, click **Add Game**, select your game folder, use **Install DXVK** / **Install DirectX** if prompted, click **Configure** to open spicecfg, and hit **Play**.
+1. Click **Add Game** and select your game folder.
+2. Click **Install spice2x** if the folder doesn't have it yet, and choose the stable version or the pre-release. This adds official `spice64.exe` (`spice.exe` for 32-bit games) and `spicecfg.exe` to the game folder, plus any NVIDIA stubs the game needs to the Linux runtime.
+3. Use **Install DXVK** / **Install DirectX** if prompted.
+4. Click **Configure** to open spicecfg, then hit **Play**.
+
+To switch versions later, open **Details** and click **Change version** next to spice2x.
+
+You can also download **[spice2x](https://github.com/spice2x/spice2x.github.io/releases)** yourself and put it into the game folder just like on Windows. Use `26-12-21` or newer: earlier versions can crash on Linux when a card reader is on.
 
 Or from the CLI:
 ```bash

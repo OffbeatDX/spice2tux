@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, redirect_stdout
 from http.client import HTTPConnection
+import hashlib
 import io
 import json
 import os
@@ -17,6 +18,7 @@ import threading
 import unittest
 from unittest import mock
 from urllib.parse import urlencode
+import zipfile
 
 from spice2tux import __main__ as cli
 from spice2tux import amdgpu, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts, web_gui
@@ -141,6 +143,24 @@ class ServerTests(IsolatedLibrary):
 
     def log(self):
         return self.request("/api/games/log?" + urlencode({"path": self.path}))
+
+    def mock_spice2x_download(self):
+        self.stack.enter_context(mock.patch.object(web_gui, "runtime_setup", runtime_setup))
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as files:
+            files.writestr("spice64.exe", PE64)
+            files.writestr("spice.exe", PE86)
+            files.writestr("spicecfg.exe", PE86 + b"config")
+            for name in runtime_setup.NVIDIA_STUB_DLLS:
+                files.writestr(f"stubs/64/{name}", PE64 + name.encode())
+        archive.seek(0)
+        release = {"tag_name": "26-12-21", "assets": [{
+            "name": "spice2x-26-12-21.zip", "browser_download_url": "https://github.com/spice2x/spice2x-26-12-21.zip",
+            "digest": "sha256:" + hashlib.sha256(archive.getvalue()).hexdigest(),
+        }]}
+        return self.stack.enter_context(mock.patch("urllib.request.urlopen", side_effect=[
+            io.BytesIO(json.dumps([release]).encode()), archive,
+        ]))
 
     def test_loopback_page_headers_and_session(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
@@ -931,6 +951,184 @@ class ServerTests(IsolatedLibrary):
             self.assertFalse(any("action" in item or "command" in item for item in ready["items"]
                                  if item["id"] != "spice_exe"))
 
+    def test_spice2x_requires_registered_game_data(self):
+        download = self.mock_spice2x_download()
+        route = "/api/actions/install-spice2x"
+        data = {"path": self.path}
+        dll = self.game / "bm2dx.dll"
+        dll.write_bytes(PE64)
+        self.assertIn("library", self.request(route, data, status=400)["error"])
+        self.post_game("add")
+        dll.write_bytes(b"invalid")
+        error = self.request(route, data, status=400)
+        self.assertIn("no supported game DLL", error["error"])
+        download.assert_not_called()
+        self.assertEqual(list(self.game.iterdir()), [dll])
+        self.assertFalse(config.runtime_dir().exists())
+
+    def test_spice2x_rejects_running_game_and_unsafe_destinations_before_download(self):
+        download = self.mock_spice2x_download()
+        route = "/api/actions/install-spice2x"
+        data = {"path": self.path}
+        dll = self.game / "popn19.dll"
+        dll.write_bytes(PE86)
+        self.post_game("add")
+        with mock.patch.object(sp, "Popen") as popen:
+            popen.return_value.poll.return_value = None
+            self.post_game("launch")
+            error = self.request(route, data, status=409)
+            self.assertEqual(error["error"], "Stop this game before installing spice2x.")
+            popen.return_value.poll.return_value = 0
+        with (mock.patch.dict(os.environ, {"SPICE2TUX_RUNTIME": str(self.game / "runtime")}),
+              mock.patch.object(runtime_setup, "missing_nvidia_dlls", return_value=["nvcuda.dll"])):
+            error = self.request(route, data, status=400)
+            self.assertIn("outside game folders", error["error"])
+        self.state.parent.mkdir(parents=True)
+        self.state.symlink_to(self.game)
+        self.assertIn("outside game folders", self.request(route, data, status=400)["error"])
+        download.assert_not_called()
+        self.assertEqual(list(self.game.iterdir()), [dll])
+
+    def test_spice2x_install_only_locks_its_own_game(self):
+        self.stack.enter_context(mock.patch.object(web_gui, "runtime_setup", runtime_setup))
+        route = "/api/actions/install-spice2x"
+        (self.game / "bm2dx.dll").write_bytes(PE64)
+        (self.game / "spice64.exe").write_bytes(PE64)
+        self.post_game("add")
+        other = Path(self.path).parent / "other game"
+        other.mkdir()
+        (other / "spice64.exe").write_bytes(PE64)
+        self.request("/api/games/add", {"path": str(other)})
+        started, finish = threading.Event(), threading.Event()
+
+        def install(*args, **kwargs):
+            self.assertEqual(kwargs["channel"], "stable")
+            started.set()
+            self.assertTrue(finish.wait(10))
+            raise RuntimeError("download failed")
+
+        with (mock.patch.object(runtime_setup, "install_spice2x", side_effect=install) as installer,
+              mock.patch.object(sp, "Popen") as popen, ThreadPoolExecutor(max_workers=1) as pool):
+            popen.return_value.poll.return_value = None
+            result = pool.submit(self.request, route, {"path": self.path, "channel": "stable"}, status=500)
+            try:
+                self.assertTrue(started.wait(10))
+                for endpoint in ("launch", "remove"):
+                    self.assertIn("still being installed", self.post_game(endpoint, status=409)["error"])
+                self.assertIn("still being installed", self.request(route, {"path": self.path}, status=409)["error"])
+                popen.assert_not_called()
+                self.assertFalse(self.log()["running"])
+                self.request("/api/games/launch", {"path": str(other)})
+                self.assertEqual(self.request("/api/state")["running"], [str(other)])
+            finally:
+                finish.set()
+            self.assertEqual(result.result()["error"], "download failed")
+            installer.assert_called_once()
+            # A failed install must not leave the game blocked.
+            self.post_game("launch")
+
+    def test_spice2x_version_choice(self):
+        release = runtime_setup.Spice2xRelease
+        found = [release("prerelease", "26-12-21", "", ""), release("stable", "26-12-07", "", "")]
+        self.request("/api/spice2x/versions", status=501)
+        self.stack.enter_context(mock.patch.object(web_gui, "runtime_setup", runtime_setup))
+        with mock.patch.object(runtime_setup, "spice2x_releases", return_value=found):
+            self.assertEqual(self.request("/api/spice2x/versions"), {"minimum": "26-12-21", "versions": [
+                {"channel": "prerelease", "tag": "26-12-21", "supports_wine": True},
+                {"channel": "stable", "tag": "26-12-07", "supports_wine": False},
+            ]})
+        with mock.patch.object(runtime_setup, "install_spice2x") as install:
+            for channel in ("nightly", ["stable"], 1):
+                self.request("/api/actions/install-spice2x", {"path": self.path, "channel": channel}, status=400)
+            install.assert_not_called()
+
+    def test_install_spice2x_x64_and_shared_stubs_refreshes_game(self):
+        self.mock_spice2x_download()
+        (self.game / "modules").mkdir()
+        dll = self.game / "modules/soundvoltex.dll"
+        dll.write_bytes(PE64)
+        original = self.post_game("add")
+        self.assertTrue(original["has_game_data"])
+        self.assertFalse(original["has_spice_exe"])
+        self.assertEqual(original["detected_title"], "SOUND VOLTEX")
+        self.assertEqual(original["detected_arch"], "x64")
+        self.assertEqual(original["detected_spice_exe"], "spice64.exe")
+        self.assertEqual(list(self.game.iterdir()), [dll.parent])
+        (self.game / "prop").mkdir()
+        (self.game / "prop/ea3-config.xml").write_text("<ea3><soft><model>KFC</model><spec>H</spec></soft></ea3>")
+        with mock.patch.object(runtime_setup, "missing_nvidia_dlls", return_value=["nvcuda.dll"]):
+            result = self.request("/api/actions/install-spice2x", {"path": self.path})
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["stubs_installed"])
+        self.assertEqual(result["message"], "Installed spice2x 26-12-21 and NVIDIA stubs.")
+        updated = result["game"]
+        self.assertTrue(updated["has_spice_exe"])
+        self.assertEqual(updated["config"]["exe"], "")
+        self.assertEqual(updated["profile"], "KFC")
+        self.assertEqual(self.request("/api/state")["games"], [updated])
+        self.assertEqual({p.name for p in self.game.iterdir()}, {"modules", "prop", "spice64.exe", "spicecfg.exe"})
+        self.assertEqual(dll.read_bytes(), PE64)
+        self.assertEqual((self.game / "spice64.exe").read_bytes(), PE64)
+        self.assertEqual((self.game / "spicecfg.exe").read_bytes(), PE86 + b"config")
+        for name in runtime_setup.NVIDIA_STUB_DLLS:
+            self.assertEqual((config.runtime_dir() / "stubs64" / name).read_bytes(), PE64 + name.encode())
+
+    def test_install_spice2x_x86_persists_launcher_for_checks_and_play(self):
+        self.mock_spice2x_download()
+        (self.game / "popn19.dll").write_bytes(PE86)
+        original = self.post_game("config", config={"fps": True, "name": "Cabinet"})
+        self.assertEqual(original["detected_arch"], "x86")
+        self.assertEqual(original["detected_spice_exe"], "spice.exe")
+        result = self.request("/api/actions/install-spice2x", {"path": self.path})
+        self.assertEqual(result["message"], "Installed spice2x 26-12-21.")
+        self.assertFalse(result["stubs_installed"])
+        self.assertFalse(config.runtime_dir().exists())
+        updated = result["game"]
+        self.assertTrue(updated["has_spice_exe"])
+        self.assertEqual(updated["config"], original["config"] | {"exe": "spice.exe"})
+        self.assertEqual(json.loads((self.state / "config.json").read_text()), updated["config"])
+        self.assertEqual(self.request("/api/state")["games"], [updated])
+        checks = diagnostics.SetupChecklist("debian")
+        with (
+            mock.patch.object(runtime_setup, "select_wine", return_value=("wine", "system PATH")),
+            mock.patch.object(cli, "inspect_setup", return_value=("", True, checks)) as check,
+            mock.patch.object(cli, "prepare_prefix"),
+            mock.patch("shutil.which", return_value="/usr/bin/wine"),
+            mock.patch.object(sp, "Popen") as popen,
+        ):
+            self.post_game("check")
+            self.assertEqual(check.call_args.args[1], "spice.exe")
+            popen.return_value.wait.return_value = 0
+            self.assertEqual(cli.run({"game": self.path}, []), 0)
+            self.assertEqual(popen.call_args.args[0][:2], ["/usr/bin/wine", "spice.exe"])
+        self.assertEqual({p.name: p.read_bytes() for p in self.game.iterdir()}, {
+            "popn19.dll": PE86, "spice.exe": PE86, "spicecfg.exe": PE86 + b"config",
+        })
+
+    def test_install_spice2x_x86_preserves_explicit_launcher_override(self):
+        self.mock_spice2x_download()
+        (self.game / "popn19.dll").write_bytes(PE86)
+        config.save_game_config(self.state, config.GameConfig(exe="custom.exe"))
+        self.post_game("add")
+        updated = self.request("/api/actions/install-spice2x", {"path": self.path})["game"]
+        self.assertFalse(updated["has_spice_exe"])
+        self.assertEqual(updated["config"]["exe"], "custom.exe")
+        self.assertEqual(config.load_game_config(self.state).exe, "custom.exe")
+
+    def test_install_stubs_only_writes_outside_registered_games(self):
+        download = self.mock_spice2x_download()
+        route = "/api/actions/install-nvidia-stubs"
+        self.post_game("add")
+        with mock.patch.dict(os.environ, {"SPICE2TUX_RUNTIME": self.path}):
+            self.assertIn("outside game folders", self.request(route, {}, status=400)["error"])
+        download.assert_not_called()
+        result = self.request(route, {"path": self.path})
+        self.assertEqual(result, {"ok": True, "message": "NVIDIA stubs installed (spice2x 26-12-21)."})
+        stubs = config.runtime_dir() / "stubs64"
+        self.assertEqual({p.name: p.read_bytes() for p in stubs.iterdir()},
+                         {name: PE64 + name.encode() for name in runtime_setup.NVIDIA_STUB_DLLS})
+        self.assertEqual(list(self.game.iterdir()), [])
+
     def test_log_returns_last_hundred_lines(self):
         self.assertEqual(self.log(), {"log": "", "running": False, "exit_code": None})
         log = self.state / "logs/launcher.log"
@@ -995,11 +1193,11 @@ class ServerTests(IsolatedLibrary):
 
     def test_capabilities_and_all_actions_when_absent_and_present(self):
         actions = ["install-dxvk", "install-directx", "fix-card-reader", "create-shortcut", "add-to-steam"]
-        caps = ["can_install_dxvk", "can_install_directx",
+        caps = ["can_install_dxvk", "can_install_directx", "can_install_spice2x", "can_install_nvidia_stubs",
                 "can_fix_card_reader", "can_diagnostics", "can_shortcuts"]
         self.assertEqual(self.request("/api/state")["capabilities"],
                          dict.fromkeys(caps, False))
-        for action in actions:
+        for action in actions + ["install-spice2x", "install-nvidia-stubs"]:
             self.request("/api/actions/" + action, {}, status=501)
         self.post_game("config", config={"name": "My Cabinet"})
         with (mock.patch.object(web_gui, "runtime_setup", mock.Mock()) as runtime,

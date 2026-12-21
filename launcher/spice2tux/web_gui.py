@@ -51,6 +51,8 @@ class RequestError(Exception):
 
 def capabilities() -> dict:
     return {
+        "can_install_spice2x": runtime_setup is not None,
+        "can_install_nvidia_stubs": runtime_setup is not None,
         "can_install_dxvk": runtime_setup is not None,
         "can_install_directx": runtime_setup is not None,
         "can_fix_card_reader": diagnostics is not None,
@@ -282,10 +284,14 @@ def _check(folder: Path) -> dict:
 
 
 def _action(action: str, data: dict) -> dict:
-    if action in ("install-dxvk", "install-directx"):
+    if action in ("install-dxvk", "install-directx", "install-nvidia-stubs"):
         if runtime_setup is None:
             raise RequestError(501, "This version of Spice2Tux can’t install runtime components.")
         runtime = config.runtime_dir()
+        if action == "install-nvidia-stubs":
+            _outside_games(runtime / "stubs64")
+            _, tag = runtime_setup.install_nvidia_stubs(runtime)
+            return {"ok": True, "message": f"NVIDIA stubs installed (spice2x {tag})."}
         _outside_games(runtime / "dxvk", runtime / "directx")
         if action == "install-dxvk":
             runtime_setup.install_dxvk(runtime)
@@ -340,11 +346,21 @@ def _log_tail(folder: Path) -> str:
     return b"\n".join(b"".join(reversed(chunks)).splitlines()[-100:]).decode("utf-8", "replace")
 
 
+def _spice2x_versions() -> dict:
+    if runtime_setup is None:
+        raise RequestError(501, "This version of Spice2Tux can’t install spice2x.")
+    return {"versions": [
+        {"channel": release.channel, "tag": release.tag, "supports_wine": release.supports_wine}
+        for release in runtime_setup.spice2x_releases()
+    ], "minimum": runtime_setup.SPICE2X_MIN}
+
+
 class LauncherState:
     def __init__(self, initial_game: Path | None = None):
         self.token = secrets.token_urlsafe(24)
         self.lock = threading.Lock()
         self.processes: dict[Path, sp.Popen] = {}
+        self.installing: set[Path] = set()  # Folders getting spice2x. Guarded by lock.
         self.initial_game = initial_game.resolve() if initial_game else None
         if self.initial_game:
             _register(self.initial_game)
@@ -397,7 +413,58 @@ class LauncherState:
         threading.Thread(target=proc.wait, daemon=True).start()
         return {"running": True}
 
+    def _require_not_installing(self, folder: Path) -> None:
+        if folder in self.installing:
+            raise RequestError(409, "spice2x is still being installed for this game.")
+
+    def _install_spice2x(self, data: dict) -> dict:
+        if runtime_setup is None:
+            raise RequestError(501, "This version of Spice2Tux can’t install spice2x.")
+        folder = _path(data.get("path"))
+        channel = data.get("channel")
+        if channel not in (None, "stable", "prerelease"):
+            raise ValueError("Choose the stable or pre-release version.")
+        runtime = config.runtime_dir()
+        state_dir = config.game_state_dir(folder)
+        with self.lock:
+            _require_registered_game(folder)
+            self._require_not_installing(folder)
+            proc = self.processes.get(folder)
+            if proc is not None and proc.poll() is None:
+                raise RequestError(409, "Stop this game before installing spice2x.")
+            prefix, _ = cli.choose_prefix({}, state_dir)
+            info = game.resolve_game(folder, prefix, config.load_game_config(state_dir).extra_spice_args)
+            stubs, _ = runtime_setup.find_nvidia_stubs(runtime)
+            include_stubs = any(name not in stubs
+                                for name in runtime_setup.missing_nvidia_dlls(info, folder, prefix))
+            _outside_games(config.data_root(), state_dir, game_dir=folder)
+            if include_stubs:
+                _outside_games(runtime / "stubs64", game_dir=folder)
+            self.installing.add(folder)
+
+        # Other games stay usable during the download. This one can't start or be removed.
+        try:
+            result = runtime_setup.install_spice2x(folder, runtime, include_nvidia_stubs=include_stubs,
+                                                   channel=channel)
+            with self.lock:
+                if result.spice_exe_path.name == "spice.exe":
+                    # Checks and launches share this default. Preserve explicit CLI overrides.
+                    saved = config.load_game_config(state_dir)
+                    if not saved.exe:
+                        _outside_games(state_dir, game_dir=folder)
+                        saved.exe = "spice.exe"
+                        config.save_game_config(state_dir, saved)
+                updated = _register(folder, refresh=True)
+        finally:
+            with self.lock:
+                self.installing.discard(folder)
+        extra = " and NVIDIA stubs" if result.stubs_installed else ""
+        return {"ok": True, "message": f"Installed spice2x {result.tag}{extra}.",
+                "game": updated, "stubs_installed": bool(result.stubs_installed)}
+
     def post(self, route: str, data: dict) -> dict:
+        if route == "/api/actions/install-spice2x":
+            return self._install_spice2x(data)
         if route.startswith("/api/actions/"):
             return _action(route.removeprefix("/api/actions/"), data)
         if route == "/api/games/pick-folder":
@@ -425,6 +492,7 @@ class LauncherState:
                 return {"ok": True}
             if running:
                 raise RequestError(409, "This game is already running.")
+            self._require_not_installing(folder)
             if route == "/api/games/remove":
                 _outside_games(config.data_root(), game_dir=folder)
                 self.processes.pop(folder, None)
@@ -512,6 +580,8 @@ class LauncherHandler(BaseHTTPRequestHandler):
             return self.server.state.info(_path(path))
         if self.route == "/api/games/fingerprint":
             return {"fingerprint": _fingerprint(_path(path))}
+        if self.route == "/api/spice2x/versions":
+            return _spice2x_versions()
         raise RequestError(404, "Unknown endpoint.")
 
     def _post(self) -> dict:

@@ -162,13 +162,13 @@ pre { font: 12px/1.65 ui-monospace, monospace; background: var(--field); white-s
 label { display: block; color: #f0e2e7; font-size: 13px; font-weight: 570 }
 #settings label small { display: block; font-size: 12.5px; line-height: 1.45; font-weight: 400; margin-top: 5px; text-wrap: pretty }
 #settings .checks small { margin-top: 2px }
-input:not([type=checkbox]), select {
+input:not([type=checkbox], [type=radio]), select {
   display: block; width: 100%; height: 40px; margin-top: 7px; background: var(--field);
   color: #f7f0f2; padding: 0 10px; font-size: 14px; font-weight: 430; border: 1px solid #443137;
 }
 input::placeholder { color: #a59098 }
-select, input[type=checkbox] { cursor: pointer }
-select:hover, input:not([type=checkbox]):hover { border-color: #80565f }
+select, input[type=checkbox], input[type=radio] { cursor: pointer }
+select:hover, input:not([type=checkbox], [type=radio]):hover { border-color: #80565f }
 select {
   appearance: none; padding-right: 28px;
   background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
@@ -178,7 +178,7 @@ select {
 }
 .checks label, #shortcuts label { display: flex; align-items: start; gap: 10px; cursor: pointer }
 #shortcuts label { align-items: center; font-weight: 440 }
-input[type=checkbox] { margin: 2px 0 0; width: 16px; height: 16px; accent-color: var(--primary); flex: none }
+input[type=checkbox], input[type=radio] { margin: 2px 0 0; width: 16px; height: 16px; accent-color: var(--primary); flex: none }
 #shortcuts input[type=checkbox] { margin: 0 }
 #advanced-settings { margin: 20px 0; padding: 16px 0; border-block: 1px solid var(--line) }
 #customized { margin-left: 6px; padding: 2px 7px; border-radius: 6px; font-size: 11px; background: #39292e; color: #e6d7dc }
@@ -213,6 +213,13 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
 #folder-status { font-size: 13px; margin: 14px 0; min-height: 2.9em; overflow-wrap: anywhere }
 #folder-status:empty, #folder-error:empty { display: none }
 #folder-error, #message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 15px 0 }
+#version-status { font-size: 13px; margin: 8px 0 14px }
+#version-list { display: grid; gap: 8px; margin-bottom: 18px }
+#version-list label { display: flex; align-items: start; gap: 11px; padding: 13px 15px; cursor: pointer;
+                      background: #2b2024; border: 1px solid #443137; border-radius: 9px }
+#version-list label:has(:checked) { background: #371a1f; border-color: #86444a }
+#version-list b { font-size: 14px; font-weight: 620 }
+#version-list small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 400; text-wrap: pretty }
 #dismiss { display: flex; margin-left: auto }
 #toast { pointer-events: none; position: fixed; bottom: 24px; right: 24px; max-width: min(420px, 88vw); overflow-wrap: anywhere;
          background: #352126; border: 1px solid #6b3b44; border-radius: 10px; padding: 14px 18px; box-shadow: 0 6px 28px #0007 }
@@ -497,6 +504,14 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
   <p class="warning" id="folder-error" role="alert"></p>
   <div class="spread"><button class="quiet" id="cancel">Cancel</button><button id="select" class="primary">Add This Folder</button></div>
 </dialog>
+<dialog id="versions" aria-labelledby="versions-title">
+  <h2 id="versions-title">Choose a spice2x version</h2>
+  <form id="version-form">
+    <p class="muted" id="version-status" role="status"></p>
+    <div id="version-list" role="radiogroup" aria-labelledby="versions-title"></div>
+    <div class="spread"><button type="button" class="quiet" id="version-cancel">Cancel</button><button id="version-install" class="primary">Install</button></div>
+  </form>
+</dialog>
 <dialog id="notice" aria-labelledby="notice-title">
   <h2 id="notice-title"></h2><p id="message"></p><button id="dismiss">Close</button>
 </dialog>
@@ -513,6 +528,8 @@ let dirty = false, saveTimer, statusTimer;
 const fingerprints = new Map();
 const running = new Set(), stopping = new Set(), reports = new Map(), exits = new Map();
 const fixes = {
+  "install-spice2x": {cap: "can_install_spice2x", progress: "Installing spice2x"},
+  "install-nvidia-stubs": {cap: "can_install_nvidia_stubs", progress: "Installing NVIDIA stubs"},
   "install-dxvk": {cap: "can_install_dxvk", progress: "Installing DXVK"},
   "install-directx": {cap: "can_install_directx", progress: "Installing DirectX June 2010"},
   "fix-card-reader": {cap: "can_fix_card_reader", progress: "Setting up your card reader"}
@@ -989,7 +1006,7 @@ async function browse(path, fromNativePicker = false) {
     } else if (folder.has_game_data) {
       status.className = "live";
       status.textContent = (folder.detected_title || "Game data") +
-        (folder.has_spice ? " found with spice2x." : " found.");
+        (folder.has_spice ? " found with spice2x." : " found. You can install spice2x after adding the game.");
     } else if (folder.has_spice) {
       status.className = "warning";
       status.textContent = "spice2x is here, but we couldn’t identify the game.";
@@ -1196,7 +1213,7 @@ $("settings").onkeydown = event => {
 document.addEventListener("keydown", event => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && selected) {
     event.preventDefault();
-    if (!document.querySelector("dialog[open]")) flushSettings();
+    if (!$("settings").inert && !document.querySelector("dialog[open]")) flushSettings();
   }
 });
 
@@ -1291,13 +1308,70 @@ onClick("diagnostics", async () => {
   if (result) await copyText(result.support_report, "Diagnostics copied.");
 });
 
+let versionRequest = 0;
+// Resolves to "stable" or "prerelease", or to null when cancelled.
+function chooseVersion() {
+  const dialog = $("versions");
+  const request = ++versionRequest;
+  const replacing = selected.has_spice_exe;
+  $("version-list").replaceChildren();
+  $("version-status").textContent = "Looking for versions…";
+  $("version-install").disabled = true;
+  dialog.returnValue = "";
+  dialog.showModal();
+  return new Promise((resolve, reject) => {
+    let failure;
+    dialog.onclose = () => failure ? reject(failure) : resolve(dialog.returnValue || null);
+    $("version-form").onsubmit = event => {
+      event.preventDefault();
+      dialog.close(new FormData(event.target).get("channel"));
+    };
+    api("spice2x/versions").then(({versions, minimum}) => {
+      if (!dialog.open || request !== versionRequest) return;
+      $("version-status").textContent = replacing
+        ? "This replaces spice2x in the game folder and keeps your settings." : "This adds spice2x to the game folder.";
+      for (const [index, version] of versions.entries()) {
+        const label = document.createElement("label");
+        const input = document.createElement("input");
+        input.type = "radio";
+        input.name = "channel";
+        input.value = version.channel;
+        input.checked = index === 0;
+        const text = document.createElement("span");
+        const title = document.createElement("b");
+        title.textContent = (version.channel === "stable" ? "Stable" : "Pre-release") + " · " + version.tag;
+        const detail = document.createElement("small");
+        if (!version.supports_wine) {
+          detail.className = "warning";
+          detail.textContent = "Can crash on Linux when a card reader is on. Fixed in " + minimum + ".";
+        } else detail.textContent = version.channel === "stable" ? "The regular release." :
+          "Newer, but less tested.";
+        text.append(title, detail);
+        label.append(input, text);
+        $("version-list").append(label);
+      }
+      $("version-install").disabled = false;
+      $("version-list").querySelector("input").focus();
+    }).catch(error => {
+      if (!dialog.open || request !== versionRequest) return;
+      failure = error;
+      dialog.close();
+    });
+  });
+}
+$("version-cancel").onclick = () => $("versions").close();
+
 async function runFixes(actions) {
   const game = selected;
   if (actions.includes("fix-card-reader") &&
       !confirm("Update the system’s card reader settings? You may need administrator permission.")) return;
   if (!await flushSettings()) return;
+  const channel = actions.includes("install-spice2x") ? await chooseVersion() : undefined;
+  if (channel === null) return;
   let sharedChanged = false;
   let message;
+  // This can update the saved game configuration.
+  if (actions.includes("install-spice2x")) $("settings").inert = true;
   try {
     for (const [index, action] of actions.entries()) {
       const step = actions.length > 1 ? " (" + (index + 1) + "/" + actions.length + ")" : "";
@@ -1306,15 +1380,27 @@ async function runFixes(actions) {
         showHealth();
         updateStatus();
       }
-      const result = await api("actions/" + action, {path: game.path});
+      const result = await api("actions/" + action, {path: game.path, channel});
       if (!result.ok) throw new Error(result.message);
-      sharedChanged = true;
+      if (result.game) {
+        Object.assign(game, result.game);
+        invalidateHealth(game.path);
+        if (result.stubs_installed) sharedChanged = true;
+        if (game === selected) {
+          showTitle(game);
+          showSettings(game);
+        }
+        renderLibrary();
+      } else {
+        sharedChanged = true;
+      }
       message = result.message;
     }
     toast(actions.length > 1 ? "Recommended runtime installed." : message);
   } finally {
     // Earlier installs may have succeeded even if a later one failed.
     if (sharedChanged) for (const path of reports.keys()) invalidateHealth(path);
+    $("settings").inert = false;
     fixProgress = "";
     refreshHealth();
   }
