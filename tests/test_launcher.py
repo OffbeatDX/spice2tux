@@ -204,6 +204,29 @@ class LauncherTests(unittest.TestCase):
             )
             self.assertIn("dsdmo=b", env_builtin["WINEDLLOVERRIDES"])
 
+    def test_generic_ldj_still_gets_stubs_recorder_and_wma_hook(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rt = root / "rt"
+            (rt / "stubs64").mkdir(parents=True)
+            (rt / "plugins/record").mkdir(parents=True)
+            (rt / "plugins/record/nvEncodeAPI64.dll").write_bytes(b"MZ")
+            info = game.GameInfo("LDJ", "D", None, root / "m", {}, "")
+            env = cli.build_environment(
+                {}, root / "pfx", root / "logs", rt, info,
+                linked_dlls=[], software_recorder=True,
+                synced_120hz=False, host_rotated=False,
+            )
+            self.assertIn("stubs64", env["WINEPATH"])
+            self.assertIn("record", env["WINEPATH"])
+            self.assertEqual(env.get("SPICE_IIDX_RECORD"), "1")
+            args = cli.build_spice_args([], info, {}, inject_wma_hook=True)
+            self.assertIn("-k", args)
+            self.assertIn("SpiceWMA.dll", args)
+            cfg_info = game.GameInfo("LDJ", "D", None, root / "m", {"cfg": ""}, "")
+            cfg_args = cli.build_spice_args(["-cfg"], cfg_info, {}, inject_wma_hook=True)
+            self.assertNotIn("-k", cfg_args)
+
 
 if __name__ == "__main__":
     unittest.main()
