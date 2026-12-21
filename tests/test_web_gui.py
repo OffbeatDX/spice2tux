@@ -17,7 +17,7 @@ from unittest import mock
 from urllib.parse import urlencode
 
 from spice2tux import __main__ as cli
-from spice2tux import config, display, web_gui
+from spice2tux import config, display, shortcuts, web_gui
 
 
 class IsolatedLibrary(unittest.TestCase):
@@ -333,7 +333,7 @@ class ServerTests(IsolatedLibrary):
               mock.patch.object(web_gui, "shortcuts", mock.Mock()) as shortcuts,
               mock.patch.object(web_gui.pcsc, "inspect") as inspect):
             diagnostics.apply_card_reader_fix.return_value = (True, "Fixed.")
-            shortcuts.create_desktop_shortcut.return_value = self.root / "game.desktop"
+            shortcuts.is_steam_running.return_value = False
             self.assertEqual(self.request("/api/state")["capabilities"], dict.fromkeys(caps, True))
             for action in actions:
                 data = {"path": self.path, "desktop_copy": True}
@@ -343,9 +343,40 @@ class ServerTests(IsolatedLibrary):
             diagnostics.apply_card_reader_fix.assert_called_once_with(inspect.return_value)
             shortcuts.create_desktop_shortcut.assert_called_once_with(
                 self.game, "My Cabinet", web_gui.LAUNCHER_BIN, desktop_copy=True)
-            shortcuts.add_to_steam.assert_called_once_with(self.game, "My Cabinet", web_gui.LAUNCHER_BIN)
+            shortcuts.is_steam_running.assert_called_once_with()
+            shortcuts.add_to_steam.assert_called_once_with(
+                self.game, "My Cabinet", web_gui.LAUNCHER_BIN, check_running=False)
             runtime.install_dxvk.side_effect = RuntimeError("Download failed")
             self.assertIn("Download failed", self.request("/api/actions/install-dxvk", {}, status=500)["error"])
+
+    def test_shortcut_destinations_and_messages(self):
+        self.post_game("add")
+        route = "/api/actions/create-shortcut"
+        desktop = self.root / "Desktop"
+        menu_only = {"ok": True, "message": "Shortcut added to your Applications menu."}
+        with mock.patch.object(web_gui, "shortcuts", shortcuts):
+            self.request(route, {"path": self.path, "desktop_copy": "false"}, status=400)
+            self.assertEqual(self.request(route, {"path": self.path, "desktop_copy": True}), menu_only)
+            self.assertFalse(desktop.exists())
+            entry, = (self.root / "data/applications").glob("*.desktop")
+            desktop.mkdir()
+            self.assertEqual(self.request(route, {"path": self.path, "desktop_copy": False}), menu_only)
+            self.assertEqual(self.request(route, {"path": self.path}), menu_only)
+            self.assertEqual(list(desktop.iterdir()), [])
+            result = self.request(route, {"path": self.path, "desktop_copy": True})
+            self.assertEqual(result, {"ok": True, "message": "Shortcut added to your Applications menu and Desktop."})
+            self.assertEqual((desktop / entry.name).read_bytes(), entry.read_bytes())
+        self.assertEqual(list(self.game.iterdir()), [])
+
+    def test_running_steam_returns_notice_without_writing(self):
+        self.post_game("add")
+        with (mock.patch.object(web_gui, "shortcuts", shortcuts),
+              mock.patch.object(shortcuts, "is_steam_running", return_value=True),
+              mock.patch.object(shortcuts, "add_to_steam") as add):
+            result = self.request("/api/actions/add-to-steam", {"path": self.path})
+            self.assertEqual(result, {"ok": False, "message": shortcuts.STEAM_RUNNING_MESSAGE})
+            add.assert_not_called()
+        self.assertEqual(list(self.game.iterdir()), [])
 
     def test_shutdown(self):
         self.assertTrue(self.request("/api/shutdown", {})["ok"])

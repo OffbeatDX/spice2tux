@@ -203,9 +203,13 @@ def _action(action: str, data: dict) -> dict:
             copy = data.get("desktop_copy", False)
             if not isinstance(copy, bool):
                 raise ValueError("Invalid desktop copy option.")
-            path = shortcuts.create_desktop_shortcut(folder, entry.name, LAUNCHER_BIN, desktop_copy=copy)
-            return {"ok": True, "message": f"Created shortcut at {path}"}
-        shortcuts.add_to_steam(folder, entry.name, LAUNCHER_BIN)
+            shortcuts.create_desktop_shortcut(folder, entry.name, LAUNCHER_BIN, desktop_copy=copy)
+            if copy and (Path.home() / "Desktop").is_dir():
+                return {"ok": True, "message": "Shortcut added to your Applications menu and Desktop."}
+            return {"ok": True, "message": "Shortcut added to your Applications menu."}
+        if shortcuts.is_steam_running():
+            return {"ok": False, "message": shortcuts.STEAM_RUNNING_MESSAGE}
+        shortcuts.add_to_steam(folder, entry.name, LAUNCHER_BIN, check_running=False)
         return {"ok": True, "message": "Shortcut saved. Start Steam to see it in your library."}
     raise RequestError(404, "Unknown action.")
 

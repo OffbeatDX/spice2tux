@@ -117,7 +117,7 @@ select {
 }
 .checks { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; padding: 20px 0; margin-bottom: 18px;
           border-block: 1px solid var(--line) }
-.checks label { display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 440 }
+.checks label, #shortcuts label { display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 440 }
 input[type=checkbox] { margin: 0; width: 16px; height: 16px; accent-color: var(--primary); flex: none }
 #flags { font-family: ui-monospace, monospace; font-size: 13px }
 .chips { margin: 10px 0 20px; font-size: 12px; gap: 7px }
@@ -126,7 +126,7 @@ input[type=checkbox] { margin: 0; width: 16px; height: 16px; accent-color: var(-
 #logs summary::-webkit-details-marker { display: none }
 .chevron { margin-left: auto }
 #logs[open] .chevron { transform: rotate(180deg) }
-#logs .row, #shortcuts .row { margin-top: 15px }
+#logs .row, #shortcuts .row, #shortcuts label { margin-top: 15px }
 #shortcuts p { margin-top: 8px; font-size: 13px }
 dialog { background: var(--card); border: 1px solid #4d353c; border-radius: 16px; padding: 23px;
          color: inherit; width: min(600px, 95vw); box-shadow: 0 20px 70px #000a }
@@ -309,9 +309,10 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
     </form>
     <section class="card" id="shortcuts" data-cap="can_shortcuts" hidden>
       <h2><svg viewBox="0 0 24 24"><path d="M13 4h7v7m0-7L10 14m-1-9H4v15h15v-5"/></svg>Shortcuts</h2>
-      <p class="muted">Launch directly from the desktop or Steam. Close Steam before adding a game.</p>
+      <p class="muted">Create an Applications menu launcher or add this game as a non-Steam game (close Steam first).</p>
+      <label><input type="checkbox" id="desktop-copy" checked>Also place a shortcut on my Desktop</label>
       <div class="row">
-        <button data-action="create-shortcut">Create Desktop Shortcut</button>
+        <button data-action="create-shortcut">Add to Applications Menu</button>
         <button data-action="add-to-steam">Add to Steam</button>
       </div>
     </section>
@@ -653,7 +654,9 @@ for (const button of document.querySelectorAll("[data-action]")) {
     const text = button.textContent;
     button.textContent = "Working…";
     try {
-      const result = await api("actions/" + action, {path: selected.path, desktop_copy: true});
+      const data = {path: selected.path};
+      if (action === "create-shortcut") data.desktop_copy = $("desktop-copy").checked;
+      const result = await api("actions/" + action, data);
       if (!result.ok) notice(text, result.message);
       else {
         toast(result.message);
