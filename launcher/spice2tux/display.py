@@ -306,12 +306,8 @@ def requested_orientation(options: dict[str, str]) -> str | None:
     return "0" if "adjustorientation" in options else None
 
 
-def _near_120(hz: float) -> bool:
-    return abs(hz - 120.0) < 0.5
-
-
-def is_refresh_120(mon: Monitor | None) -> bool:
-    return mon is not None and _near_120(mon.refresh_hz)
+def _near(rate: float, hz: int) -> bool:
+    return abs(rate - hz) < 0.5
 
 
 def _kde_output(name: str):
@@ -391,7 +387,7 @@ class _Change(NamedTuple):
     apply: Callable
 
 
-def _kde_change(name: str, orient_code: str | None) -> _Change:
+def _kde_change(name: str, orient_code: str | None, hz: int) -> _Change:
     if orient_code is not None:
         before = _kde_layout()
         after = compute_rotated_layout(before, name, KSCREEN_ROTATION[orient_code])
@@ -403,9 +399,9 @@ def _kde_change(name: str, orient_code: str | None) -> _Change:
     old = output["currentModeId"]
     current = next(m for m in output["modes"] if m["id"] == old)
     target = next((m["id"] for m in (current, *output["modes"])
-                   if m["size"] == current["size"] and _near_120(m["refreshRate"])), None)
+                   if m["size"] == current["size"] and _near(m["refreshRate"], hz)), None)
     if target is None:
-        raise ValueError("no 120 Hz mode at the current resolution")
+        raise ValueError(f"no {hz} Hz mode at the current resolution")
     return _Change(old, target, lambda: _kde_output(name)["currentModeId"],
                    lambda previous, mode: _kde_set_mode(name, mode))
 
@@ -451,13 +447,13 @@ def _set_output(tool: str, name: str, old: _Output, new: _Output) -> None:
     sp.run(args, check=True, timeout=8, stdout=sp.DEVNULL)
 
 
-def _change_for(monitors: dict[str, Monitor], orient_code: str | None) -> _Change:
+def _change_for(monitors: dict[str, Monitor], orient_code: str | None, hz: int = 120) -> _Change:
     name = next(iter(monitors))
     # Utilities may be installed for another session. Probe before choosing
     # a backend, but never retry a failed write through a second utility.
     if shutil.which("kscreen-doctor"):
         try:
-            return _kde_change(name, orient_code)
+            return _kde_change(name, orient_code, hz)
         except (OSError, sp.SubprocessError, json.JSONDecodeError, KeyError, StopIteration):
             pass
 
@@ -480,12 +476,12 @@ def _change_for(monitors: dict[str, Monitor], orient_code: str | None) -> _Chang
         raise ValueError("no supported display controller")
 
     if orient_code is None:
-        hz = next((rate for rate in (before.hz, *before.rates) if _near_120(rate)), None)
-        if hz is None:
-            raise ValueError("no 120 Hz mode at the current resolution")
+        rate = next((rate for rate in (before.hz, *before.rates) if _near(rate, hz)), None)
+        if rate is None:
+            raise ValueError(f"no {hz} Hz mode at the current resolution")
         if before.hz <= 0:
             raise ValueError("unknown original refresh rate")
-        after = replace(before, hz=hz)
+        after = replace(before, hz=rate)
     else:
         target = (XRANDR_ROTATION if tool == "xrandr" else _WAYLAND_ROTATION)[orient_code]
         swaps = (before.transform in _PORTRAIT) != (target in _PORTRAIT)
@@ -509,7 +505,7 @@ def _set_and_verify(change: _Change, old, new):
         if now == new:
             return now
         if (isinstance(new, _Output) and abs(now.hz - new.hz) < 0.01
-                and _near_120(now.hz) == _near_120(new.hz) and replace(now, hz=new.hz) == new):
+                and all(_near(now.hz, hz) == _near(new.hz, hz) for hz in (60, 120)) and replace(now, hz=new.hz) == new):
             return now
     raise RuntimeError("display did not apply the requested settings")
 
@@ -553,21 +549,21 @@ def _temporary_change(change: _Change, log):
 
 
 @contextlib.contextmanager
-def temporary_refresh_120(monitors: dict[str, Monitor], request_switch: bool, log=None):
-    """Yield whether the primary display is running at ~120 Hz."""
+def temporary_refresh(monitors: dict[str, Monitor], request_switch: bool, log=None, hz: int = 120):
+    """Yield whether the primary display is running at about the given rate."""
     name = next(iter(monitors), None)
-    synced = is_refresh_120(monitors.get(name))
+    synced = name is not None and _near(monitors[name].refresh_hz, hz)
     with contextlib.ExitStack() as stack:
         if request_switch and name and not synced:
             try:
-                change = _change_for(monitors, None)
+                change = _change_for(monitors, None, hz)
                 if change.before != change.after:
                     stack.enter_context(_temporary_change(change, log))
                     if log is not None:
-                        print(f"Refresh rate: {name} -> 120 Hz", file=log, flush=True)
+                        print(f"Refresh rate: {name} -> {hz} Hz", file=log, flush=True)
                 synced = True
             except _DISPLAY_ERRORS as err:
-                print(f"Could not switch {name} to 120 Hz ({err}). Keeping desktop mode.",
+                print(f"Could not switch {name} to {hz} Hz ({err}). Keeping desktop mode.",
                       file=log or sys.stderr, flush=True)
         yield synced
 
@@ -607,7 +603,7 @@ def temporary_orientation(monitors: dict[str, Monitor], orient_code: str, refres
         yield current, handled
 
 
-def dxvk_config(synced_120hz: bool) -> str:
-    if synced_120hz:
+def dxvk_config(synced: bool, hz: int = 120) -> str:
+    if synced:
         return "d3d9.maxFrameLatency = 1"
-    return "d3d9.maxFrameRate = 120; d3d9.presentInterval = 0; d3d9.maxFrameLatency = 1"
+    return f"d3d9.maxFrameRate = {hz}; d3d9.presentInterval = 0; d3d9.maxFrameLatency = 1"

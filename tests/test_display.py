@@ -208,7 +208,7 @@ class DisplayTests(unittest.TestCase):
         for tool, (state, switch, restore) in REFRESH.items():
             with self.subTest(tool=tool):
                 self.desktop(tool, state(), state(119.88))
-                with display.temporary_refresh_120(LANDSCAPE, True, self.log) as synced:
+                with display.temporary_refresh(LANDSCAPE, True, self.log) as synced:
                     self.assertTrue(synced)
                     self.assertEqual(self.writes(), [switch])
                 self.assertEqual(self.writes(), [switch, restore])
@@ -218,15 +218,15 @@ class DisplayTests(unittest.TestCase):
             for raw, expected in ((state(119.88), True), (state(target=119.50), False)):
                 with self.subTest(tool=tool, expected=expected):
                     self.desktop(tool, raw)
-                    with display.temporary_refresh_120(LANDSCAPE, True, self.log) as synced:
+                    with display.temporary_refresh(LANDSCAPE, True, self.log) as synced:
                         self.assertEqual(synced, expected)
                     self.run.assert_not_called()
 
     def test_refresh_no_request_or_already_synced_does_not_write(self):
         self.desktop("wlr-randr", wlr())
-        with display.temporary_refresh_120(LANDSCAPE, False, self.log) as synced:
+        with display.temporary_refresh(LANDSCAPE, False, self.log) as synced:
             self.assertFalse(synced)
-        with display.temporary_refresh_120({"DP-1": LANDSCAPE["DP-1"]._replace(refresh_hz=120)}, True) as synced:
+        with display.temporary_refresh({"DP-1": LANDSCAPE["DP-1"]._replace(refresh_hz=120)}, True) as synced:
             self.assertTrue(synced)
         self.run.assert_not_called()
 
@@ -237,7 +237,7 @@ class DisplayTests(unittest.TestCase):
                     self.desktop(tool, state())
                     if failure:
                         self.run.side_effect = subprocess.CalledProcessError(1, tool)
-                    with display.temporary_refresh_120(LANDSCAPE, True, self.log) as synced:
+                    with display.temporary_refresh(LANDSCAPE, True, self.log) as synced:
                         self.assertFalse(synced)
                     self.assertIn("120 Hz", self.log.getvalue())
 
@@ -245,7 +245,7 @@ class DisplayTests(unittest.TestCase):
         for tool, (state, switch, _) in REFRESH.items():
             with self.subTest(tool=tool):
                 self.desktop(tool, state(), state(119.88))
-                with display.temporary_refresh_120(LANDSCAPE, True, self.log) as synced:
+                with display.temporary_refresh(LANDSCAPE, True, self.log) as synced:
                     self.assertTrue(synced)
                     self.query.return_value = state(144) if tool != "kscreen-doctor" else kde()
                 self.assertEqual(self.writes(), [switch])
@@ -306,7 +306,7 @@ class DisplayTests(unittest.TestCase):
         os.environ["WAYLAND_DISPLAY"] = "wayland-0"
         with self.rotate() as result:
             self.assertEqual(result, (LANDSCAPE, False))
-        with display.temporary_refresh_120(LANDSCAPE, True, self.log) as synced:
+        with display.temporary_refresh(LANDSCAPE, True, self.log) as synced:
             self.assertFalse(synced)
         self.run.assert_not_called()
 
@@ -325,7 +325,7 @@ class DisplayTests(unittest.TestCase):
         self.desktop("hyprctl", hypr(), hypr(transform=1), hypr(119.883, 1), hypr(transform=1))
         with self.rotate() as (monitors, handled):
             self.assertTrue(handled)
-            with display.temporary_refresh_120(monitors, True, self.log) as synced:
+            with display.temporary_refresh(monitors, True, self.log) as synced:
                 self.assertTrue(synced)
         self.assertEqual([args[-1] for args in self.writes()], [
             "DP-1,1920x1080@59.94,0x0,1.0,transform,1",
@@ -430,7 +430,7 @@ class DisplayTests(unittest.TestCase):
             return json.dumps([dict(output, x=-720, y=12, scale=1.5)])
 
         self.desktop("hyprctl", custom(59.94), custom(119.88))
-        with display.temporary_refresh_120(PORTRAIT, True, self.log) as synced:
+        with display.temporary_refresh(PORTRAIT, True, self.log) as synced:
             self.assertTrue(synced)
         self.assertEqual([cmd[-1] for cmd in self.writes()], [
             "DP-1,1920x1080@119.88,-720x12,1.5,transform,3",
@@ -440,7 +440,7 @@ class DisplayTests(unittest.TestCase):
     def test_x11_rotated_refresh_uses_unrotated_mode(self):
         self.desktop("xrandr", xrandr(transform="left"), xrandr(119.88, "left"))
         with self.assertRaisesRegex(ValueError, "game failed"):
-            with display.temporary_refresh_120(PORTRAIT, True, self.log) as synced:
+            with display.temporary_refresh(PORTRAIT, True, self.log) as synced:
                 self.assertTrue(synced)
                 raise ValueError("game failed")
         self.assertEqual(self.writes(), list(REFRESH["xrandr"][1:]))

@@ -32,8 +32,8 @@ Linux options:
   --pw-quantum N          PipeWire quantum request (16, 32, 64, 128, 256, 512, 1024)
   --asio-buffer N         ASIO callback block size (32, 64, 128, 256, 512, 1024)
   --panel OUTPUT          XRandR output name for secondary touch panel
-  --refresh-120           Switch primary monitor to 120 Hz on KDE during play (default for 120 Hz games)
-  --keep-refresh          Keep the desktop refresh rate instead of switching to 120 Hz
+  --refresh-120           Match the primary monitor to the game (120 Hz, or 60 Hz for IIDX without TDJ) during play
+  --keep-refresh          Keep the desktop refresh rate during play
   --dx-redist DIR         Local directory containing DirectX June 2010 x64 .cab files
   --install-dxvk          Download the latest DXVK x64 d3d9.dll into the runtime and exit
   --install-directx       Download and verify DirectX June 2010 x64 libraries and exit
@@ -230,7 +230,8 @@ def build_spice_args(
             if panel and (panel == main_name or panel not in monitors):
                 raise ValueError(f"Unknown secondary display: {panel}")
             sub_name = panel or next((m for m in monitors if m != main_name), None)
-            if sub_name:
+            # IIDX only has a second window in TDJ mode.
+            if sub_name and (info.profile != "LDJ" or info.is_tdj):
                 sub = monitors[sub_name]
                 prefix = {"LDJ": "iidx", "KFC": "sdvx", "M39": "popn"}[info.profile]
                 add(prefix + "wsubsize", f"{sub.width},{sub.height}")
@@ -296,7 +297,7 @@ def build_environment(
     *,
     linked_dlls: list[str],
     software_recorder: bool,
-    synced_120hz: bool,
+    synced_refresh: bool,
     host_rotated: bool,
     asio_ring_path: str | None = None,
 ) -> dict[str, str]:
@@ -357,7 +358,7 @@ def build_environment(
         env.pop("SPICE2X_HOST_ORIENTATION", None)
 
     if info.profile and "cfg" not in info.options:
-        env.setdefault("DXVK_CONFIG", display.dxvk_config(synced_120hz))
+        env.setdefault("DXVK_CONFIG", display.dxvk_config(synced_refresh, info.refresh_hz))
 
     if opts.get("fps"):
         env["DXVK_HUD"] = "fps"
@@ -436,9 +437,6 @@ def check_setup(
     ]
     errors: list[str] = []
     notes: list[str] = []
-    if profile_note := diagnostics.profile_hint(info):
-        notes.append(profile_note)
-
     if not (game_dir / exe_name).is_file():
         errors.append(f"Missing {exe_name} in {game_dir}. Download stock upstream spice2x into the game folder.")
 
@@ -740,11 +738,11 @@ def run(opts: dict, spice_args: list[str]) -> int:
                     display.temporary_orientation(monitors, orient, display.list_monitors, log)
                 )
 
-        request_120 = windowed and not opts.get("keep-refresh")
-        synced_120 = stack.enter_context(
-            display.temporary_refresh_120(monitors, request_120, log=log)
+        request_refresh = windowed and not opts.get("keep-refresh")
+        synced_refresh = stack.enter_context(
+            display.temporary_refresh(monitors, request_refresh, log=log, hz=info.refresh_hz)
         )
-        if request_120:
+        if request_refresh:
             monitors = display.list_monitors() or monitors
 
         gpu_profile = resolve_gpu_profile(opts, state_dir)
@@ -811,7 +809,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             opts, prefix, log_dir, runtime, info,
             linked_dlls=linked,
             software_recorder=software_recorder,
-            synced_120hz=synced_120,
+            synced_refresh=synced_refresh,
             host_rotated=host_rotated,
             asio_ring_path=asio_ring_path,
         )

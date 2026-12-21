@@ -130,14 +130,6 @@ def check_gstreamer_h264() -> tuple[bool, list[str]]:
     return not missing, missing
 
 
-def profile_hint(info: game.GameInfo) -> str | None:
-    if (info.model == "LDJ" and info.profile is None
-            and info.options.keys().isdisjoint({"iidxtdj", "iidxtdjw"})):
-        return ("For automatic PipeWire ASIO, WMA keysounds and 120 Hz sync in beatmania IIDX, "
-                "pass -iidxtdj or enable TDJ mode in spicecfg.")
-    return None
-
-
 def card_reader_fix_commands(sc: pcsc.PcscStatus) -> list[str]:
     """Build a root script from fixed commands only, never from device names or paths."""
     commands = []

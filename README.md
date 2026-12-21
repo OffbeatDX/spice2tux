@@ -70,7 +70,7 @@ These are `spice2tux`'s own Linux options (any standard spice2x flags like `-sca
 - `--audio-preset low|balanced|safe` — Choose PipeWire/ASIO buffer presets (`32f`, `64f`, `128f`).
 - `--gpu-profile standard|peak|auto` — Hold stable AMDGPU clocks during play.
 - `--software-recorder` — Enable the standalone x264/FFmpeg software NVENC shim for IIDX recording on non-NVIDIA GPUs.
-- `--keep-refresh` — Stay on your desktop refresh rate instead of temporarily switching to 120 Hz.
+- `--keep-refresh` — Stay on your desktop refresh rate instead of temporarily switching to 120 Hz (60 Hz for IIDX without TDJ mode).
 - `--audio auto|pipewire|wineasio|wasapi` — Override the audio backend (default `auto` uses the built-in PipeWire ASIO bridge).
 - `--wine-effects` / `--wine-keysounds` — Fall back to Wine's built-in `dsdmo.dll` or WMA decoder.
 - `--fps` — Show the DXVK FPS overlay.

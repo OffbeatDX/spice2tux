@@ -140,7 +140,7 @@ def read_identity(game_dir: Path, prefix: Path, override: str | None) -> tuple[s
 
 
 def detect_profile(game_dir: Path, modules_dir: Path, model: str, spec: str, options: dict[str, str]) -> str | None:
-    if model == "LDJ" and ("iidxtdj" in options or "iidxtdjw" in options):
+    if model == "LDJ":
         if any((base / "libaio.dll").is_file() for base in (modules_dir, game_dir)):
             return "LDJ"
     if model == "M39" and spec == "D" and (modules_dir / "libaio-iob2_video.dll").is_file():
@@ -157,6 +157,15 @@ class GameInfo(NamedTuple):
     modules_dir: Path
     options: dict[str, str]
     ea3_service_url: str
+
+    @property
+    def is_tdj(self) -> bool:
+        return self.model == "LDJ" and not self.options.keys().isdisjoint({"iidxtdj", "iidxtdjw"})
+
+    @property
+    def refresh_hz(self) -> int:
+        """IIDX runs at 60 Hz unless it's in TDJ (Lightning) mode."""
+        return 60 if self.model == "LDJ" and not self.is_tdj else 120
 
     @property
     def display_name(self) -> str:

@@ -21,7 +21,7 @@ class LauncherTests(unittest.TestCase):
             def environment():
                 return cli.build_environment(
                     {}, root / "pfx", root / "logs", runtime, info,
-                    linked_dlls=[], software_recorder=False, synced_120hz=False, host_rotated=False,
+                    linked_dlls=[], software_recorder=False, synced_refresh=False, host_rotated=False,
                 )
 
             with mock.patch.object(config, "install_root", return_value=root / "src"):
@@ -125,7 +125,7 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("DP-1", monitors)
         self.assertAlmostEqual(monitors["DP-1"].refresh_hz, 119.98)
         with mock.patch("shutil.which", return_value=None):
-            with display.temporary_refresh_120(monitors, request_switch=False) as synced:
+            with display.temporary_refresh(monitors, request_switch=False) as synced:
                 self.assertTrue(synced)
         self.assertEqual(display.dxvk_config(True), "d3d9.maxFrameLatency = 1")
 
@@ -217,6 +217,24 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("-runas", args)
         self.assertIn("user", args)
 
+    def test_iidx_without_tdj_gets_window_and_bridge_at_60_hz(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertIsNone(game.detect_profile(root, root, "LDJ", "A", {}))
+            (root / "libaio.dll").touch()
+            monitors = {"A": display.Monitor(1920, 1080, 0, 0, 165.0), "B": display.Monitor(1280, 720, 1920, 0, 60.0)}
+            for options, hz in (({}, 60), ({"iidxtdj": ""}, 120), ({"iidxtdjw": ""}, 120)):
+                with self.subTest(options=options):
+                    profile = game.detect_profile(root, root, "LDJ", "A", options)
+                    info = game.GameInfo("LDJ", "A", profile, root, options, "")
+                    self.assertEqual((profile, info.refresh_hz), ("LDJ", hz))
+                    args = cli.build_spice_args([], info, monitors, asio_driver="Spice2x PipeWire")
+                    self.assertIn("-w", args)
+                    self.assertIn("-iidxasio", args)
+                    self.assertEqual("-iidxwsubsize" in args, hz == 120)
+            self.assertIn("maxFrameRate = 60;", display.dxvk_config(False, 60))
+            self.assertEqual(game.GameInfo("KFC", "G", "KFC", root, {}, "").refresh_hz, 120)
+
     def test_respects_explicit_runas_flag(self):
         info = game.GameInfo("M39", "D", "M39", Path("/tmp/m"), {"runas": "admin"}, "")
         args = cli.build_spice_args(["-runas", "admin"], info, {})
@@ -253,13 +271,13 @@ class LauncherTests(unittest.TestCase):
             env_default = cli.build_environment(
                 {}, root / "pfx", root / "logs", root / "rt", info,
                 linked_dlls=["d3d9", "dsdmo"], software_recorder=False,
-                synced_120hz=True, host_rotated=False,
+                synced_refresh=True, host_rotated=False,
             )
             self.assertIn("dsdmo=n,b", env_default["WINEDLLOVERRIDES"])
             env_builtin = cli.build_environment(
                 {"wine-effects": True}, root / "pfx", root / "logs", root / "rt", info,
                 linked_dlls=["d3d9"], software_recorder=False,
-                synced_120hz=True, host_rotated=False,
+                synced_refresh=True, host_rotated=False,
             )
             self.assertIn("dsdmo=b", env_builtin["WINEDLLOVERRIDES"])
 
@@ -274,7 +292,7 @@ class LauncherTests(unittest.TestCase):
             env = cli.build_environment(
                 {}, root / "pfx", root / "logs", rt, info,
                 linked_dlls=[], software_recorder=True,
-                synced_120hz=False, host_rotated=False,
+                synced_refresh=False, host_rotated=False,
             )
             self.assertIn("stubs64", env["WINEPATH"])
             self.assertIn("record", env["WINEPATH"])
@@ -323,7 +341,7 @@ class LauncherTests(unittest.TestCase):
                 env = cli.build_environment(
                     {}, root / "pfx", root / "logs", user_rt, info,
                     linked_dlls=["dsdmo"], software_recorder=True,
-                    synced_120hz=False, host_rotated=False,
+                    synced_refresh=False, host_rotated=False,
                 )
                 self.assertEqual(env.get("SPICE_IIDX_RECORD"), "1")
                 self.assertIn(cli._wine_path(bundled_rt / "plugins"), env["WINEPATH"])

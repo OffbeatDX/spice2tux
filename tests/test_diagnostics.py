@@ -102,15 +102,6 @@ class ProbeTests(unittest.TestCase):
         ):
             self.assertFalse(diagnostics.check_gstreamer_h264()[0])
 
-    def test_iidx_generic_profile_hint(self):
-        info = game.GameInfo("LDJ", "A", None, Path("modules"), {}, "")
-        hint = diagnostics.profile_hint(info)
-        for text in ("beatmania IIDX", "-iidxtdj", "spicecfg", "PipeWire ASIO", "WMA keysounds", "120 Hz"):
-            self.assertIn(text, hint)
-        for change in ({"model": "KFC"}, {"profile": "LDJ"},
-                       {"options": {"iidxtdj": ""}}, {"options": {"iidxtdjw": ""}}):
-            self.assertIsNone(diagnostics.profile_hint(info._replace(**change)))
-
 
 class CardReaderTests(unittest.TestCase):
     healthy = pcsc.PcscStatus(Path("/run/pcscd/pcscd.comm"), True, [], False)
@@ -298,7 +289,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.info = self.info._replace(profile=None, options={})
         report, ok = self.check_setup({}, tools=("wine",), video=(False, ["h264parse"]))
         self.assertTrue(ok)
-        for text in ("-iidxtdj", "Wine 10.1", "--wine PATH", "h264parse"):
+        for text in ("Wine 10.1", "--wine PATH", "h264parse"):
             self.assertIn(text, report)
         self.assertNotIn("cabextract", report)
 
