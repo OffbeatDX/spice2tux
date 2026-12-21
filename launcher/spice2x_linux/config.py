@@ -1,9 +1,12 @@
-"""Per-game state paths and persistent audio buffer preferences."""
-from dataclasses import dataclass
+"""Linux-only per-game state, preferences, and saved game library."""
+from dataclasses import asdict, dataclass, field
 import hashlib
+import json
 import os
 from pathlib import Path
 import tempfile
+
+from .game import GAMES
 
 ASIO_SIZES = ("32", "64", "128", "256", "512", "1024")
 PW_SIZES = ("16", *ASIO_SIZES)
@@ -15,6 +18,17 @@ ASIO_DEFAULTS = {
     "LDJ": "32",
     "KFC": "64",
     "M39": "64",
+}
+AUDIO_PRESETS = {
+    "low": ("32", "32"),
+    "balanced": ("64", "64"),
+    "safe": ("128", "128"),
+}
+_CHOICES = {
+    "audio": ("auto", "pipewire", "wineasio", "wasapi"),
+    "audio_preset": ("", *AUDIO_PRESETS),
+    "gpu_profile": ("auto", "standard", "peak"),
+    "controller_mode": ("", "raw", "mapped"),
 }
 
 
@@ -33,6 +47,152 @@ def game_state_dir(game_dir: Path) -> Path:
     resolved = game_dir.resolve()
     digest = hashlib.sha256(os.fsencode(resolved)).hexdigest()[:16]
     return data_root() / "games" / digest
+
+
+def _read_json(path: Path) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _valid_string(value: object) -> bool:
+    return isinstance(value, str) and "\x00" not in value
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            f.write(text)
+            f.flush()
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+@dataclass
+class GameConfig:
+    audio: str = "auto"
+    audio_preset: str = ""
+    gpu_profile: str = "auto"
+    keep_refresh: bool = False
+    software_recorder: bool = False
+    fps: bool = False
+    guest: bool = False
+    panel: str = ""
+    controller_mode: str = ""
+    wine: str = ""
+    wine_effects: bool = False
+    wine_keysounds: bool = False
+    exe: str = ""
+    extra_spice_args: list[str] = field(default_factory=list)
+    name: str = ""
+
+
+def load_game_config(state_dir: Path) -> GameConfig:
+    data = _read_json(state_dir / "config.json")
+    if not isinstance(data, dict):
+        data = {}
+    cfg = GameConfig()
+    # A missing or invalid JSON setting still honors the legacy clock policy.
+    if data.get("gpu_profile") not in _CHOICES["gpu_profile"]:
+        try:
+            data["gpu_profile"] = (state_dir / "gpu-profile").read_text(encoding="ascii").strip()
+        except (OSError, UnicodeError):
+            pass
+    for key, default in vars(cfg).items():
+        value = data.get(key)
+        if not isinstance(value, type(default)):
+            continue
+        if key in _CHOICES and value not in _CHOICES[key]:
+            continue
+        if isinstance(value, str) and not _valid_string(value):
+            continue
+        if key == "extra_spice_args" and not all(map(_valid_string, value)):
+            continue
+        setattr(cfg, key, value)
+    return cfg
+
+
+def save_game_config(state_dir: Path, cfg: GameConfig) -> Path:
+    path = state_dir / "config.json"
+    _atomic_write(path, json.dumps(asdict(cfg), indent=2) + "\n")
+    return path
+
+
+@dataclass
+class GameEntry:
+    path: str
+    name: str
+    model: str = ""
+    profile: str = ""
+
+
+def load_registry(path: Path | None = None) -> list[GameEntry]:
+    data = _read_json(path or data_root() / "games.json")
+    if not isinstance(data, list):
+        return []
+    entries = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        if not all(_valid_string(item.get(k)) and item[k] for k in ("path", "name")):
+            continue
+        entry = GameEntry(item["path"], item["name"])
+        for key in ("model", "profile"):
+            if _valid_string(item.get(key)):
+                setattr(entry, key, item[key])
+        entries.append(entry)
+    return entries
+
+
+def _save_registry(entries: list[GameEntry], path: Path | None) -> None:
+    data = [asdict(entry) for entry in entries]
+    _atomic_write(path or data_root() / "games.json", json.dumps(data, indent=2) + "\n")
+
+
+def register_game(game_dir: Path, name: str, model: str = "", profile: str | None = None,
+                  *, path: Path | None = None) -> list[GameEntry]:
+    """Upsert by resolved path. An empty name keeps the user's existing label."""
+    resolved = game_dir.expanduser().resolve()
+    entries = load_registry(path)
+    for i, entry in enumerate(entries):
+        if entry.path == str(resolved):
+            updated = GameEntry(entry.path, name or entry.name, model, profile or "")
+            if updated == entry:
+                return entries
+            entries[i] = updated
+            break
+    else:
+        title = GAMES.get(model)
+        label = name or (title.display_name if title else resolved.name)
+        entries.append(GameEntry(str(resolved), label, model, profile or ""))
+    _save_registry(entries, path)
+    return entries
+
+
+def remove_game(game_dir: Path, *, path: Path | None = None) -> bool:
+    resolved = str(game_dir.expanduser().resolve())
+    entries = load_registry(path)
+    remaining = [entry for entry in entries if entry.path != resolved]
+    if len(remaining) == len(entries):
+        return False
+    _save_registry(remaining, path)
+    return True
+
+
+def find_registered_game(query: str, *, path: Path | None = None) -> GameEntry | None:
+    query = query.casefold()
+    entries = load_registry(path)
+    for entry in entries:
+        if entry.path.casefold() == query:
+            return entry
+    for entry in entries:
+        if query in (Path(entry.path).name.casefold(), entry.name.casefold()):
+            return entry
+    return None
 
 
 @dataclass(frozen=True)
@@ -64,22 +224,16 @@ class BufferPref:
         if value == self.default:
             self.path.unlink(missing_ok=True)
             return
-        self.path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=self.path.parent, delete=False) as tmp_file:
-            tmp = Path(tmp_file.name)
-            try:
-                tmp_file.write((value + "\n").encode("ascii"))
-                tmp_file.flush()
-                tmp.replace(self.path)
-            finally:
-                tmp.unlink(missing_ok=True)
+        _atomic_write(self.path, value + "\n")
 
 
-def buffer_prefs(state: Path, profile: str | None, opts: dict) -> dict[str, BufferPref]:
+def buffer_prefs(state: Path, profile: str | None, opts: dict,
+                 saved_cfg: GameConfig | None = None) -> dict[str, BufferPref]:
+    preset = opts.get("audio-preset") or (saved_cfg.audio_preset if saved_cfg else "")
+    quantum, block = AUDIO_PRESETS.get(preset, ("32", ASIO_DEFAULTS.get(profile or "", "64")))
     prefs = {
-        "pw-quantum": BufferPref(state / "pw-quantum", "PipeWire", "32", opts.get("pw-quantum")),
+        "pw-quantum": BufferPref(state / "pw-quantum", "PipeWire", quantum, opts.get("pw-quantum")),
     }
-    if profile in ASIO_DEFAULTS or opts.get("asio-buffer"):
-        default = ASIO_DEFAULTS.get(profile or "", "64")
-        prefs["asio-buffer"] = BufferPref(state / "asio-buffer", "ASIO", default, opts.get("asio-buffer"))
+    if profile in ASIO_DEFAULTS or opts.get("asio-buffer") or preset in AUDIO_PRESETS:
+        prefs["asio-buffer"] = BufferPref(state / "asio-buffer", "ASIO", block, opts.get("asio-buffer"))
     return prefs
