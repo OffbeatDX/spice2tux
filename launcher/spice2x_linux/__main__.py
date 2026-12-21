@@ -19,13 +19,17 @@ Linux-specific DLLs (DXVK, DirectX June 2010, stubs, optional plugins) in a
 separate runtime directory/prefix so Windows and Linux can share one game folder.
 
 Linux options:
-  --game DIR              Game folder containing spice64.exe (default: current directory)
+  --game DIR|NAME         Game folder or saved game name (default: current directory)
+  --add-game              Add the game to the saved library and exit
+  --list-games            List saved games and exit
+  --save-config           Save options and Spice2x arguments (continues with --check or --setup)
   --exe NAME              Spice executable in game folder (default: spice64.exe)
   --runtime DIR           Linux runtime directory for DXVK/stubs/plugins
   --wine EXE              Wine executable (default: $SPICE2X_WINE or `wine`)
   --wine-prefix DIR       Wine prefix (default: $WINEPREFIX or per-game prefix)
   --controller-mode MODE  Save WineBus `Map Controllers` (`raw` or `mapped`) in prefix
   --audio MODE            `auto` (PipeWire ASIO if built, else WASAPI), `pipewire`, `wineasio`, or `wasapi`
+  --audio-preset PRESET   Set default PipeWire and ASIO buffers (`low`, `balanced`, or `safe`)
   --pw-quantum N          PipeWire quantum request (16, 32, 64, 128, 256, 512, 1024)
   --asio-buffer N         ASIO callback block size (32, 64, 128, 256, 512, 1024)
   --panel OUTPUT          XRandR output name for secondary touch panel
@@ -47,10 +51,11 @@ Linux options:
 
 VALUE_FLAGS = {
     "--game", "--exe", "--runtime", "--wine", "--wine-prefix",
-    "--controller-mode", "--audio", "--pw-quantum", "--asio-buffer",
+    "--controller-mode", "--audio", "--audio-preset", "--pw-quantum", "--asio-buffer",
     "--panel", "--dx-redist", "--gpu-profile",
 }
 BOOL_FLAGS = {
+    "--save-config", "--list-games", "--add-game",
     "--refresh-120", "--keep-refresh", "--wine-effects", "--wine-keysounds",
     "--software-recorder", "--guest", "--fps",
     "--no-profile", "--check", "--setup", "--version", "--help",
@@ -75,6 +80,8 @@ def parse_cli(argv: list[str]) -> tuple[dict, list[str]]:
                 raise ValueError(f"{name} expects one of {', '.join(config.SIZES[key])}")
             if key == "audio" and val not in ("auto", "pipewire", "wineasio", "wasapi"):
                 raise ValueError("--audio expects auto, pipewire, wineasio, or wasapi")
+            if key == "audio-preset" and val not in config.AUDIO_PRESETS:
+                raise ValueError("--audio-preset expects low, balanced, or safe")
             if key == "gpu-profile" and val not in ("auto", "standard", "peak"):
                 raise ValueError("--gpu-profile expects auto, standard, or peak")
             if key == "controller-mode" and val not in ("raw", "mapped"):
@@ -85,6 +92,34 @@ def parse_cli(argv: list[str]) -> tuple[dict, list[str]]:
         else:
             forwarded.append(arg)
     return opts, forwarded
+
+
+def merge_config_opts(saved: config.GameConfig, opts: dict) -> dict:
+    defaults = {
+        key.replace("_", "-"): value for key, value in vars(saved).items()
+        if value and key not in ("extra_spice_args", "name")
+    }
+    if opts.get("refresh-120"):
+        defaults["keep-refresh"] = False
+    return defaults | opts
+
+
+def merge_spice_args(saved_args: list[str], cli_args: list[str]) -> list[str]:
+    """Keep CLI order and append saved flags with their original spelling and values."""
+    given = game.parse_spice_args(cli_args)
+    merged = list(cli_args)
+    i = 0
+    while i < len(saved_args):
+        arg = saved_args[i]
+        key = game.canonical_key(arg) if arg.startswith("-") and len(arg) > 1 else None
+        end = i + 1
+        # Known options can have negative values. Keep other pairs like -k DLL together too.
+        if key in game.VALUE_OPTIONS or (key and end < len(saved_args) and not saved_args[end].startswith("-")):
+            end += 1
+        if key not in given:
+            merged.extend(saved_args[i:end])
+        i = end
+    return merged
 
 
 def choose_prefix(opts: dict, state_dir: Path) -> tuple[Path, str]:
@@ -105,11 +140,7 @@ def has_configured_server(info: game.GameInfo) -> bool:
 def resolve_gpu_profile(opts: dict, state_dir: Path) -> str:
     if "gpu-profile" in opts:
         return opts["gpu-profile"]
-    try:
-        saved = (state_dir / "gpu-profile").read_text(encoding="ascii").strip()
-    except (OSError, UnicodeError):
-        return "auto"
-    return saved if saved in ("standard", "peak") else "auto"
+    return config.load_game_config(state_dir).gpu_profile
 
 
 def strip_orientation_args(args: list[str]) -> list[str]:
@@ -495,17 +526,63 @@ def run(opts: dict, spice_args: list[str]) -> int:
     if opts.get("version"):
         print(f"spice2x-linux {app_version()}")
         return 0
+    if opts.get("list-games"):
+        entries = config.load_registry()
+        if not entries:
+            print("No saved games yet. Use --game DIR --add-game to add one.")
+        for entry in entries:
+            print(f"{entry.name}\t{entry.path}")
+        return 0
 
     game_dir = Path(opts.get("game") or ".").expanduser().resolve()
-    exe_name = opts.get("exe") or "spice64.exe"
-    runtime = Path(opts["runtime"]).expanduser().resolve() if opts.get("runtime") else config.runtime_dir()
+    if opts.get("game") and not game_dir.is_dir():
+        entry = config.find_registered_game(opts["game"])
+        if entry:
+            game_dir = Path(entry.path).resolve()
+    registering = opts.get("add-game") or opts.get("save-config")
+    if registering and not game_dir.is_dir():
+        raise RuntimeError(f"Game directory not found: {game_dir}")
+
     state_dir = config.game_state_dir(game_dir)
+    saved = config.load_game_config(state_dir)
+    opts = merge_config_opts(saved, opts)
+    spice_args = merge_spice_args(saved.extra_spice_args, spice_args)
+    exe_name = opts.get("exe") or "spice64.exe"
+    if registering or (game_dir / exe_name).is_file():
+        if any(p.resolve().is_relative_to(game_dir) for p in (config.data_root(), state_dir)):
+            raise RuntimeError("Set XDG_DATA_HOME outside the game directory")
+    runtime = Path(opts["runtime"]).expanduser().resolve() if opts.get("runtime") else config.runtime_dir()
     log_dir = state_dir / "logs"
     prefix, prefix_source = choose_prefix(opts, state_dir)
     default_prefix = (state_dir / "prefix").resolve()
 
     info = game.resolve_game(game_dir, prefix, spice_args, use_profiles=not opts.get("no-profile"))
     buffers = config.buffer_prefs(state_dir, info.profile, opts)
+
+    if opts.get("save-config"):
+        for key in vars(saved):
+            flag = key.replace("_", "-")
+            if flag in opts:
+                setattr(saved, key, opts[flag])
+        saved.extra_spice_args = spice_args
+        path = config.save_game_config(state_dir, saved)
+        for pref in buffers.values():
+            if pref.override:
+                pref.save(pref.override)
+        print(f"Saved game configuration to {path}")
+    if registering:
+        config.register_game(game_dir, saved.name, info.model, info.profile)
+        print(f"Registered game: {game_dir}")
+        if not opts.get("save-config") or not (opts.get("check") or opts.get("setup")):
+            return 0
+
+    def auto_register() -> None:
+        if not registering:
+            try:
+                config.register_game(game_dir, saved.name, info.model, info.profile)
+            except OSError as err:
+                print(f"Could not update saved games: {err}", file=sys.stderr)
+
     wine = os.path.expanduser(opts.get("wine") or os.environ.get("SPICE2X_WINE") or "wine")
     monitors = display.list_monitors()
 
@@ -514,6 +591,8 @@ def run(opts: dict, spice_args: list[str]) -> int:
             game_dir, exe_name, runtime, state_dir, info, wine, prefix, prefix_source, monitors, opts, buffers
         )
         if opts.get("check"):
+            if ok and (game_dir / exe_name).is_file():
+                auto_register()
             print(report)
             return 0 if ok else 1
         action = gui.show_menu(info.display_name, report, ok, buffers)
@@ -664,6 +743,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
 
         proc = sp.Popen(cmd, cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT)
         try:
+            auto_register()
             rc = proc.wait()
             if rc:
                 print(f"Spice2x exited with status {rc}. See {log_dir / 'launcher.log'}", file=sys.stderr)
