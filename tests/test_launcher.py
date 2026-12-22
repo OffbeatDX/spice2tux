@@ -269,6 +269,23 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cli.parse_cli([flag])
 
+    def test_x86_dlls_are_linked_where_32_bit_games_look(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix, dll = Path(tmp) / "prefix", Path(tmp) / "d3d9.dll"
+            dll.touch()
+            windows = prefix / "drive_c/windows"
+            (windows / "system32").mkdir(parents=True)
+            # A 32-bit prefix has no syswow64.
+            self.assertEqual(cli._link_prefix_dlls(prefix, {"d3d9": dll}, None, "x86"), ["d3d9"])
+            self.assertTrue((windows / "system32/d3d9.dll").is_symlink())
+            (windows / "system32/d3d9.dll").unlink()
+            (windows / "syswow64").mkdir()
+            self.assertEqual(cli._link_prefix_dlls(prefix, {"d3d9": dll}, None, "x86"), ["d3d9"])
+            self.assertTrue((windows / "syswow64/d3d9.dll").is_symlink())
+            self.assertFalse((windows / "system32/d3d9.dll").exists())
+            cli._link_prefix_dlls(prefix, {"d3d9": dll}, None)
+            self.assertTrue((windows / "system32/d3d9.dll").is_symlink())
+
     def test_chosen_rate_limits_frames_for_any_game(self):
         def dxvk(hz, synced=False, **options):
             env = cli.build_environment(

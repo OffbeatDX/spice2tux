@@ -37,14 +37,14 @@ Linux options:
   --sub-refresh RATE      Subscreen monitor rate during play: `keep`, `60`, or `120` (default: `keep`)
   --refresh-120           Same as --main-refresh 120, and turns off a saved --keep-refresh
   --keep-refresh          Keep the desktop refresh rate during play
-  --dx-redist DIR         Local directory containing DirectX June 2010 x64 .cab files
+  --dx-redist DIR         Local directory containing DirectX June 2010 .cab files
   --install-spice2x       Download official spice64.exe or spice.exe and spicecfg.exe
                           into a validated game folder and exit
   --spice2x-channel NAME  Version for --install-spice2x: `stable` or `prerelease`
                           (default: newest stable that supports Wine, else the pre-release)
   --install-nvidia-stubs  Download official 64-bit NVIDIA stub DLLs into the Linux runtime (stubs64/) and exit
-  --install-dxvk          Download the latest DXVK x64 d3d9.dll into the runtime and exit
-  --install-directx       Download and verify DirectX June 2010 x64 libraries and exit
+  --install-dxvk          Download the latest DXVK d3d9.dll (64-bit and 32-bit) into the runtime and exit
+  --install-directx       Download and verify DirectX June 2010 libraries (64-bit and 32-bit) and exit
   --wine-effects          Use Wine's built-in dsdmo.dll instead of spice2tux's dsdmo.dll
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
   --software-recorder     Enable optional standalone x264/FFmpeg nvEncodeAPI64.dll for IIDX
@@ -281,9 +281,9 @@ def _wine_path(p: Path) -> str:
     return "Z:" + str(p.resolve()).replace("/", "\\")
 
 
-def _link_prefix_dlls(prefix: Path, dlls: dict[str, Path], log) -> list[str]:
-    """Symlink Linux-only DLLs into prefix system32 without touching the game folder."""
-    sys32 = prefix / "drive_c/windows/system32"
+def _link_prefix_dlls(prefix: Path, dlls: dict[str, Path], log, arch: str = "x64") -> list[str]:
+    """Symlink Linux-only DLLs into the prefix's system folder without touching the game folder."""
+    sys32 = runtime_setup.system_dir(prefix, arch)
     linked: list[str] = []
     if not sys32.is_dir():
         return linked
@@ -506,11 +506,10 @@ def inspect_setup(
     missing_stubs = [name for name in needed_stubs if name not in stubs]
     title = game.GAMES[info.model].display_name if info.model in game.GAMES else "This game"
     detected = game.detect_game_data(game_dir)
-    # Shared DXVK and DirectX are 64-bit, so older 32-bit games can't use them.
-    is_64bit = detected.arch == "x64" if detected else exe_name != "spice.exe"
-    # Without DXVK, SDVX can't start and IIDX is missing graphics.
-    needs_dxvk = is_64bit and info.model in ("LDJ", "KFC", "M39")
-    needs_directx = is_64bit and info.model in ("LDJ", "KFC")
+    arch = game.game_arch(game_dir, exe_name)
+    # Without DXVK, 64-bit SDVX can't start and IIDX is missing graphics. Older 32-bit versions are untested.
+    needs_dxvk = arch == "x64" and info.model in ("LDJ", "KFC", "M39")
+    needs_directx = arch == "x64" and info.model in ("LDJ", "KFC")
     # Installing writes the standard name, so it can't replace a renamed executable.
     can_change = detected is not None and detected.spice_exe == exe_name
     if not (game_dir / exe_name).is_file():
@@ -563,9 +562,9 @@ def inspect_setup(
         else:
             checks.add("wine", "Wine", "ok", f"Version {version[0]}.{version[1]}" if version else wine_exe)
 
-    dxvk, source = runtime_setup.find_dxvk_d3d9(game_dir, runtime)
+    dxvk, source = runtime_setup.find_dxvk_d3d9(game_dir, runtime, arch=arch)
     if not dxvk and not (game_dir / "d3d9.dll").exists():
-        dxvk, source = runtime_setup.native_dll(prefix, "d3d9.dll", b"DXVK"), "Wine prefix"
+        dxvk, source = runtime_setup.native_dll(prefix, "d3d9.dll", b"DXVK", arch), "Wine prefix"
     if not _has_lib("libvulkan.so.1"):
         errors.append("Install the 64-bit Vulkan loader and your GPU Vulkan driver." + hint("vulkan"))
         checks.add("vulkan", "Vulkan", "blocking",
@@ -599,9 +598,9 @@ def inspect_setup(
         }.get(source, str(dxvk)))
     elif (game_dir / "d3d9.dll").exists():
         (errors if needs_dxvk else notes).append(
-            "Game d3d9.dll is not a valid x64 DLL and blocks DXVK overrides from --install-dxvk.")
+            f"Game d3d9.dll is not a valid {arch} DLL and blocks DXVK overrides from --install-dxvk.")
         checks.add("dxvk", "DXVK", "blocking" if needs_dxvk else "recommended",
-                   "The game’s d3d9.dll isn’t a valid 64-bit file, and it’s used instead of shared DXVK. "
+                   f"The game’s d3d9.dll isn’t a valid {'32' if arch == 'x86' else '64'}-bit file, and it’s used instead of shared DXVK. "
                    "Rename or remove it.")
     elif needs_dxvk:
         errors.append(f"{title} needs DXVK. Run --install-dxvk to install it.")
@@ -664,7 +663,7 @@ def inspect_setup(
     if gui and not audio.use_bridge("auto", info.options):
         audio_path = "spice2x audio settings"
         audio_detail = audio_path
-    elif gui and (not info.profile or "cfg" in info.options):
+    elif not info.profile or (gui and "cfg" in info.options):  # Only known games use the bridge.
         audio_path = "Wine WASAPI"
         audio_detail = audio_path
     elif audio_mode == "wineasio":
@@ -724,8 +723,9 @@ def inspect_setup(
         lines.append(f"Audio buffers     {buf_summary}")
 
     if {info.profile, info.model} & {"LDJ", "KFC"}:
-        dx_found = directx.available(game_dir, runtime / "directx", opts.get("dx-redist"))
-        needed_libs = [lib for lib in directx.LIBS if not runtime_setup.native_dll(prefix, f"{lib}.dll")]
+        dx_found = directx.available(game_dir, runtime / "directx", opts.get("dx-redist"), arch)
+        needed_libs = [lib for lib in directx.LIBS
+                       if not runtime_setup.native_dll(prefix, f"{lib}.dll", arch=arch)]
         missing = [f"{lib}.dll" for lib in needed_libs if lib not in dx_found]
         has_cabs = any(dx_found[lib].suffix.lower() == ".cab" for lib in needed_libs if lib in dx_found)
         if missing:
@@ -971,15 +971,17 @@ def run(opts: dict, spice_args: list[str]) -> int:
                        game_dir, opts.get("controller-mode"), log)
 
         # Collect Linux-only DLL overlays strictly inside prefix/runtime (never touch game_dir).
+        arch = game.game_arch(game_dir, exe_name)
         prefix_dlls: dict[str, Path] = {}
-        dxvk, _ = runtime_setup.find_dxvk_d3d9(game_dir, runtime)
+        dxvk, _ = runtime_setup.find_dxvk_d3d9(game_dir, runtime, arch=arch)
         if dxvk and not (game_dir / "d3d9.dll").exists():
             prefix_dlls["d3d9"] = dxvk
         dsdmo = config.runtime_file(runtime, "plugins", "dsdmo.dll")
-        if not opts.get("wine-effects") and dsdmo:
+        # Spice2Tux's own plugins are 64-bit.
+        if not opts.get("wine-effects") and dsdmo and arch == "x64":
             prefix_dlls["dsdmo"] = dsdmo
         if info.model in ("LDJ", "KFC"):
-            dx = directx.prepare(game_dir, runtime / "directx", opts.get("dx-redist"), log)
+            dx = directx.prepare(game_dir, runtime / "directx", opts.get("dx-redist"), log, arch)
             for lib_name, dll_path in dx.items():
                 if dll_path.parent != game_dir:
                     prefix_dlls[lib_name] = dll_path
@@ -988,7 +990,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
         for name in runtime_setup.missing_nvidia_dlls(info, game_dir, prefix):
             if name in stubs and os.path.lexists(prefix / "drive_c/windows/system32" / name):
                 prefix_dlls[name.removesuffix(".dll")] = stubs[name]
-        linked = _link_prefix_dlls(prefix, prefix_dlls, log)
+        linked = _link_prefix_dlls(prefix, prefix_dlls, log, arch)
 
         windowed = bool(info.profile) and "cfg" not in info.options
         host_rotated = False
@@ -1028,7 +1030,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             else:
                 pw_bin = audio.find_pipewire_daemon(runtime)
                 asio_dll = audio.find_asio_dll(runtime)
-                if pw_bin and asio_dll and (audio_mode == "pipewire" or info.profile in ("LDJ", "KFC", "M39")):
+                if pw_bin and asio_dll and arch == "x64" and (audio_mode == "pipewire" or info.profile in ("LDJ", "KFC", "M39")):
                     if audio.register_asio_dll(wine, boot_env, asio_dll, log):
                         block = (
                             buffers["asio-buffer"].requested
@@ -1057,13 +1059,15 @@ def run(opts: dict, spice_args: list[str]) -> int:
                 if asio_driver is None:
                     use_wasapi_shared = True
 
-        software_recorder = bool(opts.get("software-recorder")) and info.model == "LDJ" and "iidxnorec" not in info.options
+        software_recorder = (bool(opts.get("software-recorder")) and info.model == "LDJ" and arch == "x64"
+                             and "iidxnorec" not in info.options)
         if software_recorder and any(p.name.casefold() == "nvencodeapi64.dll" for p in game_dir.iterdir() if p.is_file()):
             software_recorder = False
 
         inject_wma = (
             "cfg" not in info.options
             and info.model == "LDJ"
+            and arch == "x64"
             and not opts.get("wine-keysounds")
             and "audiohookdisable" not in info.options
             and config.runtime_file(runtime, "plugins", "SpiceWMA.dll") is not None

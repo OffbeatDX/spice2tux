@@ -348,6 +348,26 @@ class DxvkDiscoveryTests(RuntimeTest):
         local.write_bytes(pe(0x014C))
         self.assertEqual(find(), (None, ""))
 
+    def test_x86_games_only_get_x86_dxvk(self):
+        def find():
+            return setup.find_dxvk_d3d9(self.game, self.runtime, arch="x86", home=self.home)
+
+        write(self.runtime / "dxvk/d3d9.dll", pe())
+        write(self.lutris / "runtime/dxvk/2.5/x64/d3d9.dll", pe())
+        proton = self.steam / "steamapps/common/Proton 10/files/lib/wine/dxvk"
+        write(proton / "x86_64-windows/d3d9.dll", pe())
+        self.assertEqual(find(), (None, ""))
+        lutris = write(self.lutris / "runtime/dxvk/2.5/x32/d3d9.dll", pe(0x014C))
+        self.assertEqual(find(), (lutris, "Proton/Lutris cache"))
+        newer = write(proton / "i386-windows/d3d9.dll", pe(0x014C))
+        self.assertEqual(find(), (newer, "Proton/Lutris cache"))
+        cached = write(self.runtime / "dxvk/x32/d3d9.dll", pe(0x014C))
+        self.assertEqual(find(), (cached, "runtime"))
+        local = write(self.game / "d3d9.dll", pe())
+        self.assertEqual(find(), (None, ""))
+        local.write_bytes(pe(0x014C))
+        self.assertEqual(find(), (local, "game folder"))
+
     def test_flatpak_steam_library(self):
         steam = self.home / ".var/app/com.valvesoftware.Steam/.local/share/Steam"
         library = self.home / "secondary"
@@ -371,13 +391,14 @@ class DxvkInstallTests(RuntimeTest):
         """The release with this archive's checksum, then the archive."""
         return [self.release(self.url, "sha256:" + hashlib.sha256(archive.getvalue()).hexdigest()), archive]
 
-    def archive(self, name, data, kind=tarfile.REGTYPE):
+    def archive(self, name, data, kind=tarfile.REGTYPE, **more):
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-            info = tarfile.TarInfo(name)
-            info.type = kind
-            info.size = len(data)
-            tar.addfile(info, io.BytesIO(data))
+            for name, data in ((name, data), *((f"dxvk-2.5/{arch}/d3d9.dll", dll) for arch, dll in more.items())):
+                info = tarfile.TarInfo(name)
+                info.type = kind
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
         buf.seek(0)
         return buf
 
@@ -390,6 +411,16 @@ class DxvkInstallTests(RuntimeTest):
         for call in self.urlopen.call_args_list:
             self.assertEqual(call.args[0].get_header("User-agent"), "spice2tux")
             self.assertEqual(call.kwargs["timeout"], 7)
+
+    def test_install_dxvk_for_both_architectures(self):
+        self.urlopen.side_effect = self.downloads(self.archive(self.member, pe(), x32=pe(0x014C)))
+        self.assertEqual(setup.install_dxvk(self.runtime)[0].read_bytes(), pe())
+        x86 = self.runtime / "dxvk/x32/d3d9.dll"
+        self.assertEqual(x86.read_bytes(), pe(0x014C))
+        self.urlopen.side_effect = self.downloads(self.archive(self.member, pe() + b"new", x32=pe()))
+        with self.assertRaisesRegex(RuntimeError, "valid x86"):
+            setup.install_dxvk(self.runtime)
+        self.assertEqual((self.runtime / "dxvk/d3d9.dll").read_bytes(), pe())  # Neither file changes.
 
     def test_reject_unsafe_or_invalid_dll_without_replacing_existing_copy(self):
         dest = write(self.runtime / "dxvk/d3d9.dll", b"existing")
@@ -718,8 +749,9 @@ class DirectxInstallTests(RuntimeTest):
 
     def test_extract_and_verify_both_cabinets_with_each_tool(self):
         # Exercise the real directx.prepare checks with hashes of our synthetic CAB and DLL data.
-        libs = {lib: (name, hashlib.sha256(name.encode()).hexdigest(), hashlib.sha256(pe()).hexdigest())
-                for lib, (name, _, _) in directx.LIBS.items()}
+        libs, libs_x86 = (
+            {lib: (name, hashlib.sha256(name.encode()).hexdigest(), hashlib.sha256(pe()).hexdigest())
+             for lib, (name, _, _) in table.items()} for table in (directx.LIBS, directx.LIBS_X86))
 
         def extract(cmd, *, stdout, check, timeout):
             self.assertEqual(cmd[0], tool)
@@ -737,10 +769,11 @@ class DirectxInstallTests(RuntimeTest):
                 mock.patch("shutil.which", side_effect=lambda name: tool if name == tool else None),
                 mock.patch("subprocess.run", side_effect=extract),
                 mock.patch("subprocess.check_output", return_value=pe()) as unpack,
-                mock.patch.object(directx, "LIBS", libs),
+                mock.patch.object(directx, "LIBS", libs), mock.patch.object(directx, "LIBS_X86", libs_x86),
             ):
                 result = setup.install_directx(runtime)
-                self.assertEqual(unpack.call_count, len(libs))
+                self.assertEqual(unpack.call_count, len(libs) + len(libs_x86))
+                self.assertEqual({path.stem for path in (runtime / "directx/x86").iterdir()}, set(libs_x86))
                 self.assertEqual(result, {lib: runtime / "directx" / f"{lib}.dll" for lib in libs})
                 for path in result.values():
                     self.assertEqual(path.read_bytes(), pe())
@@ -906,6 +939,45 @@ class CliTests(RuntimeTest):
             self.assertNotIn("d3d9=n,b", popen.call_args.kwargs["env"]["WINEDLLOVERRIDES"])
             self.assertFalse(target.is_symlink())
             self.assertEqual(local.read_bytes(), pe() + b"game")
+
+    def test_launching_a_32_bit_game_only_uses_32_bit_files(self):
+        prefix = self.home / "prefix"
+        windows = prefix / "drive_c/windows"
+        for folder in ("system32", "syswow64"):
+            (windows / folder).mkdir(parents=True)
+        write(prefix / "user.reg")
+        write(self.game / "spice.exe")
+        write(self.game / "bm2dx.dll", pe(0x014C))
+        for name in ("SpiceWMA.dll", "dsdmo.dll"):
+            write(self.runtime / "plugins" / name, pe())
+        write(self.runtime / "dxvk/d3d9.dll", pe())
+        dxvk = write(self.runtime / "dxvk/x32/d3d9.dll", pe(0x014C))
+        info = game.GameInfo("LDJ", "A", None, self.game, {}, "")
+        opts = {"game": str(self.game), "runtime": str(self.runtime), "wine-prefix": str(prefix), "wine": "wine",
+                "software-recorder": True}
+        with (
+            mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_DATA_HOME": str(self.home / "data")}, clear=True),
+            mock.patch.object(cli.game, "resolve_game", return_value=info),
+            mock.patch.object(cli.directx, "prepare", return_value={}) as directx_files,
+            mock.patch.object(cli.display, "list_monitors", return_value={}),
+            mock.patch("shutil.which", side_effect=lambda exe: exe),
+            mock.patch("subprocess.Popen") as popen,
+        ):
+            popen.return_value.wait.return_value = 0
+            self.assertEqual(cli.run(opts, []), 0)
+        self.assertEqual(directx_files.call_args.args[-1], "x86")
+        self.assertEqual(popen.call_args.args[0][1], "spice.exe")
+        self.assertNotIn("SpiceWMA.dll", popen.call_args.args[0])
+        self.assertEqual(list((windows / "system32").iterdir()), [])
+        self.assertEqual([(link.name, link.resolve()) for link in (windows / "syswow64").iterdir()],
+                         [("d3d9.dll", dxvk)])
+
+    def test_architecture_follows_the_executable_then_the_game(self):
+        self.assertEqual(game.game_arch(self.game, "spice.exe"), "x86")
+        self.assertEqual(game.game_arch(self.game, "spice64.exe"), "x64")
+        self.assertEqual(game.game_arch(self.game, "custom.exe"), "x64")
+        write(self.game / "modules/arkmdxp3.dll", pe(0x014C))
+        self.assertEqual(game.game_arch(self.game, "custom.exe"), "x86")
 
 
 if __name__ == "__main__":

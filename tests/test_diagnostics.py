@@ -312,7 +312,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.addCleanup(find_dxvk.stop)
 
     def check_setup(self, found, tools=(), video=None, vulkan=True, *, gui=False, opts=None,
-                    driver="ok", monitors=None, pipewire=True):
+                    driver="ok", monitors=None, pipewire=True, exe="spice64.exe"):
         with (
             mock.patch.object(diagnostics, "detect_distro", return_value=self.distro),
             mock.patch.object(diagnostics, "check_gstreamer_h264", return_value=video or (True, [])),
@@ -325,7 +325,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             mock.patch("shutil.which", side_effect=lambda exe: exe if exe in tools else None),
         ):
             check = cli.inspect_setup if gui else cli.check_setup
-            return check(self.folder, "spice64.exe", self.root / "runtime", self.root / "state",
+            return check(self.folder, exe, self.root / "runtime", self.root / "state",
                          self.info, "wine", self.root / "prefix", "test", monitors or {}, opts or {}, {})
 
     def test_blocking_checks_take_priority_and_packages_are_copyable(self):
@@ -444,8 +444,8 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             self.info = self.info._replace(model=model, profile=None, options={})
             data = arch and game.DetectedGameData("game.dll", self.folder / "game.dll", self.folder, arch, exe, "Game")
             with mock.patch.object(game, "detect_game_data", return_value=data):
-                _, _, checks = self.check_setup({}, tools=("wine", "bsdtar"), gui=True)
-                report, ok = self.check_setup({}, tools=("wine", "bsdtar"))
+                _, _, checks = self.check_setup({}, tools=("wine", "bsdtar"), gui=True, exe=exe)
+                report, ok = self.check_setup({}, tools=("wine", "bsdtar"), exe=exe)
             items = {item["id"]: item for item in checks.items}
             self.assertEqual(items["dxvk"]["action"], "install-dxvk")
             fixes = " ".join(line for line in report.splitlines() if line.startswith("Fix "))
@@ -458,13 +458,13 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             self.assertEqual(check("KFC", arch), ("blocking", "blocking"))
             self.assertEqual(check("M39", arch), ("blocking", None))
             self.assertEqual(check("J44", arch), ("recommended", None))
-        # The shared files are 64-bit, so they can't help older 32-bit versions.
+        # Older 32-bit versions are not known to need them, so they stay optional.
         self.assertEqual(check("LDJ", "x86", "spice.exe"), ("recommended", "recommended"))
 
     def test_dxvk_and_directx_already_in_the_wine_prefix_count(self):
         self.find_dxvk.return_value = (None, "")
         cabs = {lib: Path(cab) for lib, (cab, _, _) in directx.LIBS.items()}
-        with mock.patch.object(cli.runtime_setup, "native_dll", side_effect=lambda prefix, name, marker=b"": prefix / name):
+        with mock.patch.object(cli.runtime_setup, "native_dll", side_effect=lambda prefix, name, *_, **__: prefix / name):
             for found in ({}, cabs):
                 _, ok, checks = self.check_setup(found, tools=("wine",), gui=True)
                 items = {item["id"]: item["status"] for item in checks.items}
@@ -482,6 +482,8 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.assertEqual(check(False)["status"], "recommended")
         self.assertIn("PipeWire isn’t running", check(False)["detail"])
         self.assertEqual(check(False, {"audio": "wasapi"})["status"], "ok")
+        self.info = game.GameInfo("MDX", "A", None, self.folder, {}, "")
+        self.assertEqual((check(False)["status"], check(True)["detail"]), ("ok", "Wine WASAPI"))
 
     def test_display_tool_is_recommended_only_when_the_game_needs_it(self):
         def check(desktop, hz=165.0, opts=None, tools=("wine",), **options):

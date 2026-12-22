@@ -208,6 +208,14 @@ def detect_game_data(game_dir: Path, *, modules_override: Path | None = None) ->
     return None
 
 
+def game_arch(game_dir: Path, exe_name: str) -> str:
+    """`x64` or `x86`. The spice2x executable decides which DLLs can load."""
+    if exe_name in ("spice.exe", "spice64.exe"):
+        return "x86" if exe_name == "spice.exe" else "x64"
+    detected = detect_game_data(game_dir)
+    return detected.arch if detected else "x64"
+
+
 def default_exe(game_dir: Path) -> str:
     """The spice2x executable that can load this folder's game."""
     detected = detect_game_data(game_dir)
