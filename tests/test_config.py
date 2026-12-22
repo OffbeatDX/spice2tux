@@ -169,6 +169,9 @@ class CliTests(GameTestCase):
         opts = {"refresh-120": True, "audio": "auto", "gpu-profile": "auto", "panel": "DP-2", "check": True}
         merged = cli.merge_config_opts(saved, opts)
         self.assertFalse(merged["keep-refresh"])
+        self.assertEqual(merged["main-refresh"], "120")
+        self.assertEqual(cli.merge_config_opts(config.GameConfig(main_refresh="60"), opts)["main-refresh"], "120")
+        self.assertEqual(cli.merge_config_opts(saved, opts | {"main-refresh": "60"})["main-refresh"], "60")
         self.assertEqual(merged["audio-preset"], "low")
         self.assertEqual(merged["controller-mode"], "raw")
         self.assertTrue(merged["wine-effects"])
@@ -231,7 +234,7 @@ class CliTests(GameTestCase):
         self.invoke("--game", str(self.game), "--save-config", "--refresh-120", "--audio", "wasapi",
                     "--gpu-profile", "standard", "--", "-url", "new")
         self.assertEqual(config.load_game_config(self.state), config.GameConfig(
-            audio="wasapi", audio_preset="safe", gpu_profile="standard", fps=True,
+            audio="wasapi", main_refresh="120", audio_preset="safe", gpu_profile="standard", fps=True,
             extra_spice_args=["-url", "new", "-scard"],
         ))
         self.assertEqual((self.state / "pw-quantum").read_text().strip(), "16")

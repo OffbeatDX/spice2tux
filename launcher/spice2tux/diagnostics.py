@@ -8,7 +8,7 @@ import subprocess as sp
 import sys
 from typing import NamedTuple
 
-from . import game, pcsc
+from . import pcsc
 
 
 class DistroInfo(NamedTuple):
@@ -58,6 +58,10 @@ _INSTALL = {
     "arch": {
         "command": "sudo pacman -S --needed",
         "vulkan": "vulkan-icd-loader",
+        "vulkan-amd": "vulkan-radeon",
+        "vulkan-intel": "vulkan-intel",
+        "xrandr": "xorg-xrandr",
+        "kscreen-doctor": "libkscreen",
         "gstreamer": "gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav",
         "pcsc": "pcsclite ccid acsccid",
         "acsccid": "acsccid",
@@ -65,6 +69,9 @@ _INSTALL = {
     "debian": {
         "command": "sudo apt install",
         "vulkan": "libvulkan1",
+        "vulkan-amd": "mesa-vulkan-drivers",
+        "vulkan-intel": "mesa-vulkan-drivers",
+        "xrandr": "x11-xserver-utils",
         "gstreamer": ("gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good "
                       "gstreamer1.0-plugins-bad gstreamer1.0-libav"),
         "pcsc": "pcscd libccid libacsccid1",
@@ -73,6 +80,10 @@ _INSTALL = {
     "fedora": {
         "command": "sudo dnf install",
         "vulkan": "vulkan-loader",
+        "vulkan-amd": "mesa-vulkan-drivers",
+        "vulkan-intel": "mesa-vulkan-drivers",
+        "xrandr": "xrandr",
+        "kscreen-doctor": "libkscreen",
         "gstreamer": ("gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good "
                       "gstreamer1-plugins-bad-free gstreamer1-plugin-openh264"),
         "pcsc": "pcsc-lite pcsc-lite-ccid pcsc-lite-acsccid",
@@ -81,6 +92,9 @@ _INSTALL = {
     "opensuse": {
         "command": "sudo zypper install",
         "vulkan": "libvulkan1",
+        "vulkan-amd": "libvulkan_radeon",
+        "vulkan-intel": "libvulkan_intel",
+        "xrandr": "xrandr",
         "gstreamer": ("gstreamer-utils gstreamer-plugins-base gstreamer-plugins-good "
                       "gstreamer-plugins-bad gstreamer-plugin-openh264"),
         "pcsc": "pcsc-lite pcsc-ccid pcsc-acsccid",
@@ -89,11 +103,16 @@ _INSTALL = {
     "void": {
         "command": "sudo xbps-install -S",
         "vulkan": "vulkan-loader",
+        "vulkan-amd": "mesa-vulkan-radeon",
+        "vulkan-intel": "mesa-vulkan-intel",
+        "xrandr": "xrandr",
         "gstreamer": "gstreamer1 gst-plugins-base1 gst-plugins-good1 gst-plugins-bad1 gst-libav",
         "pcsc": "pcsclite pcsc-ccid pcsc-acsccid",
         "acsccid": "pcsc-acsccid",
     },
 }
+# These packages have the same name on every supported family.
+_SAME_NAME = ("wine", "cabextract", "wlr-randr")
 _GENERIC = {
     "wine": "Install 64-bit Wine 10.1 or later.",
     "vulkan": "Install the 64-bit Vulkan loader (libvulkan.so.1).",
@@ -106,10 +125,56 @@ _GENERIC = {
 
 def install_hint(family: str, topic: str) -> str:
     packages = _INSTALL.get(family)
-    if not packages or topic not in _GENERIC:
+    if not packages or (topic not in packages and topic not in _SAME_NAME):
         return _GENERIC.get(topic, "Use your distribution's package manager.")
-    # Wine and cabextract have the same package name on all supported families.
     return f"{packages['command']} {packages.get(topic, topic)}"
+
+
+# Runs in its own process because it loads the GPU driver.
+_VULKAN_PROBE = """
+import ctypes as c
+vk = c.CDLL("libvulkan.so.1")
+class Info(c.Structure):
+    _fields_ = [("type", c.c_int), ("next", c.c_void_p), ("flags", c.c_uint32), ("app", c.c_void_p),
+                ("nlayers", c.c_uint32), ("layers", c.c_void_p), ("nexts", c.c_uint32), ("exts", c.c_void_p)]
+instance, count = c.c_void_p(), c.c_uint32()
+result = vk.vkCreateInstance(c.byref(Info(type=1)), None, c.byref(instance))
+if result == -9:  # VK_ERROR_INCOMPATIBLE_DRIVER
+    print("none")
+elif result == 0 and vk.vkEnumeratePhysicalDevices(instance, c.byref(count), None) == 0:
+    devices = (c.c_void_p * count.value)()
+    if vk.vkEnumeratePhysicalDevices(instance, c.byref(count), devices) == 0:
+        types = []
+        for device in devices:
+            props = c.create_string_buffer(4096)
+            vk.vkGetPhysicalDeviceProperties(c.c_void_p(device), props)
+            types.append(c.c_uint32.from_buffer(props, 16).value)
+        print("none" if not types else "software" if set(types) == {4} else "ok")
+"""
+
+
+def check_vulkan_driver() -> str:
+    """`ok`, `software`, `none`, or `unknown` when the probe itself fails."""
+    try:
+        result = sp.run([sys.executable, "-I", "-c", _VULKAN_PROBE], stdin=sp.DEVNULL, stdout=sp.PIPE,
+                        stderr=sp.DEVNULL, text=True, timeout=10)
+    except (OSError, sp.SubprocessError):
+        return "unknown"
+    status = result.stdout.strip()
+    return status if status in ("ok", "software", "none") else "unknown"
+
+
+def vulkan_driver_topic(drm: Path = Path("/sys/class/drm")) -> str | None:
+    """Package topic for this GPU's driver. NVIDIA setups differ too much to suggest one."""
+    vendors = set()
+    for path in drm.glob("card*/device/vendor"):
+        try:
+            vendors.add(path.read_text(encoding="ascii").strip())
+        except OSError:
+            continue
+    if "0x10de" in vendors:
+        return None
+    return "vulkan-amd" if "0x1002" in vendors else "vulkan-intel" if "0x8086" in vendors else None
 
 
 def check_gstreamer_h264() -> tuple[bool, list[str]]:
@@ -130,14 +195,6 @@ def check_gstreamer_h264() -> tuple[bool, list[str]]:
     return not missing, missing
 
 
-def profile_hint(info: game.GameInfo) -> str | None:
-    if (info.model == "LDJ" and info.profile is None
-            and info.options.keys().isdisjoint({"iidxtdj", "iidxtdjw"})):
-        return ("For automatic PipeWire ASIO, WMA keysounds and 120 Hz sync in beatmania IIDX, "
-                "pass -iidxtdj or enable TDJ mode in SpiceCfg.")
-    return None
-
-
 def card_reader_fix_commands(sc: pcsc.PcscStatus) -> list[str]:
     """Build a root script from fixed commands only, never from device names or paths."""
     commands = []
@@ -149,6 +206,77 @@ def card_reader_fix_commands(sc: pcsc.PcscStatus) -> list[str]:
     if not sc.socket_present:
         commands.append("systemctl enable --now pcscd.socket")
     return commands
+
+
+_ACTION_LABELS = {
+    "install-spice2x": "Install spice2x",
+    "install-nvidia-stubs": "Install NVIDIA Stubs",
+    "install-dxvk": "Install DXVK",
+    "install-directx": "Install DirectX",
+    "fix-card-reader": "Fix Card Reader",
+}
+
+
+class SetupChecklist:
+    """User-facing results of a single read-only setup inspection."""
+
+    def __init__(self, family: str):
+        self.family = family
+        self.items: list[dict] = []
+
+    def add(self, key: str, label: str, status: str, detail: str, *,
+            action: str | None = None, action_label: str | None = None,
+            package: str | None = None) -> None:
+        item = {
+            "id": key, "label": label, "status": status, "detail": detail,
+            "shared": key in ("wine", "vulkan", "dxvk", "directx", "nvidia_stubs", "gstreamer", "card_reader"),
+        }
+        if action:
+            item.update(action=action, action_label=action_label or _ACTION_LABELS[action])
+        if package and (package in _INSTALL.get(self.family, ()) or
+                        self.family in _INSTALL and package in _SAME_NAME):
+            item["command"] = install_hint(self.family, package)
+        self.items.append(item)
+
+    def card_reader(self, sc: pcsc.PcscStatus, enabled: bool, missing_pcscd: bool) -> None:
+        label = "Smart card reader"
+        if not (enabled or sc.pn533_conflict or sc.acr122u_missing_acsccid):
+            return  # Readers are turned on in spicecfg. Without one, there's nothing to check.
+        if missing_pcscd:
+            self.add("card_reader", label, "recommended",
+                     "Install PC/SC and the drivers for your reader.", package="pcsc")
+        elif sc.acr122u_missing_acsccid:
+            self.add("card_reader", label, "recommended",
+                     "Install the ACS driver so your ACR122U can read FeliCa cards reliably.", package="acsccid")
+        elif not sc.socket_present and self.family == "void":
+            self.add("card_reader", label, "recommended", "Enable the pcscd service with runit.")
+        elif card_reader_fix_commands(sc):
+            detail = ("Your ACR122U is using the NFC driver. Switch to PC/SC to read cards." if sc.pn533_conflict
+                      else "Start the PC/SC service to use your reader.")
+            self.add("card_reader", label, "recommended", detail, action="fix-card-reader")
+        elif not sc.readers:
+            self.add("card_reader", label, "recommended", "Plug in your reader, then click Check again.")
+        else:
+            self.add("card_reader", label, "ok", "Your reader is connected.")
+
+    @property
+    def status(self) -> str:
+        statuses = {item["status"] for item in self.items}
+        if "blocking" in statuses:
+            return "blocking"
+        return "recommended" if "recommended" in statuses else "ready"
+
+    @property
+    def summary(self) -> str:
+        blocking = [item["label"] for item in self.items if item["status"] == "blocking"]
+        recommended = sum(item["status"] == "recommended" for item in self.items)
+        if len(blocking) == 1:
+            return f"You need {blocking[0]} to play."
+        if blocking:
+            return f"{len(blocking)} steps left before you can play."
+        if recommended:
+            return f"Ready to play · {recommended} {'improvement' if recommended == 1 else 'improvements'} available"
+        return "Ready to play"
 
 
 def _has_display() -> bool:

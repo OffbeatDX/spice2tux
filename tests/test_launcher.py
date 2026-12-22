@@ -21,7 +21,7 @@ class LauncherTests(unittest.TestCase):
             def environment():
                 return cli.build_environment(
                     {}, root / "pfx", root / "logs", runtime, info,
-                    linked_dlls=[], software_recorder=False, synced_120hz=False, host_rotated=False,
+                    linked_dlls=[], software_recorder=False, synced_refresh=False, refresh_hz=120, host_rotated=False,
                 )
 
             with mock.patch.object(config, "install_root", return_value=root / "src"):
@@ -125,7 +125,7 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("DP-1", monitors)
         self.assertAlmostEqual(monitors["DP-1"].refresh_hz, 119.98)
         with mock.patch("shutil.which", return_value=None):
-            with display.temporary_refresh_120(monitors, request_switch=False) as synced:
+            with display.temporary_refresh(monitors, request_switch=False) as synced:
                 self.assertTrue(synced)
         self.assertEqual(display.dxvk_config(True), "d3d9.maxFrameLatency = 1")
 
@@ -217,6 +217,72 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("-runas", args)
         self.assertIn("user", args)
 
+    def test_iidx_without_tdj_gets_window_and_bridge_at_60_hz(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertIsNone(game.detect_profile(root, root, "LDJ", "A", {}))
+            (root / "libaio.dll").touch()
+            monitors = {"A": display.Monitor(1920, 1080, 0, 0, 165.0), "B": display.Monitor(1280, 720, 1920, 0, 60.0)}
+            for options, hz in (({}, 60), ({"iidxtdj": ""}, 120), ({"iidxtdjw": ""}, 120)):
+                with self.subTest(options=options):
+                    profile = game.detect_profile(root, root, "LDJ", "A", options)
+                    info = game.GameInfo("LDJ", "A", profile, root, options, "")
+                    self.assertEqual((profile, info.refresh_hz), ("LDJ", hz))
+                    args = cli.build_spice_args([], info, monitors, asio_driver="Spice2x PipeWire")
+                    self.assertIn("-w", args)
+                    self.assertIn("-iidxasio", args)
+                    self.assertEqual("-iidxwsubsize" in args, hz == 120)
+            self.assertIn("maxFrameRate = 60;", display.dxvk_config(False, 60))
+            self.assertEqual(game.GameInfo("KFC", "G", "KFC", root, {}, "").refresh_hz, 120)
+
+    def test_refresh_choices(self):
+        def info(model="KFC", profile="KFC", **options):
+            return game.GameInfo(model, "G", profile, Path("/m"), options, "")
+
+        # Automatic follows the game, then spicecfg's own monitor rate. Unknown games are left alone.
+        self.assertEqual(cli.main_refresh({}, info()), 120)
+        self.assertEqual(cli.main_refresh({}, info(**{"graphics-force-refresh": "60"})), 60)
+        for invalid in ("", "0", "-1", "fast"):
+            self.assertEqual(cli.main_refresh({}, info(**{"graphics-force-refresh": invalid})), 120)
+        self.assertIsNone(cli.main_refresh({}, info("KFC", None)))
+        self.assertEqual(game.parse_spice_args(["-graphics-force-refresh", "60"]), {"graphics-force-refresh": "60"})
+        # A choice always wins, because patches can change what the game expects.
+        for choice in ("60", "120"):
+            for target in (info(), info("LDJ", "LDJ", iidxtdj=""), info("LDJ", "LDJ"), info("J44", None)):
+                self.assertEqual(cli.main_refresh({"main-refresh": choice}, target), int(choice))
+
+        monitors = {name: display.Monitor(1920, 1080, x, 0, 144.0) for x, name in enumerate("ABC")}
+        sub = {"sub-refresh": "60"}
+        self.assertIsNone(cli.sub_refresh({}, info(), monitors))
+        self.assertEqual(cli.sub_refresh(sub, info(), monitors), ("B", 60))
+        self.assertEqual(cli.sub_refresh(sub | {"panel": "C"}, info(), monitors), ("C", 60))
+        self.assertIsNone(cli.sub_refresh(sub | {"panel": "gone"}, info(), monitors))
+        self.assertIsNone(cli.sub_refresh(sub, info(), {"A": monitors["A"]}))
+        self.assertIsNone(cli.sub_refresh(sub, info(), {}))
+        for target in (info(sdvxnosub=""), info("LDJ", "LDJ"), info("LDJ", "LDJ", iidxtdj="", iidxnosub=""),
+                       info("M39", "M39", popnnosub=""), info("J44", None)):
+            self.assertIsNone(cli.sub_refresh(sub, target, monitors))
+
+        self.assertEqual(cli.parse_cli(["--main-refresh=60", "--sub-refresh", "keep"])[0],
+                         {"main-refresh": "60", "sub-refresh": "keep"})
+        for flag in ("--main-refresh=75", "--sub-refresh=auto"):
+            with self.assertRaises(ValueError):
+                cli.parse_cli([flag])
+
+    def test_chosen_rate_limits_frames_for_any_game(self):
+        def dxvk(hz, synced=False, **options):
+            env = cli.build_environment(
+                {}, Path("/p"), Path("/l"), Path("/r"), game.GameInfo("J44", "A", None, Path("/m"), options, ""),
+                linked_dlls=[], software_recorder=False, synced_refresh=synced, refresh_hz=hz, host_rotated=False)
+            return env.get("DXVK_CONFIG")
+
+        with mock.patch.dict(os.environ):
+            os.environ.pop("DXVK_CONFIG", None)
+            self.assertIn("maxFrameRate = 60;", dxvk(60))
+            self.assertNotIn("maxFrameRate", dxvk(60, synced=True))
+            self.assertIsNone(dxvk(None))
+            self.assertIsNone(dxvk(60, cfg=""))
+
     def test_respects_explicit_runas_flag(self):
         info = game.GameInfo("M39", "D", "M39", Path("/tmp/m"), {"runas": "admin"}, "")
         args = cli.build_spice_args(["-runas", "admin"], info, {})
@@ -253,13 +319,13 @@ class LauncherTests(unittest.TestCase):
             env_default = cli.build_environment(
                 {}, root / "pfx", root / "logs", root / "rt", info,
                 linked_dlls=["d3d9", "dsdmo"], software_recorder=False,
-                synced_120hz=True, host_rotated=False,
+                synced_refresh=True, refresh_hz=120, host_rotated=False,
             )
             self.assertIn("dsdmo=n,b", env_default["WINEDLLOVERRIDES"])
             env_builtin = cli.build_environment(
                 {"wine-effects": True}, root / "pfx", root / "logs", root / "rt", info,
                 linked_dlls=["d3d9"], software_recorder=False,
-                synced_120hz=True, host_rotated=False,
+                synced_refresh=True, refresh_hz=120, host_rotated=False,
             )
             self.assertIn("dsdmo=b", env_builtin["WINEDLLOVERRIDES"])
 
@@ -274,7 +340,7 @@ class LauncherTests(unittest.TestCase):
             env = cli.build_environment(
                 {}, root / "pfx", root / "logs", rt, info,
                 linked_dlls=[], software_recorder=True,
-                synced_120hz=False, host_rotated=False,
+                synced_refresh=False, refresh_hz=120, host_rotated=False,
             )
             self.assertIn("stubs64", env["WINEPATH"])
             self.assertIn("record", env["WINEPATH"])
@@ -293,6 +359,7 @@ class LauncherTests(unittest.TestCase):
             bundled_rt = root / "sys/runtime"
             (bundled_rt / "bin").mkdir(parents=True)
             (bundled_rt / "plugins/record").mkdir(parents=True)
+            (bundled_rt / "stubs64").mkdir()
             daemon = bundled_rt / "bin/spice2tux-pipewire"
             daemon.write_text("#!/bin/sh\n")
             daemon.chmod(0o755)
@@ -323,11 +390,12 @@ class LauncherTests(unittest.TestCase):
                 env = cli.build_environment(
                     {}, root / "pfx", root / "logs", user_rt, info,
                     linked_dlls=["dsdmo"], software_recorder=True,
-                    synced_120hz=False, host_rotated=False,
+                    synced_refresh=False, refresh_hz=120, host_rotated=False,
                 )
                 self.assertEqual(env.get("SPICE_IIDX_RECORD"), "1")
                 self.assertIn(cli._wine_path(bundled_rt / "plugins"), env["WINEPATH"])
                 self.assertIn(cli._wine_path(bundled_rt / "plugins/record"), env["WINEPATH"])
+                self.assertIn(cli._wine_path(bundled_rt / "stubs64"), env["WINEPATH"])
                 self.assertEqual(env.get("ALSA_CONFIG_PATH"), str(alsa))
                 self.assertEqual(env["LD_PRELOAD"].split(":")[0], str(pcsc_filter))
 

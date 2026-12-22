@@ -263,7 +263,7 @@ namespace {
         return NV_ENC_SUCCESS;
     }
 
-    const char *NVENCAPI error(void *) { return "Spice2x software H.264 encoder"; }
+    const char *NVENCAPI error(void *) { return "spice2x software H.264 encoder"; }
 }
 
 extern "C" __declspec(dllexport) void WINAPI SpiceEnableRecorder() {

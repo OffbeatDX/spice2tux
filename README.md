@@ -3,7 +3,7 @@
 Run **spice2x games** on Linux with **unmodified [spice2x](https://github.com/spice2x/spice2x.github.io)** — without polluting your Windows game folders.
 
 ### What it does for you
-- **Desktop launcher & shortcuts** — Manage your games, tune settings in plain English, configure controls (`SpiceCfg`), and create desktop or Steam shortcuts without touching a terminal.
+- **Desktop launcher & shortcuts** — Manage your games, tune settings in plain English, open `spicecfg` for controls, patches and options, and create desktop or Steam shortcuts without touching a terminal.
 - **Zero-hassle runtime setup** — Auto-discovers Wine 10.1+ / Proton / Lutris runners and existing DXVK/DirectX caches, with one-click `--install-dxvk` and SHA-256-verified `--install-directx`.
 - **Low-latency PipeWire audio** out of the box (built-in PipeWire ASIO bridge for ASIO and exclusive-WASAPI spice2x games — no JACK or WineASIO setup needed).
 - **Working DirectSound FX & WMAv2 audio decoding** under Wine (drop-in `dsdmo.dll` and `SpiceWMA.dll` plugins).
@@ -20,7 +20,10 @@ Install these once through your distro's package manager:
 - **Wine** 10.1 or newer (64-bit) *(or an existing Steam Proton / Lutris Wine 10.1+ runner)*
 - **Vulkan** drivers for your GPU
 - **PipeWire** and **Python 3.10+**
+- *(To match the refresh rate or rotate the screen)* `kscreen-doctor` on KDE Plasma, `wlr-randr` on Sway and similar, `gdctl` on GNOME (rotation only) or `xrandr` on X11. Hyprland needs nothing extra.
 - *(For in-game H.264 video playback)* GStreamer plugins: `gst-plugins-good`, `gst-plugins-bad`, `gst-plugins-libav`
+
+The launcher checks these for each game and gives you the install command for most missing packages on Arch, Debian/Ubuntu, Fedora, openSUSE and Void.
 
 ### 2. Install `spice2tux`
 - **Arch Linux (AUR):** install [`spice2tux-bin`](https://aur.archlinux.org/packages/spice2tux-bin) from the AUR.
@@ -35,20 +38,30 @@ Install these once through your distro's package manager:
   3. Open **Spice2Tux** from your desktop application menu (or run `spice2tux` in a terminal).
 
 ### 3. Add `spice64.exe` and play
-Download official **[spice2x `26-12-21` or newer](https://github.com/spice2x/spice2x.github.io/releases)** and put `spice64.exe` (and `spicecfg.exe`) into your game folder just like on Windows.
+In the **Spice2Tux** launcher:
 
-In the **Spice2Tux** launcher, click **Add Game**, select your game folder, use **Install DXVK** / **Install DirectX** if prompted, click **Configure Controls (SpiceCfg)**, and hit **Play**.
+1. Click **Add Game** and select your game folder.
+2. Click **Install spice2x** if the folder doesn't have it yet, and choose the stable version or the pre-release. This adds official `spice64.exe` (`spice.exe` for 32-bit games) and `spicecfg.exe` to the game folder, plus any NVIDIA stubs the game needs to the Linux runtime.
+3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX and SDVX need both, and 64-bit pop'n needs DXVK.
+4. Click **Configure** to open spicecfg, then hit **Play**.
+
+To switch versions later, open **Details** and click **Change version** next to spice2x.
+
+You can also download **[spice2x](https://github.com/spice2x/spice2x.github.io/releases)** yourself and put it into the game folder just like on Windows. Use `26-12-21` or newer: earlier versions can crash on Linux when a card reader is on.
 
 Or from the CLI:
 ```bash
-# One-time DXVK / DirectX June 2010 install (optional if Steam/Proton already has them)
+# Add official spice2x to the game folder (skip this if it's already there)
+spice2tux --game /path/to/game --install-spice2x
+
+# One-time DXVK / DirectX June 2010 install (skip this if Steam/Proton already has them)
 spice2tux --install-dxvk
 spice2tux --install-directx
 
 # Check that Wine, Vulkan, DXVK, GStreamer, PipeWire, and your card reader are detected
 spice2tux --game /path/to/game --check
 
-# Open SpiceCfg to bind your controller
+# Open spicecfg to bind your controller
 spice2tux --game /path/to/game -- -cfg
 
 # Launch (pass any normal spice2x flags after your Linux options)
@@ -62,15 +75,19 @@ spice2tux --game /path/to/game [your spice2x flags]
 These are `spice2tux`'s own Linux options (any standard spice2x flags like `-scard`, `-url`, `-p`, `-ea`, `-iidxtdj`, `-autoorientation`, etc. pass straight through to `spice64.exe`):
 
 - `--gui` — Opens the desktop launcher (also the default when running `spice2tux` with no arguments on a desktop).
-- `--save-config` / `--add-game` / `--list-games` — Persist per-game options & Spice2x flags or manage your saved game library.
-- `--install-dxvk` / `--install-directx` — Download and verify DXVK x64 `d3d9.dll` or DirectX June 2010 libraries into `~/.local/share/spice2tux/runtime/`.
+- `--save-config` / `--add-game` / `--list-games` — Persist per-game options & spice2x flags or manage your saved game library.
+- `--install-spice2x` — Download official spice2x into the `--game` folder and check it against GitHub's SHA-256. Add `--spice2x-channel stable|prerelease` to choose a version. The default is the newest stable version that supports Wine, or the pre-release until there is one.
+- `--install-nvidia-stubs` — Download spice2x's NVIDIA stub DLLs into `~/.local/share/spice2tux/runtime/stubs64/`. Some games, such as SDVX and recent IIDX versions, can't start without them on any graphics card, NVIDIA included, because Wine doesn't provide these DLLs. `--check` tells you if your game needs them.
+- `--install-dxvk` / `--install-directx` — Download DXVK x64 `d3d9.dll` or DirectX June 2010 libraries, check their SHA-256, and put them in `~/.local/share/spice2tux/runtime/`.
 - `--create-shortcut` / `--add-to-steam` — Create a desktop app-menu shortcut or add a game to Steam (exit Steam first).
 - `--diagnostics` — Print a path-sanitized support report (OS, setup checks, recent log).
 - `--fix-card-reader` — Enable `pcscd.socket` and resolve ACR122U `pn533_usb` driver conflicts.
 - `--audio-preset low|balanced|safe` — Choose PipeWire/ASIO buffer presets (`32f`, `64f`, `128f`).
 - `--gpu-profile standard|peak|auto` — Hold stable AMDGPU clocks during play.
 - `--software-recorder` — Enable the standalone x264/FFmpeg software NVENC shim for IIDX recording on non-NVIDIA GPUs.
-- `--keep-refresh` — Stay on your desktop refresh rate instead of temporarily switching to 120 Hz.
+- `--main-refresh auto|60|120` — The refresh rate your game expects. Automatic uses 120 Hz for recent SDVX and pop'n and for IIDX in TDJ mode, 60 Hz for other IIDX setups, and leaves other games alone. Choose `60` if you use a 60 Hz patch.
+- `--sub-refresh keep|60|120` — Set the subscreen monitor's refresh rate during play.
+- `--keep-refresh` — Leave your monitors at their desktop refresh rate and only limit the game's frame rate.
 - `--audio auto|pipewire|wineasio|wasapi` — Override the audio backend (default `auto` uses the built-in PipeWire ASIO bridge).
 - `--wine-effects` / `--wine-keysounds` — Fall back to Wine's built-in `dsdmo.dll` or WMA decoder.
 - `--fps` — Show the DXVK FPS overlay.
@@ -82,12 +99,13 @@ These are `spice2tux`'s own Linux options (any standard spice2x flags like `-sca
 
 `spice2tux` uses your distro's standard `pcscd` service, so any PC/SC reader (ACR122U, ACR1252U, Sony PaSoRi, etc.) works cleanly:
 
-1. Install `pcsclite` and `ccid` (plus `acsccid` on Arch / `libacsccid1` on Debian & Ubuntu / `pcsc-lite-acsccid` on Fedora for ACS ACR122U/ACR1252U readers), then click **Fix Card Reader** in the launcher or run:
+1. Install `pcsclite` and `ccid` (plus `acsccid` on Arch / `libacsccid1` on Debian & Ubuntu / `pcsc-lite-acsccid` on Fedora for ACS ACR122U/ACR1252U readers), and turn on the card reader option in spicecfg (**Configure**).
+2. If the launcher shows a card reader problem under **Details**, click **Fix Card Reader** or run:
    ```bash
    spice2tux --fix-card-reader
    ```
    *(Or manually enable `pcscd.socket` and, for ACR122U readers, blacklist `pn533`, `pn533_usb`, and `nfc` in `/etc/modprobe.d/blacklist-pn533.conf`.)*
-2. Confirm your reader shows up under `PC/SC readers` with `spice2tux --game /path/to/game --check`.
+3. Confirm your reader shows up under `PC/SC readers` with `spice2tux --game /path/to/game --check`.
 
 Games launched by `spice2tux` automatically ignore YubiKey readers so your card reader gets slot 1. Other applications can still use your YubiKey. Run `--check` to see which readers are ignored, or set `SPICE2TUX_ALLOW_YUBIKEY=1` to show them in the game too.
 

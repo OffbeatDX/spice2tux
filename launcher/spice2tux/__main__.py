@@ -1,4 +1,4 @@
-"""CLI entry point for spice2tux: wraps stock upstream spice64.exe without touching the game folder."""
+"""CLI entry point for launching and installing stock upstream spice2x."""
 import contextlib
 import ctypes
 import fcntl
@@ -11,7 +11,7 @@ import sys
 
 from . import amdgpu, audio, config, diagnostics, directx, display, game, gui, pcsc, runtime_setup, shortcuts
 
-HELP = """spice2tux [Linux options] [--] [Spice2x arguments...]
+HELP = """spice2tux [Linux options] [--] [spice2x arguments...]
 
 Runs stock upstream spice64.exe (or spice.exe) under Wine while keeping all
 Linux-specific DLLs (DXVK, DirectX June 2010, stubs, optional plugins) in a
@@ -21,8 +21,8 @@ Linux options:
   --game DIR|NAME         Game folder or saved game name (default: current directory)
   --add-game              Add the game to the saved library and exit
   --list-games            List saved games and exit
-  --save-config           Save options and Spice2x arguments (continues with --check or --setup)
-  --exe NAME              Spice executable in game folder (default: spice64.exe)
+  --save-config           Save options and spice2x arguments (continues with --check or --setup)
+  --exe NAME              spice2x executable in game folder (default: spice64.exe, or spice.exe for 32-bit games)
   --runtime DIR           Linux runtime directory for DXVK/stubs/plugins
   --wine EXE              Wine executable (default: $SPICE2X_WINE or auto-detect)
   --wine-prefix DIR       Wine prefix (default: $WINEPREFIX or per-game prefix)
@@ -32,16 +32,24 @@ Linux options:
   --pw-quantum N          PipeWire quantum request (16, 32, 64, 128, 256, 512, 1024)
   --asio-buffer N         ASIO callback block size (32, 64, 128, 256, 512, 1024)
   --panel OUTPUT          XRandR output name for secondary touch panel
-  --refresh-120           Switch primary monitor to 120 Hz on KDE during play (default for 120 Hz games)
-  --keep-refresh          Keep the desktop refresh rate instead of switching to 120 Hz
+  --main-refresh RATE     Main screen rate the game expects: `auto`, `60`, or `120`
+                          (default: `auto`; choose 60 if you use a 60 Hz patch)
+  --sub-refresh RATE      Subscreen monitor rate during play: `keep`, `60`, or `120` (default: `keep`)
+  --refresh-120           Same as --main-refresh 120, and turns off a saved --keep-refresh
+  --keep-refresh          Keep the desktop refresh rate during play
   --dx-redist DIR         Local directory containing DirectX June 2010 x64 .cab files
+  --install-spice2x       Download official spice64.exe or spice.exe and spicecfg.exe
+                          into a validated game folder and exit
+  --spice2x-channel NAME  Version for --install-spice2x: `stable` or `prerelease`
+                          (default: newest stable that supports Wine, else the pre-release)
+  --install-nvidia-stubs  Download official 64-bit NVIDIA stub DLLs into the Linux runtime (stubs64/) and exit
   --install-dxvk          Download the latest DXVK x64 d3d9.dll into the runtime and exit
   --install-directx       Download and verify DirectX June 2010 x64 libraries and exit
   --wine-effects          Use Wine's built-in dsdmo.dll instead of spice2tux's dsdmo.dll
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
   --software-recorder     Enable optional standalone x264/FFmpeg nvEncodeAPI64.dll for IIDX
   --gpu-profile MODE      AMDGPU clock policy during play (`auto`, `standard`, or `peak`)
-  --guest                 Enable Spice's local guest server (`-ea`) even without `-url`
+  --guest                 Enable spice2x's local guest server (`-ea`) even without `-url`
   --fps                   Show DXVK FPS HUD
   --no-profile            Skip automatic game-specific window/audio defaults
   --check                 Print detected setup and diagnostics without launching
@@ -58,12 +66,14 @@ Linux options:
 VALUE_FLAGS = {
     "--game", "--exe", "--runtime", "--wine", "--wine-prefix",
     "--controller-mode", "--audio", "--audio-preset", "--pw-quantum", "--asio-buffer",
-    "--panel", "--dx-redist", "--gpu-profile",
+    "--panel", "--dx-redist", "--gpu-profile", "--spice2x-channel",
+    "--main-refresh", "--sub-refresh",
 }
 BOOL_FLAGS = {
     "--save-config", "--list-games", "--add-game",
     "--refresh-120", "--keep-refresh", "--wine-effects", "--wine-keysounds",
     "--software-recorder", "--guest", "--fps", "--install-dxvk", "--install-directx",
+    "--install-spice2x", "--install-nvidia-stubs",
     "--no-profile", "--check", "--diagnostics", "--fix-card-reader", "--gui", "--setup",
     "--create-shortcut", "--add-to-steam", "--version", "--help",
 }
@@ -91,6 +101,12 @@ def parse_cli(argv: list[str]) -> tuple[dict, list[str]]:
                 raise ValueError("--audio-preset expects low, balanced, or safe")
             if key == "gpu-profile" and val not in ("auto", "standard", "peak"):
                 raise ValueError("--gpu-profile expects auto, standard, or peak")
+            if key == "main-refresh" and val not in config.MAIN_REFRESH:
+                raise ValueError("--main-refresh expects auto, 60, or 120")
+            if key == "sub-refresh" and val not in config.SUB_REFRESH:
+                raise ValueError("--sub-refresh expects keep, 60, or 120")
+            if key == "spice2x-channel" and val not in ("stable", "prerelease"):
+                raise ValueError("--spice2x-channel expects stable or prerelease")
             if key == "controller-mode" and val not in ("raw", "mapped"):
                 raise ValueError("--controller-mode expects raw or mapped")
             opts[key] = val
@@ -107,7 +123,7 @@ def merge_config_opts(saved: config.GameConfig, opts: dict) -> dict:
         if value and key not in ("extra_spice_args", "name")
     }
     if opts.get("refresh-120"):
-        defaults["keep-refresh"] = False
+        defaults |= {"keep-refresh": False, "main-refresh": "120"}
     return defaults | opts
 
 
@@ -150,6 +166,26 @@ def resolve_gpu_profile(opts: dict, state_dir: Path) -> str:
     return config.load_game_config(state_dir).gpu_profile
 
 
+def main_refresh(opts: dict, info: game.GameInfo) -> int | None:
+    """The rate the game expects, or None to leave the screen and frame rate alone."""
+    choice = opts.get("main-refresh", "auto")
+    return info.refresh_hz if choice == "auto" else int(choice)
+
+
+def sub_refresh(opts: dict, info: game.GameInfo,
+                monitors: dict[str, display.Monitor]) -> tuple[str, int] | None:
+    """The subscreen's monitor and the rate chosen for it, if it should change."""
+    choice = opts.get("sub-refresh", "keep")
+    name = subscreen_monitor(monitors, opts.get("panel"))
+    if choice == "keep" or not info.has_subscreen or name not in monitors:
+        return None
+    return name, int(choice)
+
+
+def subscreen_monitor(monitors: dict[str, display.Monitor], panel: str | None) -> str | None:
+    return panel or next(iter(list(monitors)[1:]), None)
+
+
 def strip_orientation_args(args: list[str]) -> list[str]:
     """Remove orientation flags once the host has already rotated the desktop."""
     out: list[str] = []
@@ -181,7 +217,7 @@ def build_spice_args(
     host_rotated: bool = False,
     inject_wma_hook: bool = False,
 ) -> list[str]:
-    """Compose Spice2x arguments without clobbering user settings or ea3-config.xml servers."""
+    """Compose spice2x arguments without clobbering user settings or ea3-config.xml servers."""
     given = info.options.keys()
     defaults: list[str] = []
 
@@ -229,8 +265,8 @@ def build_spice_args(
 
             if panel and (panel == main_name or panel not in monitors):
                 raise ValueError(f"Unknown secondary display: {panel}")
-            sub_name = panel or next((m for m in monitors if m != main_name), None)
-            if sub_name:
+            sub_name = subscreen_monitor(monitors, panel)
+            if sub_name and info.has_subscreen:
                 sub = monitors[sub_name]
                 prefix = {"LDJ": "iidx", "KFC": "sdvx", "M39": "popn"}[info.profile]
                 add(prefix + "wsubsize", f"{sub.width},{sub.height}")
@@ -296,7 +332,8 @@ def build_environment(
     *,
     linked_dlls: list[str],
     software_recorder: bool,
-    synced_120hz: bool,
+    synced_refresh: bool,
+    refresh_hz: int | None,
     host_rotated: bool,
     asio_ring_path: str | None = None,
 ) -> dict[str, str]:
@@ -331,9 +368,11 @@ def build_environment(
     if env.get("WINEPATH"):
         winepath_parts.append(env["WINEPATH"])
 
-    stubs = runtime / "stubs64"
-    if info.model in ("LDJ", "KFC") and stubs.is_dir():
-        winepath_parts.append(_wine_path(stubs))
+    if info.model in ("LDJ", "KFC"):
+        for root in dict.fromkeys((runtime, config.bundled_runtime_dir())):
+            stubs = root / "stubs64"
+            if stubs.is_dir():
+                winepath_parts.append(_wine_path(stubs))
 
     if winepath_parts:
         env["WINEPATH"] = ";".join(winepath_parts)
@@ -356,8 +395,8 @@ def build_environment(
     else:
         env.pop("SPICE2X_HOST_ORIENTATION", None)
 
-    if info.profile and "cfg" not in info.options:
-        env.setdefault("DXVK_CONFIG", display.dxvk_config(synced_120hz))
+    if refresh_hz and "cfg" not in info.options:
+        env.setdefault("DXVK_CONFIG", display.dxvk_config(synced_refresh, refresh_hz))
 
     if opts.get("fps"):
         env["DXVK_HUD"] = "fps"
@@ -420,14 +459,36 @@ def check_setup(
     opts: dict,
     buffers: dict,
 ) -> tuple[str, bool]:
+    report, ok, _ = inspect_setup(game_dir, exe_name, runtime, state_dir, info, wine, prefix,
+                                  prefix_source, monitors, opts, buffers, gui=False)
+    return report, ok
+
+
+def inspect_setup(
+    game_dir: Path,
+    exe_name: str,
+    runtime: Path,
+    state_dir: Path,
+    info: game.GameInfo,
+    wine: str,
+    prefix: Path,
+    prefix_source: str,
+    monitors: dict[str, display.Monitor],
+    opts: dict,
+    buffers: dict,
+    *,
+    gui: bool = True,
+) -> tuple[str, bool, diagnostics.SetupChecklist]:
+    """Run each probe once and keep CLI instructions out of the web report."""
     distro = diagnostics.detect_distro()
+    checks = diagnostics.SetupChecklist(distro.family)
 
     def hint(topic: str) -> str:
         return "\n      " + diagnostics.install_hint(distro.family, topic)
 
     lines = [
         f"Game folder       {game_dir}",
-        f"Spice executable  {game_dir / exe_name}",
+        f"spice2x           {game_dir / exe_name}" if gui else f"spice2x exe       {game_dir / exe_name}",
         f"Profile           {info.display_name}",
         f"Wine prefix       {prefix} ({prefix_source})",
         f"Linux runtime     {runtime}",
@@ -436,36 +497,130 @@ def check_setup(
     ]
     errors: list[str] = []
     notes: list[str] = []
-    if profile_note := diagnostics.profile_hint(info):
-        notes.append(profile_note)
-
+    stubs, _ = runtime_setup.find_nvidia_stubs(runtime)
+    needed_stubs = runtime_setup.missing_nvidia_dlls(info, game_dir, prefix)
+    if (opts.get("software-recorder") and info.model == "LDJ" and "iidxnorec" not in info.options
+            and config.runtime_file(runtime, "plugins", "record", "nvEncodeAPI64.dll")):
+        # The IIDX recorder supplies its own copy. It stays off with -iidxnorec.
+        needed_stubs = [name for name in needed_stubs if name != "nvEncodeAPI64.dll"]
+    missing_stubs = [name for name in needed_stubs if name not in stubs]
+    title = game.GAMES[info.model].display_name if info.model in game.GAMES else "This game"
+    detected = game.detect_game_data(game_dir)
+    # Shared DXVK and DirectX are 64-bit, so older 32-bit games can't use them.
+    is_64bit = detected.arch == "x64" if detected else exe_name != "spice.exe"
+    # Without DXVK, SDVX can't start and IIDX is missing graphics.
+    needs_dxvk = is_64bit and info.model in ("LDJ", "KFC", "M39")
+    needs_directx = is_64bit and info.model in ("LDJ", "KFC")
+    # Installing writes the standard name, so it can't replace a renamed executable.
+    can_change = detected is not None and detected.spice_exe == exe_name
     if not (game_dir / exe_name).is_file():
-        errors.append(f"Missing {exe_name} in {game_dir}. Download stock upstream Spice2x into the game folder.")
+        action = None
+        if detected:
+            advice = f"Detected {detected.title} ({detected.arch})."
+            if (game_dir / detected.spice_exe).is_file():
+                detail = (f"{detected.title} ({detected.arch}) has {detected.spice_exe}, "
+                          f"but the launcher is looking for {exe_name}.")
+            else:
+                detail = f"Adds {detected.spice_exe} to this folder for {detected.title} ({detected.arch})."
+                if missing_stubs:
+                    detail += " Also adds the NVIDIA stubs it needs to start."
+                action = "install-spice2x"
+                advice += " Run --install-spice2x."
+            if exe_name != detected.spice_exe:
+                advice += f" Launch with --exe {detected.spice_exe}."
+        else:
+            advice = "Download stock upstream spice2x into the game folder."
+            detail = f"Choose a folder with the game’s DLL files or a modules folder. You can also put {exe_name} here."
+        errors.append(f"Missing {exe_name} in {game_dir}. {advice}")
+        checks.add("spice_exe", "spice2x", "blocking", detail, action=action)
+        spice_adds_stubs = action is not None
+    elif "scard" in info.options and not runtime_setup.supports_wine(game_dir / exe_name):
+        spice_adds_stubs = False
+        errors.append(f"This {exe_name} is too old to use a card reader on Linux, and can crash at startup. "
+                      + ("Run --install-spice2x to replace it." if can_change else "Replace it with a newer spice2x."))
+        checks.add("spice_exe", f"spice2x {runtime_setup.SPICE2X_MIN} or newer", "blocking",
+                   "This version crashes on Linux when a card reader is on. " + (
+                       f"Updating replaces {exe_name} and spicecfg.exe, and keeps your settings." if can_change else
+                       f"Replace {exe_name} with a newer spice2x."),
+                   action="install-spice2x" if can_change else None, action_label="Update spice2x")
+    else:
+        spice_adds_stubs = False
+        checks.add("spice_exe", "spice2x", "ok", f"{exe_name} is in the game folder.",
+                   action="install-spice2x" if can_change else None, action_label="Change version")
 
     wine_exe = shutil.which(wine)
     if not wine_exe:
         errors.append(f"Cannot find {wine}. Install 64-bit Wine 10.1+ or pass --wine PATH." + hint("wine"))
+        checks.add("wine", "Wine", "blocking", "Install 64-bit Wine 10.1 or later to run Windows games.", package="wine")
     else:
         ver = _wine_version(wine_exe)
         lines.append(f"Wine              {wine_exe} ({ver})")
         version = runtime_setup.parse_wine_version(ver)
         if version and version < (10, 1):
             notes.append(f"DXVK 3 requires Wine 10.1 or later. Upgrade {ver} or pass --wine PATH to a newer build.")
+            checks.add("wine", "Wine", "recommended",
+                       f"Upgrade Wine {version[0]}.{version[1]} to 10.1 or later for DXVK 3.")
+        else:
+            checks.add("wine", "Wine", "ok", f"Version {version[0]}.{version[1]}" if version else wine_exe)
 
+    dxvk, source = runtime_setup.find_dxvk_d3d9(game_dir, runtime)
+    if not dxvk and not (game_dir / "d3d9.dll").exists():
+        dxvk, source = runtime_setup.native_dll(prefix, "d3d9.dll", b"DXVK"), "Wine prefix"
     if not _has_lib("libvulkan.so.1"):
         errors.append("Install the 64-bit Vulkan loader and your GPU Vulkan driver." + hint("vulkan"))
-    dxvk, source = runtime_setup.find_dxvk_d3d9(game_dir, runtime)
+        checks.add("vulkan", "Vulkan", "blocking",
+                   "Install the 64-bit Vulkan loader and your graphics driver.", package="vulkan")
+    elif (driver := diagnostics.check_vulkan_driver()) in ("none", "software"):
+        topic = diagnostics.vulkan_driver_topic()
+        advice = hint(topic) if topic else ""
+        if driver == "none" and (dxvk or needs_dxvk):
+            errors.append("No Vulkan driver found for your graphics card, and DXVK needs one." + advice)
+            checks.add("vulkan", "Vulkan", "blocking",
+                       "Install the Vulkan driver for your graphics card.", package=topic)
+        elif driver == "none":
+            notes.append("No Vulkan driver found for your graphics card. DXVK won't work without one." + advice)
+            checks.add("vulkan", "Vulkan", "recommended",
+                       "Install the Vulkan driver for your graphics card. DXVK won’t work without it.", package=topic)
+        else:
+            notes.append("Vulkan is running on the CPU, so games will be very slow." + advice)
+            checks.add("vulkan", "Vulkan", "recommended",
+                       "Vulkan is running on your CPU, so games will be very slow. "
+                       "Install the driver for your graphics card.", package=topic)
+    else:
+        checks.add("vulkan", "Vulkan", "ok",
+                   "Graphics driver found" if driver == "ok" else "64-bit loader installed")
     if dxvk:
         lines.append(f"DXVK              {dxvk} ({source})")
+        checks.add("dxvk", "DXVK", "ok", {
+            "runtime": "Shared across your games",
+            "game folder": "Included in the game folder",
+            "Proton/Lutris cache": "Provided by Proton or Lutris",
+            "Wine prefix": "Installed in the Wine prefix",
+        }.get(source, str(dxvk)))
     elif (game_dir / "d3d9.dll").exists():
-        notes.append("Game d3d9.dll is not a valid x64 DLL and blocks DXVK overrides from --install-dxvk.")
+        (errors if needs_dxvk else notes).append(
+            "Game d3d9.dll is not a valid x64 DLL and blocks DXVK overrides from --install-dxvk.")
+        checks.add("dxvk", "DXVK", "blocking" if needs_dxvk else "recommended",
+                   "The game’s d3d9.dll isn’t a valid 64-bit file, and it’s used instead of shared DXVK. "
+                   "Rename or remove it.")
+    elif needs_dxvk:
+        errors.append(f"{title} needs DXVK. Run --install-dxvk to install it.")
+        checks.add("dxvk", "DXVK", "blocking",
+                   "Without it, the game may not start or parts of the picture can go missing.",
+                   action="install-dxvk")
     else:
         notes.append("No DXVK d3d9.dll found. WineD3D will be used. Run --install-dxvk to install DXVK.")
+        checks.add("dxvk", "DXVK", "recommended",
+                   "Run the game’s graphics through Vulkan instead of Wine’s slower renderer.", action="install-dxvk")
 
     video_ok, missing_video = diagnostics.check_gstreamer_h264()
     lines.append("Video (H.264)     " + ("available" if video_ok else "missing " + ", ".join(missing_video)))
     if not video_ok:
         notes.append("For in-game H.264 playback, install GStreamer and its plugins." + hint("gstreamer"))
+        checks.add("gstreamer", "In-game video", "recommended",
+                   "Install GStreamer and its plugins to play H.264 videos.", package="gstreamer")
+    else:
+        checks.add("gstreamer", "In-game video", "ok", "H.264 playback via GStreamer")
 
     if monitors:
         desc = ", ".join(
@@ -475,18 +630,78 @@ def check_setup(
         lines.append(f"Displays          {desc}")
     else:
         notes.append("No XRandR displays detected (Wayland native Wine or missing xrandr).")
+    refresh_hz = None if "cfg" in info.options else main_refresh(opts, info)
+    if refresh_hz:
+        lines.append(f"Main screen       {refresh_hz} Hz expected during play")
+        orient = None
+        if info.profile:
+            with contextlib.suppress(ValueError):  # An invalid rotation is reported at launch.
+                orient = display.requested_orientation(info.options)
+        keep = opts.get("keep-refresh")
+        tool = display.missing_tool(monitors, orient, None if keep else refresh_hz)
+        if not tool and not keep and (sub := sub_refresh(opts, info, monitors)):
+            tool = display.missing_tool({sub[0]: monitors[sub[0]]}, None, sub[1])
+        if tool:
+            notes.append(f"Install {tool} to change the refresh rate or rotate the screen during play." + hint(tool))
+            checks.add("display", "Display control", "recommended",
+                       "Rotating the screen needs gdctl, which comes with GNOME 48 or later." if tool == "gdctl" else
+                       f"Install {tool} so Spice2Tux can set the refresh rate and rotation while you play.",
+                       package=tool)
+        main_name = next(iter(monitors), None)
+        if main_name and 0 < monitors[main_name].refresh_hz < refresh_hz - 1:
+            fastest = display.fastest_rate(main_name)
+            if fastest and fastest < refresh_hz - 1:
+                detail = (f"Your monitor can’t reach the game’s {refresh_hz} Hz at this resolution. "
+                          "If you use a 60 Hz patch, set Main screen refresh rate to 60 Hz.")
+                notes.append(detail if gui else detail.replace(
+                    "set Main screen refresh rate to 60 Hz", "add --main-refresh 60"))
+                checks.add("refresh", "Monitor refresh rate", "recommended", detail)
 
     pw_daemon = audio.find_pipewire_daemon(runtime)
     asio_dll = audio.find_asio_dll(runtime)
     audio_mode = opts.get("audio", "auto")
-    if audio_mode == "wineasio":
-        lines.append("Audio             WineASIO")
+    no_pipewire = False
+    if gui and not audio.use_bridge("auto", info.options):
+        audio_path = "spice2x audio settings"
+        audio_detail = audio_path
+    elif gui and (not info.profile or "cfg" in info.options):
+        audio_path = "Wine WASAPI"
+        audio_detail = audio_path
+    elif audio_mode == "wineasio":
+        audio_path = audio_detail = "WineASIO"
     elif pw_daemon and asio_dll and audio_mode in ("auto", "pipewire"):
-        lines.append(f"Audio             PipeWire ASIO bridge ({pw_daemon})")
+        no_pipewire = not audio.pipewire_available()
+        if no_pipewire:
+            audio_detail = "Wine WASAPI (PipeWire isn't running)"
+        else:
+            audio_path = "PipeWire ASIO bridge"
+            audio_detail = f"{audio_path} ({pw_daemon})"
     else:
-        lines.append("Audio             Wine ALSA/PipeWire WASAPI" + ("" if _has_lib("libpipewire-0.3.so.0") else " (libpipewire missing)"))
+        audio_path = "Wine WASAPI"
+        audio_detail = "Wine ALSA/PipeWire WASAPI"
+        if not _has_lib("libpipewire-0.3.so.0"):
+            audio_detail += " (libpipewire missing)"
+    lines.append(f"Audio             {audio_detail}")
+    if no_pipewire:
+        notes.append("PipeWire isn't running, so games will use Wine's normal audio, which has more delay.")
+        checks.add("audio", "Audio", "recommended",
+                   "PipeWire isn’t running, so games will use Wine’s normal audio, which has more delay. "
+                   "Install or start PipeWire for low-latency audio.")
+    else:
+        checks.add("audio", "Audio", "ok", audio_path)
 
     if info.model in ("LDJ", "KFC"):
+        if missing_stubs:
+            errors.append(f"{title} can't start without {', '.join(missing_stubs)}. Wine doesn't include "
+                          "NVIDIA's DLLs on any GPU. Run --install-nvidia-stubs.")
+            if not spice_adds_stubs:
+                checks.add("nvidia_stubs", "NVIDIA stubs", "blocking",
+                           f"{title} can’t start without these files, and Wine doesn’t include them.",
+                           action="install-nvidia-stubs")
+        elif needed_stubs:
+            folders = dict.fromkeys(str(stubs[name].parent) for name in needed_stubs)
+            lines.append(f"NVIDIA stubs      {', '.join(needed_stubs)} ({', '.join(folders)})")
+            checks.add("nvidia_stubs", "NVIDIA stubs", "ok", "Shared across your games")
         dsdmo = config.runtime_file(runtime, "plugins", "dsdmo.dll")
         lines.append(
             f"DirectSound FX    {dsdmo} (prefix-linked)"
@@ -496,33 +711,45 @@ def check_setup(
     if info.model == "LDJ":
         wma = config.runtime_file(runtime, "plugins", "SpiceWMA.dll")
         lines.append(
-            f"IIDX WMA decoder  {wma} (auto -k SpiceWMA.dll)"
+            f"IIDX WMA decoder  {wma} " + ("(automatic)" if gui else "(auto -k SpiceWMA.dll)")
             if wma and not opts.get("wine-keysounds")
             else "IIDX WMA decoder  Wine built-in"
         )
     gpu_profile = resolve_gpu_profile(opts, state_dir)
     if gpu_profile in ("standard", "peak"):
-        lines.append(f"AMDGPU clocks     {gpu_profile} (saved or --gpu-profile)")
+        lines.append(f"AMDGPU clocks     {gpu_profile}" + ("" if gui else " (saved or --gpu-profile)"))
 
     if buffers:
         buf_summary = ", ".join(f"{b.label} {b.requested}f" for b in buffers.values())
         lines.append(f"Audio buffers     {buf_summary}")
 
-    if info.profile in ("LDJ", "KFC"):
+    if {info.profile, info.model} & {"LDJ", "KFC"}:
         dx_found = directx.available(game_dir, runtime / "directx", opts.get("dx-redist"))
-        missing = [f"{lib}.dll" for lib in directx.LIBS if lib not in dx_found]
-        has_cabs = any(path.suffix.lower() == ".cab" for path in dx_found.values())
+        needed_libs = [lib for lib in directx.LIBS if not runtime_setup.native_dll(prefix, f"{lib}.dll")]
+        missing = [f"{lib}.dll" for lib in needed_libs if lib not in dx_found]
+        has_cabs = any(dx_found[lib].suffix.lower() == ".cab" for lib in needed_libs if lib in dx_found)
         if missing:
-            notes.append("Optional DirectX June 2010 missing for Live2D/shaders: " + ", ".join(missing)
-                         + ". Run --install-directx to install.")
+            (errors if needs_directx else notes).append(
+                "DirectX June 2010 missing for Live2D/shaders: " + ", ".join(missing)
+                + ". Run --install-directx to install.")
         elif has_cabs:
             lines.append("DirectX Jun2010   cabinets found")
         else:
             lines.append("DirectX Jun2010   available")
         if (missing or has_cabs) and not (shutil.which("cabextract") or shutil.which("bsdtar")):
-            notes.append("DirectX cabinet extraction needs cabextract or bsdtar." + hint("cabextract"))
+            (errors if needs_directx else notes).append(
+                "DirectX cabinet extraction needs cabextract or bsdtar." + hint("cabextract"))
+            checks.add("directx", "DirectX June 2010", "blocking" if needs_directx else "recommended",
+                       "Install cabextract or bsdtar to unpack DirectX.", package="cabextract")
+        elif missing:
+            checks.add("directx", "DirectX June 2010", "blocking" if needs_directx else "recommended",
+                       "Without it, Live2D animations and shader effects can break.", action="install-directx")
+        else:
+            checks.add("directx", "DirectX June 2010", "ok", "Live2D animations and shader effects")
 
     sc = pcsc.inspect(filter_available=_pcsc_filter_path(runtime) is not None)
+    missing_pcscd = not sc.socket_present and not shutil.which("pcscd")
+    checks.card_reader(sc, "scard" in info.options, missing_pcscd)
     if sc.pn533_conflict:
         notes.append("ACR122U is bound to pn533_usb. Blacklist and unload the conflicting NFC drivers.")
     if sc.acr122u_missing_acsccid:
@@ -533,8 +760,9 @@ def check_setup(
             readers += f" (ignored: {', '.join(sc.ignored_readers)})"
         lines.append("PC/SC readers     " + readers)
     else:
-        lines.append(f"PC/SC             system pcscd not active ({sc.socket_path}); optional for -scard")
-        if not shutil.which("pcscd"):
+        lines.append(f"PC/SC             system pcscd not active ({sc.socket_path})"
+                     + ("" if gui else "; optional for -scard"))
+        if missing_pcscd:
             notes.append("For card readers, install pcscd and the CCID driver." + hint("pcsc"))
     if sc.pn533_conflict or not sc.socket_present:
         if distro.family == "void" and not sc.socket_present:
@@ -543,14 +771,19 @@ def check_setup(
             notes.append("Run spice2tux --fix-card-reader to configure PC/SC for -scard.")
 
     if info.ea3_service_url:
-        lines.append(f"EA3 service URL   configured in prop/ (not overridden unless --guest or -url)")
+        lines.append("EA3 service URL   configured in prop/" + ("" if gui else " (not overridden unless --guest or -url)"))
 
+    if gui:
+        lines.append("")
+        lines.extend(f"{item['label']}: {item['detail']}" for item in checks.items if item["status"] != "ok")
+        lines.append(checks.summary)
+        return "\n".join(lines), not errors, checks
     if errors or notes:
         lines.append("")
     lines.extend("Fix   " + e for e in errors)
     lines.extend("Note  " + n for n in notes)
     lines.append("Setup needs attention." if errors else "Basic checks passed.")
-    return "\n".join(lines), not errors
+    return "\n".join(lines), not errors, checks
 
 
 def app_version() -> str:
@@ -588,13 +821,34 @@ def run(opts: dict, spice_args: list[str]) -> int:
         entry = config.find_registered_game(opts["game"])
         if entry:
             game_dir = Path(entry.path).resolve()
-    if opts.get("install-dxvk") or opts.get("install-directx"):
+    if opts.get("spice2x-channel") and not opts.get("install-spice2x"):
+        raise ValueError("--spice2x-channel needs --install-spice2x")
+    components = {"install-dxvk": "dxvk", "install-directx": "directx", "install-nvidia-stubs": "stubs64"}
+    if opts.get("install-spice2x") or any(opts.get(flag) for flag in components):
         runtime = Path(opts["runtime"]).expanduser().resolve() if opts.get("runtime") else config.runtime_dir()
-        exe_name = opts.get("exe") or "spice64.exe"
-        if opts.get("game") or (game_dir / exe_name).is_file():
-            for component in ("dxvk", "directx"):
-                if opts.get(f"install-{component}") and (runtime / component).resolve().is_relative_to(game_dir):
+        exe_name = opts.get("exe") or game.default_exe(game_dir)
+        if opts.get("game") or opts.get("install-spice2x") or (game_dir / exe_name).is_file():
+            for flag, component in components.items():
+                if opts.get(flag) and (runtime / component).resolve().is_relative_to(game_dir):
                     raise RuntimeError("Choose a --runtime outside the game folder.")
+        if opts.get("install-spice2x"):
+            print("Checking game data and installing spice2x...", flush=True)
+            result = runtime_setup.install_spice2x(
+                game_dir, runtime, include_nvidia_stubs=bool(opts.get("install-nvidia-stubs")),
+                channel=opts.get("spice2x-channel"),
+            )
+            print(f"Installed spice2x {result.tag} for {result.detected.title} at "
+                  f"{result.spice_exe_path} and {result.spicecfg_path}")
+            if result.tag < runtime_setup.SPICE2X_MIN:
+                print(f"Warning: versions before {runtime_setup.SPICE2X_MIN} can crash on Linux when a card reader is on.")
+            if result.spice_exe_path.name != exe_name:
+                print(f"Launch with --exe {result.spice_exe_path.name}.")
+            if result.stubs_installed:
+                print(f"Installed NVIDIA stubs at {runtime / 'stubs64'}")
+        elif opts.get("install-nvidia-stubs"):
+            print("Downloading NVIDIA stubs...", flush=True)
+            _, tag = runtime_setup.install_nvidia_stubs(runtime)
+            print(f"Installed NVIDIA stubs from spice2x {tag} at {runtime / 'stubs64'}")
         if opts.get("install-dxvk"):
             print("Downloading DXVK...", flush=True)
             dll, tag = runtime_setup.install_dxvk(runtime)
@@ -615,7 +869,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
     saved = config.load_game_config(state_dir)
     opts = merge_config_opts(saved, opts)
     spice_args = merge_spice_args(saved.extra_spice_args, spice_args)
-    exe_name = opts.get("exe") or "spice64.exe"
+    exe_name = opts.get("exe") or game.default_exe(game_dir)
     if opts.get("setup") and not opts.get("game") and not (game_dir / exe_name).is_file():
         from . import web_gui
         return web_gui.serve_gui()
@@ -701,7 +955,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
         try:
             fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise RuntimeError(f"Spice2x is already running for {game_dir}") from None
+            raise RuntimeError(f"spice2x is already running for {game_dir}") from None
 
         log = stack.enter_context((log_dir / "launcher.log").open("w"))
         print(f"Game folder: {game_dir} ({info.display_name})", file=log, flush=True)
@@ -729,6 +983,11 @@ def run(opts: dict, spice_args: list[str]) -> int:
             for lib_name, dll_path in dx.items():
                 if dll_path.parent != game_dir:
                     prefix_dlls[lib_name] = dll_path
+        # Proton-based Wine has a disabled nvcuda.dll in system32 that hides the stub on WINEPATH.
+        stubs, _ = runtime_setup.find_nvidia_stubs(runtime)
+        for name in runtime_setup.missing_nvidia_dlls(info, game_dir, prefix):
+            if name in stubs and os.path.lexists(prefix / "drive_c/windows/system32" / name):
+                prefix_dlls[name.removesuffix(".dll")] = stubs[name]
         linked = _link_prefix_dlls(prefix, prefix_dlls, log)
 
         windowed = bool(info.profile) and "cfg" not in info.options
@@ -740,11 +999,14 @@ def run(opts: dict, spice_args: list[str]) -> int:
                     display.temporary_orientation(monitors, orient, display.list_monitors, log)
                 )
 
-        request_120 = windowed and not opts.get("keep-refresh")
-        synced_120 = stack.enter_context(
-            display.temporary_refresh_120(monitors, request_120, log=log)
+        refresh_hz = None if "cfg" in info.options else main_refresh(opts, info)
+        request_refresh = bool(refresh_hz) and not opts.get("keep-refresh")
+        synced_refresh = bool(refresh_hz) and stack.enter_context(
+            display.temporary_refresh(monitors, request_refresh, log=log, hz=refresh_hz)
         )
-        if request_120:
+        if request_refresh:
+            if sub := sub_refresh(opts, info, monitors):
+                stack.enter_context(display.temporary_refresh(monitors, True, log=log, hz=sub[1], name=sub[0]))
             monitors = display.list_monitors() or monitors
 
         gpu_profile = resolve_gpu_profile(opts, state_dir)
@@ -811,7 +1073,8 @@ def run(opts: dict, spice_args: list[str]) -> int:
             opts, prefix, log_dir, runtime, info,
             linked_dlls=linked,
             software_recorder=software_recorder,
-            synced_120hz=synced_120,
+            synced_refresh=synced_refresh,
+            refresh_hz=refresh_hz,
             host_rotated=host_rotated,
             asio_ring_path=asio_ring_path,
         )
@@ -841,7 +1104,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
                     proc.wait()
 
     if rc:
-        message = f"Spice2x exited with status {rc}."
+        message = f"spice2x exited with status {rc}."
         print(f"{message} See {log_dir / 'launcher.log'}", file=sys.stderr)
         diagnostics.show_error_dialog("Spice2Tux", message, log_dir / "launcher.log")
     return rc if rc >= 0 else 128 - rc

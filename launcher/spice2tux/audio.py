@@ -1,5 +1,6 @@
 """PipeWire bridge daemon and Wine ASIO driver lifecycle."""
 import contextlib
+import ctypes
 import os
 from pathlib import Path
 import select
@@ -23,6 +24,18 @@ def find_pipewire_daemon(runtime: Path) -> Path | None:
         if cand and Path(cand).is_file() and os.access(cand, os.X_OK):
             return Path(cand)
     return None
+
+
+def pipewire_available() -> bool:
+    """Whether the bridge can load libpipewire and find a PipeWire socket."""
+    try:
+        ctypes.CDLL("libpipewire-0.3.so.0")
+    except OSError:
+        return False
+    if os.getenv("PIPEWIRE_REMOTE"):
+        return True  # A custom server. Leave it to the bridge.
+    folders = (os.getenv("PIPEWIRE_RUNTIME_DIR"), os.getenv("XDG_RUNTIME_DIR"), "/run/pipewire")
+    return any((Path(folder) / "pipewire-0").is_socket() for folder in folders if folder)
 
 
 def find_asio_dll(runtime: Path) -> Path | None:
