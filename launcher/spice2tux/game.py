@@ -208,6 +208,14 @@ def detect_game_data(game_dir: Path, *, modules_override: Path | None = None) ->
     return None
 
 
+def game_arch(game_dir: Path, exe_name: str) -> str:
+    """`x64` or `x86`. The spice2x executable decides which DLLs can load."""
+    if exe_name in ("spice.exe", "spice64.exe"):
+        return "x86" if exe_name == "spice.exe" else "x64"
+    detected = detect_game_data(game_dir)
+    return detected.arch if detected else "x64"
+
+
 def default_exe(game_dir: Path) -> str:
     """The spice2x executable that can load this folder's game."""
     detected = detect_game_data(game_dir)
@@ -359,17 +367,17 @@ class GameInfo(NamedTuple):
 
     @property
     def refresh_hz(self) -> int | None:
-        """The main screen's expected rate, or None for games without a profile.
+        """The main screen's expected rate, or None for games it isn't known for.
 
         Patches can change it, so players can override this.
         """
-        if not self.profile:
+        if not self.profile and self.model != "MDX":
             return None
         forced = self.options.get("graphics-force-refresh", "")
         if forced.isdecimal() and int(forced):
             return int(forced)
-        # IIDX runs at 60 Hz unless it's in TDJ (Lightning) mode.
-        return 60 if self.model == "LDJ" and not self.is_tdj else 120
+        # DDR runs at 60 Hz, and so does IIDX unless it's in TDJ (Lightning) mode.
+        return 60 if self.model == "MDX" or self.model == "LDJ" and not self.is_tdj else 120
 
     @property
     def has_subscreen(self) -> bool:

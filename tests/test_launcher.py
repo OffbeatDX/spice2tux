@@ -245,6 +245,7 @@ class LauncherTests(unittest.TestCase):
         for invalid in ("", "0", "-1", "fast"):
             self.assertEqual(cli.main_refresh({}, info(**{"graphics-force-refresh": invalid})), 120)
         self.assertIsNone(cli.main_refresh({}, info("KFC", None)))
+        self.assertEqual(cli.main_refresh({}, info("MDX", None)), 60)
         self.assertEqual(game.parse_spice_args(["-graphics-force-refresh", "60"]), {"graphics-force-refresh": "60"})
         # A choice always wins, because patches can change what the game expects.
         for choice in ("60", "120"):
@@ -268,6 +269,68 @@ class LauncherTests(unittest.TestCase):
         for flag in ("--main-refresh=75", "--sub-refresh=auto"):
             with self.assertRaises(ValueError):
                 cli.parse_cli([flag])
+
+    def test_mdx_turns_off_audio_hooks_unless_the_player_uses_them(self):
+        def args(model="MDX", **options):
+            return cli.build_spice_args([], game.GameInfo(model, "A", None, Path("/m"), options, ""), {})
+
+        self.assertIn("-audiohookdisable", args())
+        for flag in ("audiohookdisable", "audiobackend", "asioconvert", "cfg"):
+            self.assertNotIn("-audiohookdisable", args(**{flag: ""}))
+        self.assertNotIn("-audiohookdisable", args("J44"))
+
+    def test_mdx_fills_the_screen_with_a_window(self):
+        monitors = {"A": display.Monitor(2560, 1440, 10, 20, 165.0)}
+
+        def args(**options):
+            return " ".join(cli.build_spice_args([], game.GameInfo("MDX", "A", None, Path("/m"), options, ""), monitors))
+
+        self.assertIn("-w -windowborder 1 -windowsize 2560,1440 -windowpos 10,20", args())
+        for flag in ("ddrsd", "o"):
+            self.assertIn("-w", args(**{flag: ""}))
+            self.assertNotIn("-windowsize", args(**{flag: ""}))
+        self.assertNotIn("-w", args(cfg=""))
+
+    def test_only_the_startup_race_is_retried(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "launcher.log"
+            log.write_text("I:hooks::lang: initializing\n")
+            self.assertTrue(cli.crashed_while_starting(5, log))
+            for status in (0, 1, -15):
+                self.assertFalse(cli.crashed_while_starting(status, log))
+            log.write_text("I:hooks::lang: initializing\nI:signal: attached\n")
+            self.assertFalse(cli.crashed_while_starting(5, log))
+            log.write_text("I:launcher: started\n")
+            self.assertFalse(cli.crashed_while_starting(5, log))
+
+    def test_fullscreen_games_emulate_display_modes_once(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cli.sp, "run") as run:
+            prefix = Path(tmp)
+            cli.emulate_display_modes("wine", {}, prefix, prefix, None)
+            command = run.call_args.args[0]
+            self.assertEqual(command[:4], ["wine", "reg", "add", r"HKCU\Software\Wine\X11 Driver"])
+            self.assertIn("EmulateModeset", command)
+            run.reset_mock()
+            (prefix / "user.reg").write_text('"EmulateModeset"="N"\n')
+            cli.emulate_display_modes("wine", {}, prefix, prefix, None)
+            run.assert_not_called()
+
+    def test_x86_dlls_are_linked_where_32_bit_games_look(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix, dll = Path(tmp) / "prefix", Path(tmp) / "d3d9.dll"
+            dll.touch()
+            windows = prefix / "drive_c/windows"
+            (windows / "system32").mkdir(parents=True)
+            # A 32-bit prefix has no syswow64.
+            self.assertEqual(cli._link_prefix_dlls(prefix, {"d3d9": dll}, None, "x86"), ["d3d9"])
+            self.assertTrue((windows / "system32/d3d9.dll").is_symlink())
+            (windows / "system32/d3d9.dll").unlink()
+            (windows / "syswow64").mkdir()
+            self.assertEqual(cli._link_prefix_dlls(prefix, {"d3d9": dll}, None, "x86"), ["d3d9"])
+            self.assertTrue((windows / "syswow64/d3d9.dll").is_symlink())
+            self.assertFalse((windows / "system32/d3d9.dll").exists())
+            cli._link_prefix_dlls(prefix, {"d3d9": dll}, None)
+            self.assertTrue((windows / "system32/d3d9.dll").is_symlink())
 
     def test_chosen_rate_limits_frames_for_any_game(self):
         def dxvk(hz, synced=False, **options):

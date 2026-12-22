@@ -1,4 +1,4 @@
-"""Extract verified June 2010 x64 DirectX libraries into the Linux runtime cache.
+"""Extract verified June 2010 DirectX libraries into the Linux runtime cache.
 
 Never writes into or modifies the game folder, keeping dual-boot Windows folders clean.
 """
@@ -21,6 +21,24 @@ LIBS = {
         "44c3a7e330b54a35a9efa015831392593aa02e7da1460be429d17c3644850e8a",
     ),
 }
+
+LIBS_X86 = {
+    "d3dx9_43": (
+        "Jun2010_d3dx9_43_x86.cab",
+        "fcc6cf0966b4853d6fa3d32ab299cde5a9824feaecb0d4f34ea452fb9fd1c867",
+        "0b28546be22c71834501f7d7185ede5d79742457331c7ee09efc14490dd64f5f",
+    ),
+    "d3dcompiler_43": (
+        "Jun2010_D3DCompiler_43_x86.cab",
+        "417eebd5b19f45c67c94c2d2ba8b774c0fc6d958b896d7b1ac12cf5a0ea06e0e",
+        "2f23182ec6f4889397ac4bf03d62536136c5bdba825c7d2c4ef08c827f3a8a1c",
+    ),
+}
+
+
+def _libs(cache_dir: Path, arch: str) -> tuple[dict, Path]:
+    """The libraries for a game's architecture and where they are cached."""
+    return (LIBS_X86, cache_dir / "x86") if arch == "x86" else (LIBS, cache_dir)
 
 
 def search_folders(game_dir: Path, custom: str | None):
@@ -66,18 +84,19 @@ def local_dlls(folder: Path) -> dict[str, Path]:
     }
 
 
-def available(game_dir: Path, cache_dir: Path, custom: str | None = None) -> dict[str, Path]:
+def available(game_dir: Path, cache_dir: Path, custom: str | None = None, arch: str = "x64") -> dict[str, Path]:
+    libs, cache_dir = _libs(cache_dir, arch)
     found = local_dlls(game_dir)
-    for lib, (_, _, dll_hash) in LIBS.items():
+    for lib, (_, _, dll_hash) in libs.items():
         cached = cache_dir / f"{lib}.dll"
         if lib not in found and _matches_sha256(cached, dll_hash):
             found[lib] = cached
-    if len(found) < len(LIBS):
+    if len(found) < len(libs):
         for folder in search_folders(game_dir, custom):
-            for lib, (cab_name, cab_hash, _) in LIBS.items():
+            for lib, (cab_name, cab_hash, _) in libs.items():
                 if lib not in found and _matches_sha256(folder / cab_name, cab_hash):
                     found[lib] = folder / cab_name
-            if len(found) == len(LIBS):
+            if len(found) == len(libs):
                 break
     return found
 
@@ -99,10 +118,11 @@ def extract_cab(cab: Path, target: Path, dll_hash: str) -> None:
         part.replace(target)
 
 
-def prepare(game_dir: Path, cache_dir: Path, custom: str | None, log) -> dict[str, Path]:
+def prepare(game_dir: Path, cache_dir: Path, custom: str | None, log, arch: str = "x64") -> dict[str, Path]:
     selected: dict[str, Path] = {}
-    found = available(game_dir, cache_dir, custom)
-    for lib, (_, _, dll_hash) in LIBS.items():
+    found = available(game_dir, cache_dir, custom, arch)
+    libs, cache_dir = _libs(cache_dir, arch)
+    for lib, (_, _, dll_hash) in libs.items():
         src = found.get(lib)
         if src is None:
             print(f"DirectX: missing {lib}.dll (needed for SDVX Live2D / IIDX shaders)",

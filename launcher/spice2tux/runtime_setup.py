@@ -127,24 +127,31 @@ def select_wine(explicit: str | None, runtime: Path, *, home: Path | None = None
     return str(runners[0].path), runners[0].source
 
 
-def _dxvk_candidates(home: Path):
+def _dxvk_candidates(home: Path, arch: str):
+    windows, lib, folder = (("i386-windows", "lib", "x32") if arch == "x86" else
+                            ("x86_64-windows", "lib64", "x64"))
     for files, _ in _proton_dirs(home):
-        yield files.parent.name, files / "lib/wine/dxvk/x86_64-windows/d3d9.dll"
-        yield files.parent.name, files / "lib64/wine/dxvk/d3d9.dll"
-    for dll in home.glob(".local/share/lutris/runtime/dxvk/*/x64/d3d9.dll"):
+        yield files.parent.name, files / "lib/wine/dxvk" / windows / "d3d9.dll"
+        yield files.parent.name, files / lib / "wine/dxvk/d3d9.dll"
+    for dll in home.glob(f".local/share/lutris/runtime/dxvk/*/{folder}/d3d9.dll"):
         yield dll.parents[1].name, dll
 
 
-def find_dxvk_d3d9(game_dir: Path, runtime: Path, *, home: Path | None = None) -> tuple[Path | None, str]:
+def dxvk_path(runtime: Path, arch: str) -> Path:
+    return runtime / ("dxvk/x32/d3d9.dll" if arch == "x86" else "dxvk/d3d9.dll")
+
+
+def find_dxvk_d3d9(game_dir: Path, runtime: Path, *, arch: str = "x64",
+                   home: Path | None = None) -> tuple[Path | None, str]:
     local = game_dir / "d3d9.dll"
     if local.exists():
         # A game-supplied DLL always precludes a prefix override.
-        return (local, "game folder") if is_pe64_dll(local) else (None, "")
-    cached = runtime / "dxvk/d3d9.dll"
-    if is_pe64_dll(cached):
+        return (local, "game folder") if game.pe_machine(local) == arch else (None, "")
+    cached = dxvk_path(runtime, arch)
+    if game.pe_machine(cached) == arch:
         return cached, "runtime"
     candidates = []
-    for name, dll in _dxvk_candidates(home or Path.home()):
+    for name, dll in _dxvk_candidates(home or Path.home(), arch):
         try:
             mtime = dll.stat().st_mtime_ns
         except OSError:
@@ -152,7 +159,7 @@ def find_dxvk_d3d9(game_dir: Path, runtime: Path, *, home: Path | None = None) -
         version = tuple(map(int, re.findall(r"\d+", name)))
         candidates.append((version, mtime, dll))
     for _, _, dll in sorted(candidates, reverse=True):
-        if is_pe64_dll(dll):
+        if game.pe_machine(dll) == arch:
             return dll, "Proton/Lutris cache"
     return None, ""
 
@@ -302,10 +309,16 @@ def _disabled_overrides(prefix: Path) -> set[str]:
     return names
 
 
-def native_dll(prefix: Path, name: str, marker: bytes = b"") -> Path | None:
-    """A 64-bit DLL someone added to the prefix, such as with winetricks, not one of Wine's own."""
-    path = prefix / "drive_c/windows/system32" / name
-    if not is_pe64_dll(path) or name.removesuffix(".dll") in _disabled_overrides(prefix):
+def system_dir(prefix: Path, arch: str) -> Path:
+    """Where Windows keeps this architecture's DLLs. 32-bit prefixes only have system32."""
+    windows = prefix / "drive_c/windows"
+    return windows / ("syswow64" if arch == "x86" and (windows / "syswow64").is_dir() else "system32")
+
+
+def native_dll(prefix: Path, name: str, marker: bytes = b"", arch: str = "x64") -> Path | None:
+    """A DLL someone added to the prefix, such as with winetricks, not one of Wine's own."""
+    path = system_dir(prefix, arch) / name
+    if game.pe_machine(path) != arch or name.removesuffix(".dll") in _disabled_overrides(prefix):
         return None
     try:
         data = path.read_bytes()
@@ -432,11 +445,14 @@ def install_spice2x(game_dir: Path, runtime: Path, *, include_nvidia_stubs: bool
     return Spice2xInstallResult(tag, exe, cfg, stubs, detected)
 
 
-def _read_dxvk(archive: BinaryIO) -> bytes:
+def _read_dxvk(archive: BinaryIO) -> dict[str, bytes]:
+    """The d3d9.dll for each architecture. Only the 64-bit one has to be there."""
+    dlls = {}
     try:
         with tarfile.open(fileobj=archive, mode="r:gz") as tar:
             for entry in tar:
-                if not entry.name.endswith("/x64/d3d9.dll"):
+                arch = {"/x64/d3d9.dll": "x64", "/x32/d3d9.dll": "x86"}.get(entry.name[-13:])
+                if not arch:
                     continue
                 path = PurePosixPath(entry.name)
                 if (path.is_absolute() or ".." in path.parts or "\\" in entry.name
@@ -446,12 +462,14 @@ def _read_dxvk(archive: BinaryIO) -> bytes:
                 # Never extract archive paths to disk, even inside the temporary directory.
                 with tar.extractfile(entry) as dll:
                     data = dll.read()
-                if not is_pe64_dll(data):
-                    raise RuntimeError("DXVK d3d9.dll is not a valid PE64 binary")
-                return data
+                if game.pe_machine(data) != arch:
+                    raise RuntimeError(f"DXVK d3d9.dll is not a valid {arch} binary")
+                dlls[arch] = data
     except (tarfile.TarError, EOFError) as err:
         raise RuntimeError(f"Invalid DXVK archive: {err}") from err
-    raise RuntimeError("DXVK archive is missing x64/d3d9.dll")
+    if "x64" not in dlls:
+        raise RuntimeError("DXVK archive is missing x64/d3d9.dll")
+    return dlls
 
 
 def install_dxvk(runtime: Path, *, api_url: str = _DXVK_API, timeout: int = 30) -> tuple[Path, str]:
@@ -461,14 +479,15 @@ def install_dxvk(runtime: Path, *, api_url: str = _DXVK_API, timeout: int = 30) 
     url, sha256 = _release_asset(release, "DXVK", r"dxvk-(?!native-)[^/]+\.tar\.gz")
     tag = release["tag_name"]
     with _download_verified(url, sha256, f"DXVK {tag}", timeout) as archive:
-        data = _read_dxvk(archive)
-    target = runtime / "dxvk/d3d9.dll"
-    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-        part = Path(tmp) / target.name
-        part.write_bytes(data)
-        part.replace(target)
-    return target, tag
+        dlls = _read_dxvk(archive)
+    for arch, data in dlls.items():
+        target = dxvk_path(runtime, arch)
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            part = Path(tmp) / target.name
+            part.write_bytes(data)
+            part.replace(target)
+    return dxvk_path(runtime, "x64"), tag
 
 
 def install_directx(runtime: Path, *, url: str = _DIRECTX_URL, timeout: int = 60) -> dict[str, Path]:
@@ -481,7 +500,7 @@ def install_directx(runtime: Path, *, url: str = _DIRECTX_URL, timeout: int = 60
             _download(url, dest, 128 * _MIB, timeout)
         extract_dir = Path(tmp) / "cabs"
         extract_dir.mkdir()
-        for name, _, _ in directx.LIBS.values():
+        for name, _, _ in (*directx.LIBS.values(), *directx.LIBS_X86.values()):
             cmd = (["cabextract", "-q", "-p", "-F", name, str(redist)] if cabextract else
                    ["bsdtar", "-xOf", str(redist), name])
             with (extract_dir / name).open("wb") as cab:
@@ -491,8 +510,9 @@ def install_directx(runtime: Path, *, url: str = _DIRECTX_URL, timeout: int = 60
         empty = Path(tmp) / "empty"
         empty.mkdir()
         log = io.StringIO()
-        installed = directx.prepare(empty, runtime / "directx", str(extract_dir), log)
-        missing = directx.LIBS.keys() - installed.keys()
-        if missing:
-            raise RuntimeError(f"Failed to install {', '.join(sorted(missing))}: {log.getvalue().strip()}")
+        for arch in ("x86", "x64"):
+            installed = directx.prepare(empty, runtime / "directx", str(extract_dir), log, arch)
+            missing = directx.LIBS.keys() - installed.keys()
+            if missing:
+                raise RuntimeError(f"Failed to install {', '.join(sorted(missing))}: {log.getvalue().strip()}")
         return installed
