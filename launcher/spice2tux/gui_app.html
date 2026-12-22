@@ -884,7 +884,7 @@ function syncFlagControls() {
   const orientation = args.find(arg => arg.key === "autoorientation");
   const rotation = ["0", "1", "2", "3"].includes(orientation?.rotation) ? orientation.rotation : "";
   $("autoorientation").value = rotation;
-  $("autoorientation").closest("label").hidden = selected.model !== "KFC" && !rotation;
+  $("autoorientation").closest("label").hidden = !["KFC", "L44"].includes(selected.model) && !rotation;
 }
 
 function updateAdvancedBadge() {

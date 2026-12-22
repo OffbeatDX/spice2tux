@@ -49,6 +49,8 @@ Chase Chase Jokers expects the cabinet's two monitors (1920x1080 and 1280x1024) 
 
 Polaris Chord also asks you to set the clock in its test menu on the first start. With a second monitor, it shows the cabinet's portrait info screen there.
 
+jubeat always draws at 768x1360. If your screen is shorter than that, choose a portrait **Display orientation** in the game's settings in Spice2Tux. Leave **Rotate Monitor** off in spicecfg, because Wine can't rotate the screen and the game won't start.
+
 On the first start, NOSTALGIA opens its test menu. Open and save every item marked `>>>` to unlock GAME MODE. Play with a MIDI piano, mouse or PC keyboard for now: touch screens stop working after you switch windows, and don't work at all with two monitors.
 
 DANCERUSH STARDOM shows a camera error at every start, because spice2x doesn't emulate its cameras. Press Test, then choose **GAME MODE** at the bottom of the menu. Step on the dance floor with a touchscreen. A mouse works too, but it's only one foot. Bind **Down Motion** in spicecfg for the moves the camera would see.

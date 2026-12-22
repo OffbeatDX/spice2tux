@@ -590,6 +590,22 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.assertIsNone(check("Hyprland"))
         self.assertIsNone(check("KDE", opts={"keep-refresh": True}, autoorientation="7"))  # Invalid.
 
+    def test_l44_needs_a_screen_tall_enough_for_its_buttons(self):
+        def check(width, height, model="L44", **options):
+            self.info = game.GameInfo(model, "F", None, self.folder / "modules", options, "")
+            monitors = {"DP-1": display.Monitor(width, height, 0, 0, 60.0)}
+            _, ok, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True, monitors=monitors)
+            return next((item["status"] for item in checks.items if item["id"] == "screen_size"), None)
+
+        self.assertEqual(check(1920, 1080), "recommended")
+        self.assertIsNone(check(2560, 1440))
+        self.assertIsNone(check(1080, 1920))
+        for turn, status in (("0", None), ("1", None), ("2", "recommended"), ("3", "recommended")):
+            self.assertEqual(check(1920, 1080, autoorientation=turn), status)
+        self.assertEqual(check(1080, 1920, autoorientation="2"), "recommended")
+        self.assertIsNone(check(1920, 1080, "MDX"))
+        self.assertIsNone(check(1920, 1080, cfg=""))
+
     def test_monitor_too_slow_for_the_game_suggests_the_60_hz_choice(self):
         def check(hz, fastest, opts=None, gui=True):
             self.info = self.info._replace(options={"iidxtdj": ""})

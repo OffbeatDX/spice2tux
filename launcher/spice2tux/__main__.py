@@ -242,9 +242,9 @@ def build_spice_args(
     if "cfg" not in given and inject_rec_fixes and info.model == "REC":
         defaults.extend(("-k", "SpiceREC.dll"))
 
-    if info.model == "MDX" and "cfg" not in given and audio.use_bridge("auto", info.options):
+    if info.model in ("MDX", "L44") and "cfg" not in given and audio.use_bridge("auto", info.options):
         # Wine finds the default sound device by comparing pointers, but spice2x wraps each device
-        # in a new object. The background videos then crash the game as the first song starts.
+        # in a new object. MDX then crashes when a background video starts, and L44 at startup.
         add("audiohookdisable")
     if info.model == "REC" and "cfg" not in given and audio.use_bridge("auto", info.options):
         # Wine can't open the sound device in exclusive mode, and the game doesn't make a sound without it.
@@ -696,12 +696,13 @@ def inspect_setup(
     else:
         notes.append("No XRandR displays detected (Wayland native Wine or missing xrandr).")
     refresh_hz = None if "cfg" in info.options else main_refresh(opts, info)
+    orient = None
+    if "cfg" not in info.options:
+        with contextlib.suppress(ValueError):  # An invalid rotation is reported at launch.
+            orient = display.requested_orientation(info.options)
     if refresh_hz:
         lines.append(f"Main screen       {refresh_hz} Hz expected during play")
-        orient = None
-        if info.profile:
-            with contextlib.suppress(ValueError):  # An invalid rotation is reported at launch.
-                orient = display.requested_orientation(info.options)
+    if refresh_hz or orient is not None:
         keep = opts.get("keep-refresh")
         tool = display.missing_tool(monitors, orient, None if keep else refresh_hz)
         if not tool and not keep and (sub := sub_refresh(opts, info, monitors)):
@@ -713,7 +714,7 @@ def inspect_setup(
                        f"Install {tool} so Spice2Tux can set the refresh rate and rotation while you play.",
                        package=tool)
         main_name = next(iter(monitors), None)
-        if main_name and 0 < monitors[main_name].refresh_hz < refresh_hz - 1:
+        if refresh_hz and main_name and 0 < monitors[main_name].refresh_hz < refresh_hz - 1:
             fastest = display.fastest_rate(main_name)
             if fastest and fastest < refresh_hz - 1:
                 detail = (f"Your monitor can’t reach the game’s {refresh_hz} Hz at this resolution. "
@@ -721,6 +722,18 @@ def inspect_setup(
                 notes.append(detail if gui else detail.replace(
                     "set Main screen refresh rate to 60 Hz", "add --main-refresh 60"))
                 checks.add("refresh", "Monitor refresh rate", "recommended", detail)
+
+    if info.model == "L44" and monitors and "cfg" not in info.options:
+        # spice2x can only resize Direct3D games, and Wine has no 768x1360 mode to switch to.
+        mon = next(iter(monitors.values()))
+        width, height = mon.width, mon.height
+        if orient is not None:
+            width, height = sorted((width, height), reverse=orient in ("2", "3"))
+        if width < 768 or height < 1360:
+            detail = "This game always draws at 768x1360, so the bottom buttons are off your screen. "
+            notes.append(detail + "Add -autoorientation 0 or 1 to rotate the screen while you play.")
+            checks.add("screen_size", "Screen size", "recommended",
+                       detail + "Choose a portrait display orientation in the game’s settings.")
 
     pw_daemon = audio.find_pipewire_daemon(runtime)
     asio_dll = audio.find_asio_dll(runtime)
@@ -1083,12 +1096,14 @@ def run(opts: dict, spice_args: list[str]) -> int:
 
         windowed = bool(info.profile) and "cfg" not in info.options
         host_rotated = False
-        if windowed:
+        if "cfg" not in info.options:
             orient = display.requested_orientation(info.options)
             if orient is not None:
                 monitors, host_rotated = stack.enter_context(
                     display.temporary_orientation(monitors, orient, display.list_monitors, log)
                 )
+                # Wine can't rotate a screen whose modes it emulates, and spice2x stops if it asks.
+                host_rotated = host_rotated or not info.profile
 
         refresh_hz = None if "cfg" in info.options else main_refresh(opts, info)
         request_refresh = bool(refresh_hz) and not opts.get("keep-refresh")
