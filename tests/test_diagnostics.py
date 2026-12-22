@@ -478,6 +478,21 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.find_dxvk.return_value = (None, "")
         self.assertEqual(check(), (False, "blocking", None))
 
+    def test_xif_uses_direct3d_11_and_needs_its_plugin(self):
+        self.info = game.GameInfo("XIF", "A", None, self.folder / "modules", {}, "")
+
+        def check():
+            _, ok, checks = self.check_setup({}, tools=("wine",), gui=True)
+            items = {item["id"]: item["status"] for item in checks.items}
+            return ok, items.get("xif"), items.get("d3d10warp")
+
+        self.assertEqual(check(), (False, "blocking", None))
+        self.assertEqual(self.find_dxvk.call_args.args[2], "d3d11.dll")
+        plugin = self.root / "runtime/plugins/SpiceXIF.dll"
+        plugin.parent.mkdir(parents=True)
+        plugin.touch()
+        self.assertEqual(check(), (True, None, None))
+
     def test_64_bit_mdx_needs_a_sound_engine_it_can_load(self):
         def machine(value):
             return b"MZ".ljust(0x3C, b"\0") + (64).to_bytes(4, "little") + b"PE\0\0" + value.to_bytes(2, "little")

@@ -47,6 +47,8 @@ In the **Spice2Tux** launcher:
 
 Chase Chase Jokers expects the cabinet's two monitors (1920x1080 and 1280x1024) and shows an error at startup with any others. Press the Service button to continue. On the first start, it also asks you to set the clock and calibrate the stick in its test menu.
 
+Polaris Chord also asks you to set the clock in its test menu on the first start. With a second monitor, it shows the cabinet's portrait info screen there.
+
 32-bit games run too, but with Wine's own audio. The low-latency audio bridge, software recorder and keysound fixes are 64-bit only.
 
 To switch versions later, open **Details** and click **Change version** next to spice2x.
@@ -124,14 +126,14 @@ Requirements: `gcc`/`g++`, `make`, `pkg-config`, `libpipewire-0.3-dev`, `python3
 # Build the native PipeWire daemon and PC/SC filter, then run unit tests
 make all test
 
-# Build all Wine DLL plugins (SpicePipeWireASIO, dsdmo, d3d10warp, SpiceWMA, software recorder)
+# Build all Wine DLL plugins (SpicePipeWireASIO, dsdmo, d3d10warp, SpiceXIF, SpiceWMA, software recorder)
 make plugins
 
 # Install into ~/.local/share/spice2tux and ~/.local/bin/spice2tux
 make install
 ```
 
-Individual plugin targets: `make asio-dll`, `make dsdmo-dll`, `make d3d10warp-dll`, `make wma-dll`, `make play-video-dll`.
+Individual plugin targets: `make asio-dll`, `make dsdmo-dll`, `make d3d10warp-dll`, `make polaris-chord-dll`, `make wma-dll`, `make play-video-dll`.
 
 </details>
 

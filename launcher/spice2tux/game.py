@@ -381,8 +381,8 @@ class GameInfo(NamedTuple):
 
     @property
     def dxvk_dlls(self) -> tuple[str, ...]:
-        """The parts of DXVK the game draws with. Chase Chase Jokers uses Direct3D 11."""
-        return ("d3d11.dll", "dxgi.dll") if self.model == "UJK" else ("d3d9.dll",)
+        """The parts of DXVK the game draws with. The Unity games use Direct3D 11."""
+        return ("d3d11.dll", "dxgi.dll") if self.model in ("UJK", "XIF") else ("d3d9.dll",)
 
     @property
     def has_subscreen(self) -> bool:

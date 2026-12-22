@@ -217,6 +217,17 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("-runas", args)
         self.assertIn("user", args)
 
+    def test_xif_gets_its_wine_fixes(self):
+        def hooks(model, args=(), **kwargs):
+            info = game.GameInfo(model, "A", None, Path("/tmp/m"), {arg[1:]: "" for arg in args}, "")
+            built = cli.build_spice_args(list(args), info, {}, **kwargs)
+            return [value for flag, value in zip(built, built[1:]) if flag == "-k"]
+
+        self.assertEqual(hooks("XIF", inject_xif_fixes=True), ["SpiceXIF.dll"])
+        self.assertEqual(hooks("XIF"), [])
+        self.assertEqual(hooks("XIF", ["-cfg"], inject_xif_fixes=True), [])
+        self.assertEqual(hooks("UJK", inject_xif_fixes=True), [])
+
     def test_iidx_without_tdj_gets_window_and_bridge_at_60_hz(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
