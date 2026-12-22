@@ -307,7 +307,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.info = game.GameInfo("LDJ", "A", "LDJ", self.folder, {"iidxtdj": ""}, "")
         self.reader = pcsc.PcscStatus(Path("/run/pcscd/pcscd.comm"), True, [], False)
         self.distro = diagnostics.DistroInfo("debian", "Debian")
-        find_dxvk = mock.patch.object(cli.runtime_setup, "find_dxvk_d3d9", return_value=(Path("d3d9.dll"), "runtime"))
+        find_dxvk = mock.patch.object(cli.runtime_setup, "find_dxvk", return_value=(Path("d3d9.dll"), "runtime"))
         self.find_dxvk = find_dxvk.start()
         self.addCleanup(find_dxvk.stop)
 
@@ -417,7 +417,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
 
     def test_missing_graphics_driver_blocks_games_that_use_dxvk(self):
         def check(driver, dxvk=None, topic="vulkan-amd"):
-            with (mock.patch.object(cli.runtime_setup, "find_dxvk_d3d9", return_value=(dxvk, "runtime")),
+            with (mock.patch.object(cli.runtime_setup, "find_dxvk", return_value=(dxvk, "runtime")),
                   mock.patch.object(diagnostics, "vulkan_driver_topic", return_value=topic)):
                 _, ok, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True, driver=driver)
             return ok, next(item for item in checks.items if item["id"] == "vulkan")
@@ -461,6 +461,38 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             self.assertEqual(check("J44", arch), ("recommended", None))
         # Older 32-bit versions are not known to need them, so they stay optional.
         self.assertEqual(check("LDJ", "x86", "spice.exe"), ("recommended", "recommended"))
+
+    def test_ujk_needs_dxvk_and_the_dll_wine_lacks(self):
+        self.info = game.GameInfo("UJK", "A", None, self.folder / "modules", {}, "")
+
+        def check():
+            _, ok, checks = self.check_setup({}, tools=("wine",), gui=True)
+            items = {item["id"]: item["status"] for item in checks.items}
+            return ok, items["dxvk"], items.get("d3d10warp")
+
+        self.assertEqual(check(), (False, "ok", "blocking"))
+        self.assertEqual(self.find_dxvk.call_args.args[2], "d3d11.dll")
+        plugin = self.root / "runtime/plugins/d3d10warp.dll"
+        plugin.parent.mkdir(parents=True)
+        plugin.touch()
+        self.assertEqual(check(), (True, "ok", None))
+        self.find_dxvk.return_value = (None, "")
+        self.assertEqual(check(), (False, "blocking", None))
+
+    def test_xif_uses_direct3d_11_and_needs_its_plugin(self):
+        self.info = game.GameInfo("XIF", "A", None, self.folder / "modules", {}, "")
+
+        def check():
+            _, ok, checks = self.check_setup({}, tools=("wine",), gui=True)
+            items = {item["id"]: item["status"] for item in checks.items}
+            return ok, items.get("xif"), items.get("d3d10warp")
+
+        self.assertEqual(check(), (False, "blocking", None))
+        self.assertEqual(self.find_dxvk.call_args.args[2], "d3d11.dll")
+        plugin = self.root / "runtime/plugins/SpiceXIF.dll"
+        plugin.parent.mkdir(parents=True)
+        plugin.touch()
+        self.assertEqual(check(), (True, None, None))
 
     def test_64_bit_mdx_needs_a_sound_engine_it_can_load(self):
         def machine(value):

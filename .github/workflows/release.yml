@@ -125,7 +125,9 @@ jobs:
           install -m 644 audio/alsa.conf "$stage/runtime/alsa.conf"
           install -m 755 out/plugins/SpicePipeWireASIO.dll "$stage/runtime/plugins/SpicePipeWireASIO.dll"
           install -m 755 out/plugins/dsdmo.dll "$stage/runtime/plugins/dsdmo.dll"
+          install -m 755 out/plugins/d3d10warp.dll "$stage/runtime/plugins/d3d10warp.dll"
           install -m 755 out/plugins/SpiceWMA.dll "$stage/runtime/plugins/SpiceWMA.dll"
+          install -m 755 out/plugins/SpiceXIF.dll "$stage/runtime/plugins/SpiceXIF.dll"
           install -m 755 out/plugins/record/nvEncodeAPI64.dll "$stage/runtime/plugins/record/nvEncodeAPI64.dll"
 
           install -m 644 LICENSE THIRD_PARTY_NOTICES.md README.md "$stage/"
