@@ -458,6 +458,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             self.assertEqual(check("KFC", arch), ("blocking", "blocking"))
             self.assertEqual(check("M39", arch), ("blocking", None))
             self.assertEqual(check("PAN", arch), ("blocking", "blocking"))
+            self.assertEqual(check("REC", arch), ("blocking", None))
             self.assertEqual(check("J44", arch), ("recommended", None))
         # Older 32-bit versions are not known to need them, so they stay optional.
         self.assertEqual(check("LDJ", "x86", "spice.exe"), ("recommended", "recommended"))
@@ -524,6 +525,17 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             self.assertIsNone(check({})[1])
         com.write_bytes(x64)
         self.assertIsNone(check({})[1])
+
+    def test_rec_needs_its_plugin(self):
+        self.info = game.GameInfo("REC", "A", None, self.folder / "modules", {}, "")
+        plugin = self.root / "runtime/plugins/SpiceREC.dll"
+        for installed in (False, True):
+            if installed:
+                plugin.parent.mkdir(parents=True)
+                plugin.touch()
+            with mock.patch.object(cli.config, "install_root", return_value=self.root):
+                _, ok, checks = self.check_setup({}, tools=("wine",), gui=True)
+            self.assertEqual((ok, "rec" not in {item["id"] for item in checks.items}), (installed, installed))
 
     def test_dxvk_and_directx_already_in_the_wine_prefix_count(self):
         self.find_dxvk.return_value = (None, "")

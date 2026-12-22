@@ -38,7 +38,7 @@ bsdtar -xf "$archive" -C "$work/$pkg" usr
     test -s lib/spice2tux/assets/spice2tux.svg
     test -s lib/spice2tux/runtime/alsa.conf
     test -s lib/spice2tux/runtime/lib/libspice2tux-pcsc-filter.so
-    for dll in SpicePipeWireASIO.dll dsdmo.dll d3d10warp.dll SpiceWMA.dll SpiceXIF.dll record/nvEncodeAPI64.dll; do
+    for dll in SpicePipeWireASIO.dll dsdmo.dll d3d10warp.dll SpiceWMA.dll SpiceXIF.dll SpiceREC.dll record/nvEncodeAPI64.dll; do
         test -s "lib/spice2tux/runtime/plugins/$dll"
     done
     test -s share/doc/spice2tux/README.md

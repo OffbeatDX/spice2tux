@@ -256,7 +256,7 @@ class LauncherTests(unittest.TestCase):
         for invalid in ("", "0", "-1", "fast"):
             self.assertEqual(cli.main_refresh({}, info(**{"graphics-force-refresh": invalid})), 120)
         self.assertIsNone(cli.main_refresh({}, info("KFC", None)))
-        for model in ("MDX", "PAN"):
+        for model in ("MDX", "PAN", "REC"):
             self.assertEqual(cli.main_refresh({}, info(model, None)), 60)
         self.assertEqual(game.parse_spice_args(["-graphics-force-refresh", "60"]), {"graphics-force-refresh": "60"})
         # A choice always wins, because patches can change what the game expects.
@@ -290,6 +290,19 @@ class LauncherTests(unittest.TestCase):
         for flag in ("audiohookdisable", "audiobackend", "asioconvert", "cfg"):
             self.assertNotIn("-audiohookdisable", args(**{flag: ""}))
         self.assertNotIn("-audiohookdisable", args("J44"))
+
+    def test_rec_gets_shared_audio_a_window_and_its_plugin(self):
+        monitors = {"A": display.Monitor(2560, 1440, 10, 20, 165.0)}
+
+        def args(model="REC", plugin=True, **options):
+            info = game.GameInfo(model, "A", None, Path("/m"), options, "")
+            return " ".join(cli.build_spice_args([], info, monitors, inject_rec_fixes=plugin))
+
+        self.assertIn("-k SpiceREC.dll -wasapishared -w -windowborder 1 -windowsize 2560,1440 -windowpos 10,20", args())
+        for flag in ("wasapishared", "audiobackend", "asioconvert", "cfg"):
+            self.assertNotIn("-wasapishared", args(**{flag: ""}))
+        self.assertNotIn("SpiceREC.dll", args(plugin=False) + args(cfg="") + args("MDX"))
+        self.assertNotIn("-wasapishared", args("MDX"))
 
     def test_xact_registration_failure_is_logged_and_does_not_stop_the_game(self):
         dll = Path("/runtime/directx/xactengine2_10.dll")
