@@ -45,22 +45,6 @@ In the **Spice2Tux** launcher:
 3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX, SDVX and NOSTALGIA need both, 64-bit pop'n, Chase Chase Jokers and DANCERUSH need DXVK, and 64-bit DDR needs DirectX if its `com` folder still has the 32-bit sound engine.
 4. Click **Configure** to open spicecfg, then hit **Play**.
 
-Chase Chase Jokers expects the cabinet's two monitors (1920x1080 and 1280x1024) and shows an error at startup with any others. Press the Service button to continue. On the first start, it also asks you to set the clock and calibrate the stick in its test menu.
-
-Polaris Chord also asks you to set the clock in its test menu on the first start. With a second monitor, it shows the cabinet's portrait info screen there.
-
-jubeat always draws at 768x1360. If your screen is shorter than that, choose a portrait **Display orientation** in the game's settings in Spice2Tux. Leave **Rotate Monitor** off in spicecfg, because Wine can't rotate the screen and the game won't start.
-
-On the first start, NOSTALGIA opens its test menu. Open and save every item marked `>>>` to unlock GAME MODE. Play with a MIDI piano, mouse or PC keyboard for now: touch screens stop working after you switch windows, and don't work at all with two monitors.
-
-DANCERUSH STARDOM shows a camera error at every start, because spice2x doesn't emulate its cameras. Press Test, then choose **GAME MODE** at the bottom of the menu. Step on the dance floor with a touchscreen. A mouse works too, but it's only one foot. Bind **Down Motion** in spicecfg for the moves the camera would see.
-
-32-bit games run too, but with Wine's own audio. The low-latency audio bridge, software recorder and keysound fixes are 64-bit only.
-
-To switch versions later, open **Details** and click **Change version** next to spice2x.
-
-You can also download **[spice2x](https://github.com/spice2x/spice2x.github.io/releases)** yourself and put it into the game folder just like on Windows. Use `26-12-21` or newer: earlier versions can crash on Linux when a card reader is on.
-
 Or from the CLI:
 ```bash
 # Add official spice2x to the game folder (skip this if it's already there)
