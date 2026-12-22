@@ -380,6 +380,11 @@ class GameInfo(NamedTuple):
         return 60 if self.model == "MDX" or self.model == "LDJ" and not self.is_tdj else 120
 
     @property
+    def dxvk_dlls(self) -> tuple[str, ...]:
+        """The parts of DXVK the game draws with. Chase Chase Jokers uses Direct3D 11."""
+        return ("d3d11.dll", "dxgi.dll") if self.model == "UJK" else ("d3d9.dll",)
+
+    @property
     def has_subscreen(self) -> bool:
         """Whether the game opens a second window. IIDX only has one in TDJ mode."""
         disabled = {"LDJ": "iidxnosub", "KFC": "sdvxnosub", "M39": "popnnosub"}.get(self.profile)

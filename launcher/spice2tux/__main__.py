@@ -43,7 +43,7 @@ Linux options:
   --spice2x-channel NAME  Version for --install-spice2x: `stable` or `prerelease`
                           (default: newest stable that supports Wine, else the pre-release)
   --install-nvidia-stubs  Download official 64-bit NVIDIA stub DLLs into the Linux runtime (stubs64/) and exit
-  --install-dxvk          Download the latest DXVK d3d9.dll (64-bit and 32-bit) into the runtime and exit
+  --install-dxvk          Download the latest DXVK (64-bit and 32-bit) into the runtime and exit
   --install-directx       Download and verify DirectX June 2010 libraries (64-bit and 32-bit) and exit
   --wine-effects          Use Wine's built-in dsdmo.dll instead of spice2tux's dsdmo.dll
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
@@ -542,11 +542,13 @@ def inspect_setup(
         # The IIDX recorder supplies its own copy. It stays off with -iidxnorec.
         needed_stubs = [name for name in needed_stubs if name != "nvEncodeAPI64.dll"]
     missing_stubs = [name for name in needed_stubs if name not in stubs]
-    title = game.GAMES[info.model].display_name if info.model in game.GAMES else "This game"
     detected = game.detect_game_data(game_dir)
+    title = (game.GAMES[info.model].display_name if info.model in game.GAMES
+             else detected.title if detected else "This game")
     arch = game.game_arch(game_dir, exe_name)
     # Without DXVK, 64-bit SDVX can't start and IIDX is missing graphics. Older 32-bit versions are untested.
-    needs_dxvk = arch == "x64" and info.model in ("LDJ", "KFC", "M39")
+    needs_dxvk = arch == "x64" and info.model in ("LDJ", "KFC", "M39", "UJK")
+    dxvk_name = info.dxvk_dlls[0]
     needs_directx = arch == "x64" and info.model in ("LDJ", "KFC")
     # Installing writes the standard name, so it can't replace a renamed executable.
     can_change = detected is not None and detected.spice_exe == exe_name
@@ -600,9 +602,9 @@ def inspect_setup(
         else:
             checks.add("wine", "Wine", "ok", f"Version {version[0]}.{version[1]}" if version else wine_exe)
 
-    dxvk, source = runtime_setup.find_dxvk_d3d9(game_dir, runtime, arch=arch)
-    if not dxvk and not (game_dir / "d3d9.dll").exists():
-        dxvk, source = runtime_setup.native_dll(prefix, "d3d9.dll", b"DXVK", arch), "Wine prefix"
+    dxvk, source = runtime_setup.find_dxvk(game_dir, runtime, dxvk_name, arch=arch)
+    if not dxvk and not (game_dir / dxvk_name).exists():
+        dxvk, source = runtime_setup.native_dll(prefix, dxvk_name, b"DXVK", arch), "Wine prefix"
     if not _has_lib("libvulkan.so.1"):
         errors.append("Install the 64-bit Vulkan loader and your GPU Vulkan driver." + hint("vulkan"))
         checks.add("vulkan", "Vulkan", "blocking",
@@ -634,11 +636,11 @@ def inspect_setup(
             "Proton/Lutris cache": "Provided by Proton or Lutris",
             "Wine prefix": "Installed in the Wine prefix",
         }.get(source, str(dxvk)))
-    elif (game_dir / "d3d9.dll").exists():
+    elif (game_dir / dxvk_name).exists():
         (errors if needs_dxvk else notes).append(
-            f"Game d3d9.dll is not a valid {arch} DLL and blocks DXVK overrides from --install-dxvk.")
+            f"Game {dxvk_name} is not a valid {arch} DLL and blocks DXVK overrides from --install-dxvk.")
         checks.add("dxvk", "DXVK", "blocking" if needs_dxvk else "recommended",
-                   f"The game’s d3d9.dll isn’t a valid {'32' if arch == 'x86' else '64'}-bit file, and it’s used instead of shared DXVK. "
+                   f"The game’s {dxvk_name} isn’t a valid {'32' if arch == 'x86' else '64'}-bit file, and it’s used instead of shared DXVK. "
                    "Rename or remove it.")
     elif needs_dxvk:
         errors.append(f"{title} needs DXVK. Run --install-dxvk to install it.")
@@ -646,9 +648,15 @@ def inspect_setup(
                    "Without it, the game may not start or parts of the picture can go missing.",
                    action="install-dxvk")
     else:
-        notes.append("No DXVK d3d9.dll found. WineD3D will be used. Run --install-dxvk to install DXVK.")
+        notes.append("No DXVK found. WineD3D will be used. Run --install-dxvk to install DXVK.")
         checks.add("dxvk", "DXVK", "recommended",
                    "Run the game’s graphics through Vulkan instead of Wine’s slower renderer.", action="install-dxvk")
+
+    if info.model == "UJK" and not config.runtime_file(runtime, "plugins", "d3d10warp.dll"):
+        errors.append(f"{title} needs Spice2Tux's d3d10warp.dll, because Wine doesn't have one. "
+                      "Reinstall Spice2Tux, or run make plugins if you built it yourself.")
+        checks.add("d3d10warp", "d3d10warp.dll", "blocking",
+                   "The game can’t start without this file, and Wine doesn’t have it. Reinstall Spice2Tux to add it.")
 
     video_ok, missing_video = diagnostics.check_gstreamer_h264()
     lines.append("Video (H.264)     " + ("available" if video_ok else "missing " + ", ".join(missing_video)))
@@ -1027,13 +1035,16 @@ def run(opts: dict, spice_args: list[str]) -> int:
         # Collect Linux-only DLL overlays strictly inside prefix/runtime (never touch game_dir).
         arch = game.game_arch(game_dir, exe_name)
         prefix_dlls: dict[str, Path] = {}
-        dxvk, _ = runtime_setup.find_dxvk_d3d9(game_dir, runtime, arch=arch)
-        if dxvk and not (game_dir / "d3d9.dll").exists():
-            prefix_dlls["d3d9"] = dxvk
+        for name in info.dxvk_dlls:
+            dxvk, _ = runtime_setup.find_dxvk(game_dir, runtime, name, arch=arch)
+            if dxvk and not (game_dir / name).exists():
+                prefix_dlls[name.removesuffix(".dll")] = dxvk
         dsdmo = config.runtime_file(runtime, "plugins", "dsdmo.dll")
         # Spice2Tux's own plugins are 64-bit.
         if not opts.get("wine-effects") and dsdmo and arch == "x64":
             prefix_dlls["dsdmo"] = dsdmo
+        if info.model == "UJK" and (warp := config.runtime_file(runtime, "plugins", "d3d10warp.dll")):
+            prefix_dlls["d3d10warp"] = warp
         if info.model in ("LDJ", "KFC"):
             dx = directx.prepare(game_dir, runtime / "directx", opts.get("dx-redist"), log, arch)
             for lib_name, dll_path in dx.items():

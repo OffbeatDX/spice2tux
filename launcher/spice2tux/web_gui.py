@@ -227,7 +227,7 @@ def _fingerprint(folder: Path) -> str:
     files = [
         folder / "spice64.exe", folder / "spice.exe", folder / "d3d9.dll",
         prefix / "user.reg", game.spicecfg_path(folder, prefix, cfgpath),
-        runtime / "dxvk/d3d9.dll",
+        runtime / "dxvk/d3d9.dll", runtime / "dxvk/d3d11.dll",
     ]
     if exe:
         files.append(folder / exe)

@@ -42,8 +42,10 @@ In the **Spice2Tux** launcher:
 
 1. Click **Add Game** and select your game folder.
 2. Click **Install spice2x** if the folder doesn't have it yet, and choose the stable version or the pre-release. This adds official `spice64.exe` (`spice.exe` for 32-bit games) and `spicecfg.exe` to the game folder, plus any NVIDIA stubs the game needs to the Linux runtime.
-3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX and SDVX need both, 64-bit pop'n needs DXVK, and 64-bit DDR needs DirectX if its `com` folder still has the 32-bit sound engine.
+3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX and SDVX need both, 64-bit pop'n and Chase Chase Jokers need DXVK, and 64-bit DDR needs DirectX if its `com` folder still has the 32-bit sound engine.
 4. Click **Configure** to open spicecfg, then hit **Play**.
+
+Chase Chase Jokers expects the cabinet's two monitors (1920x1080 and 1280x1024) and shows an error at startup with any others. Press the Service button to continue. On the first start, it also asks you to set the clock and calibrate the stick in its test menu.
 
 32-bit games run too, but with Wine's own audio. The low-latency audio bridge, software recorder and keysound fixes are 64-bit only.
 
@@ -80,7 +82,7 @@ These are `spice2tux`'s own Linux options (any standard spice2x flags like `-sca
 - `--save-config` / `--add-game` / `--list-games` — Persist per-game options & spice2x flags or manage your saved game library.
 - `--install-spice2x` — Download official spice2x into the `--game` folder and check it against GitHub's SHA-256. Add `--spice2x-channel stable|prerelease` to choose a version. The default is the newest stable version that supports Wine, or the pre-release until there is one.
 - `--install-nvidia-stubs` — Download spice2x's NVIDIA stub DLLs into `~/.local/share/spice2tux/runtime/stubs64/`. Some games, such as SDVX and recent IIDX versions, can't start without them on any graphics card, NVIDIA included, because Wine doesn't provide these DLLs. `--check` tells you if your game needs them.
-- `--install-dxvk` / `--install-directx` — Download DXVK's `d3d9.dll` or the DirectX June 2010 libraries for 64-bit and 32-bit games, check their SHA-256, and put them in `~/.local/share/spice2tux/runtime/`.
+- `--install-dxvk` / `--install-directx` — Download DXVK or the DirectX June 2010 libraries for 64-bit and 32-bit games, check their SHA-256, and put them in `~/.local/share/spice2tux/runtime/`.
 - `--create-shortcut` / `--add-to-steam` — Create a desktop app-menu shortcut or add a game to Steam (exit Steam first).
 - `--diagnostics` — Print a path-sanitized support report (OS, setup checks, recent log).
 - `--fix-card-reader` — Enable `pcscd.socket` and resolve ACR122U `pn533_usb` driver conflicts.
@@ -122,14 +124,14 @@ Requirements: `gcc`/`g++`, `make`, `pkg-config`, `libpipewire-0.3-dev`, `python3
 # Build the native PipeWire daemon and PC/SC filter, then run unit tests
 make all test
 
-# Build all Wine DLL plugins (SpicePipeWireASIO, dsdmo, SpiceWMA, software recorder)
+# Build all Wine DLL plugins (SpicePipeWireASIO, dsdmo, d3d10warp, SpiceWMA, software recorder)
 make plugins
 
 # Install into ~/.local/share/spice2tux and ~/.local/bin/spice2tux
 make install
 ```
 
-Individual plugin targets: `make asio-dll`, `make dsdmo-dll`, `make wma-dll`, `make play-video-dll`.
+Individual plugin targets: `make asio-dll`, `make dsdmo-dll`, `make d3d10warp-dll`, `make wma-dll`, `make play-video-dll`.
 
 </details>
 

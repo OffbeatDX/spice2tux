@@ -329,7 +329,7 @@ class DxvkDiscoveryTests(RuntimeTest):
 
     def test_precedence_and_architecture(self):
         def find():
-            return setup.find_dxvk_d3d9(self.game, self.runtime, home=self.home)
+            return setup.find_dxvk(self.game, self.runtime, home=self.home)
 
         self.assertEqual(find(), (None, ""))
         lutris = write(self.lutris / "runtime/dxvk/2.5/x64/d3d9.dll", pe())
@@ -351,7 +351,7 @@ class DxvkDiscoveryTests(RuntimeTest):
 
     def test_x86_games_only_get_x86_dxvk(self):
         def find():
-            return setup.find_dxvk_d3d9(self.game, self.runtime, arch="x86", home=self.home)
+            return setup.find_dxvk(self.game, self.runtime, arch="x86", home=self.home)
 
         write(self.runtime / "dxvk/d3d9.dll", pe())
         write(self.lutris / "runtime/dxvk/2.5/x64/d3d9.dll", pe())
@@ -374,7 +374,7 @@ class DxvkDiscoveryTests(RuntimeTest):
         library = self.home / "secondary"
         write(steam / "steamapps/libraryfolders.vdf", f'"path"\t"{library}"'.encode())
         dll = write(library / "compatibilitytools.d/GE-Proton10/files/lib64/wine/dxvk/d3d9.dll", pe())
-        self.assertEqual(setup.find_dxvk_d3d9(self.game, self.runtime, home=self.home), (dll, "Proton/Lutris cache"))
+        self.assertEqual(setup.find_dxvk(self.game, self.runtime, home=self.home), (dll, "Proton/Lutris cache"))
 
 
 class DxvkInstallTests(RuntimeTest):
@@ -391,6 +391,21 @@ class DxvkInstallTests(RuntimeTest):
     def downloads(self, archive):
         """The release with this archive's checksum, then the archive."""
         return [self.release(self.url, "sha256:" + hashlib.sha256(archive.getvalue()).hexdigest()), archive]
+
+    def test_install_includes_direct3d_11(self):
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+            for name in ("d3d9.dll", "d3d11.dll", "dxgi.dll", "d3d8.dll"):
+                info = tarfile.TarInfo(f"dxvk-2.5/x64/{name}")
+                info.size = len(pe())
+                tar.addfile(info, io.BytesIO(pe()))
+        archive.seek(0)
+        self.urlopen.side_effect = self.downloads(archive)
+        setup.install_dxvk(self.runtime)
+        self.assertEqual({path.name for path in (self.runtime / "dxvk").iterdir()}, {"d3d9.dll", "d3d11.dll", "dxgi.dll"})
+        for name in ("d3d11.dll", "dxgi.dll"):
+            self.assertEqual(setup.find_dxvk(self.game, self.runtime, name, home=self.home),
+                             (self.runtime / "dxvk" / name, "runtime"))
 
     def archive(self, name, data, kind=tarfile.REGTYPE, **more):
         buf = io.BytesIO()
@@ -941,6 +956,33 @@ class CliTests(RuntimeTest):
             self.assertNotIn("d3d9=n,b", popen.call_args.kwargs["env"]["WINEDLLOVERRIDES"])
             self.assertFalse(target.is_symlink())
             self.assertEqual(local.read_bytes(), pe() + b"game")
+
+    def test_ujk_gets_direct3d_11_and_the_dll_wine_lacks(self):
+        prefix = self.home / "prefix"
+        system32 = prefix / "drive_c/windows/system32"
+        system32.mkdir(parents=True)
+        write(prefix / "user.reg", b'"EmulateModeset"="Y"')
+        write(self.game / "spice64.exe")
+        for name in ("d3d9.dll", "d3d11.dll", "dxgi.dll"):
+            write(self.runtime / "dxvk" / name, pe())
+        write(self.runtime / "plugins/d3d10warp.dll", pe())
+        info = game.GameInfo("UJK", "A", None, self.game / "modules", {}, "")
+        opts = {"game": str(self.game), "runtime": str(self.runtime), "wine-prefix": str(prefix), "wine": "wine"}
+        with (
+            mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_DATA_HOME": str(self.home / "data")}, clear=True),
+            mock.patch.object(cli.game, "resolve_game", return_value=info),
+            mock.patch.object(cli.display, "list_monitors", return_value={}),
+            mock.patch("shutil.which", side_effect=lambda exe: exe),
+            mock.patch("subprocess.Popen") as popen,
+        ):
+            popen.return_value.wait.return_value = 0
+            self.assertEqual(cli.run(opts, []), 0)
+        overrides = popen.call_args.kwargs["env"]["WINEDLLOVERRIDES"].split(";")
+        for name in ("d3d11", "dxgi", "d3d10warp"):
+            self.assertIn(f"{name}=n,b", overrides)
+            self.assertTrue((system32 / f"{name}.dll").is_symlink())
+        self.assertNotIn("d3d9=n,b", overrides)
+        self.assertEqual({path.name for path in self.game.iterdir()}, {"spice64.exe"})
 
     def test_launching_a_32_bit_game_only_uses_32_bit_files(self):
         prefix = self.home / "prefix"
