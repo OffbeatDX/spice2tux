@@ -50,6 +50,7 @@ bsdtar -xf "$archive" -C "$work/$pkg" usr
     mkdir -p "$work/game/modules" "$work/game/prop" "$work/xdg"
     printf 'MZ' > "$work/game/spice64.exe"
     printf 'MZ' > "$work/game/modules/bm2dx.dll"
+    printf 'MZ' > "$work/game/modules/libaio.dll"
     printf '<ea3><soft><model>LDJ</model><spec>D</spec></soft></ea3>\n' > "$work/game/prop/ea3-config.xml"
     report=$(XDG_DATA_HOME="$work/xdg" bin/spice2tux --game "$work/game" --check || true)
     grep -Fq "PipeWire ASIO bridge" <<< "$report"
