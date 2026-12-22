@@ -11,7 +11,7 @@ PW_LIBS := $(shell pkg-config --libs libpipewire-0.3 2>/dev/null)
 OUT := out
 PCSC_FILTER := $(OUT)/libspice2tux-pcsc-filter.so
 
-.PHONY: all pipewire pcsc-filter asio-dll dsdmo-dll dancerush-dll wma-dll play-video-dll plugins install test clean
+.PHONY: all pipewire pcsc-filter asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll wma-dll play-video-dll plugins install test clean
 
 all: pipewire pcsc-filter
 
@@ -42,6 +42,19 @@ $(OUT)/plugins/dsdmo.dll: plugins/dsdmo/dsdmo.cpp plugins/dsdmo/dsdmo_dsp.h
 	$(MINGW_CXX) -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s -Iplugins/dsdmo \
 		plugins/dsdmo/dsdmo.cpp -o $@ -luuid -lole32 -ldmoguids -lstrmiids
 
+d3d10warp-dll: $(OUT)/plugins/d3d10warp.dll
+
+$(OUT)/plugins/d3d10warp.dll: plugins/d3d10warp/d3d10warp.cpp
+	mkdir -p $(OUT)/plugins
+	$(MINGW_CXX) -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s plugins/d3d10warp/d3d10warp.cpp -o $@
+
+polaris-chord-dll: $(OUT)/plugins/SpiceXIF.dll
+
+$(OUT)/plugins/SpiceXIF.dll: plugins/polaris_chord/polaris_chord.cpp
+	mkdir -p $(OUT)/plugins
+	$(MINGW_CXX) -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s \
+		plugins/polaris_chord/polaris_chord.cpp -o $@ -lole32 -luser32
+
 dancerush-dll: $(OUT)/plugins/SpiceREC.dll
 
 $(OUT)/plugins/SpiceREC.dll: plugins/dancerush/dancerush.cpp
@@ -55,7 +68,7 @@ wma-dll:
 play-video-dll:
 	bash plugins/play_video/build.sh
 
-plugins: asio-dll dsdmo-dll dancerush-dll wma-dll play-video-dll
+plugins: asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll wma-dll play-video-dll
 
 install:
 	bash install.sh

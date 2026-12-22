@@ -51,7 +51,7 @@ package() {
     install -Dm755 runtime/lib/libspice2tux-pcsc-filter.so "$root/runtime/lib/libspice2tux-pcsc-filter.so"
     install -Dm644 runtime/alsa.conf "$root/runtime/alsa.conf"
     local dll
-    for dll in SpicePipeWireASIO.dll dsdmo.dll SpiceWMA.dll SpiceREC.dll; do
+    for dll in SpicePipeWireASIO.dll dsdmo.dll d3d10warp.dll SpiceWMA.dll SpiceXIF.dll SpiceREC.dll; do
         install -Dm755 "runtime/plugins/$dll" "$root/runtime/plugins/$dll"
     done
     install -Dm755 runtime/plugins/record/nvEncodeAPI64.dll \
