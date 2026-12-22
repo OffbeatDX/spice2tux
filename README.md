@@ -45,6 +45,8 @@ In the **Spice2Tux** launcher:
 3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX, SDVX and NOSTALGIA need both, 64-bit pop'n needs DXVK, and 64-bit DDR needs DirectX if its `com` folder still has the 32-bit sound engine.
 4. Click **Configure** to open spicecfg, then hit **Play**.
 
+On the first start, NOSTALGIA opens its test menu. Open and save every item marked `>>>` to unlock GAME MODE. Play with a MIDI piano, mouse or PC keyboard for now: touch screens stop working after you switch windows, and don't work at all with two monitors.
+
 32-bit games run too, but with Wine's own audio. The low-latency audio bridge, software recorder and keysound fixes are 64-bit only.
 
 To switch versions later, open **Details** and click **Change version** next to spice2x.
