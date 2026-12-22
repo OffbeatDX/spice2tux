@@ -42,10 +42,18 @@ In the **Spice2Tux** launcher:
 
 1. Click **Add Game** and select your game folder.
 2. Click **Install spice2x** if the folder doesn't have it yet, and choose the stable version or the pre-release. This adds official `spice64.exe` (`spice.exe` for 32-bit games) and `spicecfg.exe` to the game folder, plus any NVIDIA stubs the game needs to the Linux runtime.
-3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX and SDVX need both, 64-bit pop'n needs DXVK, and 64-bit DDR needs DirectX if its `com` folder still has the 32-bit sound engine.
+3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX, SDVX and NOSTALGIA need both, 64-bit pop'n, Chase Chase Jokers and DANCERUSH need DXVK, and 64-bit DDR needs DirectX if its `com` folder still has the 32-bit sound engine.
 4. Click **Configure** to open spicecfg, then hit **Play**.
 
+Chase Chase Jokers expects the cabinet's two monitors (1920x1080 and 1280x1024) and shows an error at startup with any others. Press the Service button to continue. On the first start, it also asks you to set the clock and calibrate the stick in its test menu.
+
+Polaris Chord also asks you to set the clock in its test menu on the first start. With a second monitor, it shows the cabinet's portrait info screen there.
+
 jubeat always draws at 768x1360. If your screen is shorter than that, choose a portrait **Display orientation** in the game's settings in Spice2Tux. Leave **Rotate Monitor** off in spicecfg, because Wine can't rotate the screen and the game won't start.
+
+On the first start, NOSTALGIA opens its test menu. Open and save every item marked `>>>` to unlock GAME MODE. Play with a MIDI piano, mouse or PC keyboard for now: touch screens stop working after you switch windows, and don't work at all with two monitors.
+
+DANCERUSH STARDOM shows a camera error at every start, because spice2x doesn't emulate its cameras. Press Test, then choose **GAME MODE** at the bottom of the menu. Step on the dance floor with a touchscreen. A mouse works too, but it's only one foot. Bind **Down Motion** in spicecfg for the moves the camera would see.
 
 32-bit games run too, but with Wine's own audio. The low-latency audio bridge, software recorder and keysound fixes are 64-bit only.
 
@@ -82,14 +90,14 @@ These are `spice2tux`'s own Linux options (any standard spice2x flags like `-sca
 - `--save-config` / `--add-game` / `--list-games` — Persist per-game options & spice2x flags or manage your saved game library.
 - `--install-spice2x` — Download official spice2x into the `--game` folder and check it against GitHub's SHA-256. Add `--spice2x-channel stable|prerelease` to choose a version. The default is the newest stable version that supports Wine, or the pre-release until there is one.
 - `--install-nvidia-stubs` — Download spice2x's NVIDIA stub DLLs into `~/.local/share/spice2tux/runtime/stubs64/`. Some games, such as SDVX and recent IIDX versions, can't start without them on any graphics card, NVIDIA included, because Wine doesn't provide these DLLs. `--check` tells you if your game needs them.
-- `--install-dxvk` / `--install-directx` — Download DXVK's `d3d9.dll` or the DirectX June 2010 libraries for 64-bit and 32-bit games, check their SHA-256, and put them in `~/.local/share/spice2tux/runtime/`.
+- `--install-dxvk` / `--install-directx` — Download DXVK or the DirectX June 2010 libraries for 64-bit and 32-bit games, check their SHA-256, and put them in `~/.local/share/spice2tux/runtime/`.
 - `--create-shortcut` / `--add-to-steam` — Create a desktop app-menu shortcut or add a game to Steam (exit Steam first).
 - `--diagnostics` — Print a path-sanitized support report (OS, setup checks, recent log).
 - `--fix-card-reader` — Enable `pcscd.socket` and resolve ACR122U `pn533_usb` driver conflicts.
 - `--audio-preset low|balanced|safe` — Choose PipeWire/ASIO buffer presets (`32f`, `64f`, `128f`).
 - `--gpu-profile standard|peak|auto` — Hold stable AMDGPU clocks during play.
 - `--software-recorder` — Enable the standalone x264/FFmpeg software NVENC shim for IIDX recording on non-NVIDIA GPUs.
-- `--main-refresh auto|60|120` — The refresh rate your game expects. Automatic uses 120 Hz for recent SDVX and pop'n and for IIDX in TDJ mode, 60 Hz for DDR and other IIDX setups, and leaves other games alone. Choose `60` if you use a 60 Hz patch.
+- `--main-refresh auto|60|120` — The refresh rate your game expects. Automatic uses 120 Hz for recent SDVX and pop'n and for IIDX in TDJ mode, 60 Hz for DDR, NOSTALGIA and other IIDX setups, and leaves other games alone. Choose `60` if you use a 60 Hz patch.
 - `--sub-refresh keep|60|120` — Set the subscreen monitor's refresh rate during play.
 - `--keep-refresh` — Leave your monitors at their desktop refresh rate and only limit the game's frame rate.
 - `--audio auto|pipewire|wineasio|wasapi` — Override the audio backend (default `auto` uses the built-in PipeWire ASIO bridge).
@@ -124,14 +132,14 @@ Requirements: `gcc`/`g++`, `make`, `pkg-config`, `libpipewire-0.3-dev`, `python3
 # Build the native PipeWire daemon and PC/SC filter, then run unit tests
 make all test
 
-# Build all Wine DLL plugins (SpicePipeWireASIO, dsdmo, SpiceWMA, software recorder)
+# Build all Wine DLL plugins (SpicePipeWireASIO, dsdmo, d3d10warp, SpiceXIF, SpiceREC, SpiceWMA, software recorder)
 make plugins
 
 # Install into ~/.local/share/spice2tux and ~/.local/bin/spice2tux
 make install
 ```
 
-Individual plugin targets: `make asio-dll`, `make dsdmo-dll`, `make wma-dll`, `make play-video-dll`.
+Individual plugin targets: `make asio-dll`, `make dsdmo-dll`, `make d3d10warp-dll`, `make polaris-chord-dll`, `make dancerush-dll`, `make wma-dll`, `make play-video-dll`.
 
 </details>
 

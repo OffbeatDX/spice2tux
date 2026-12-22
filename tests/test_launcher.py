@@ -217,6 +217,17 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("-runas", args)
         self.assertIn("user", args)
 
+    def test_xif_gets_its_wine_fixes(self):
+        def hooks(model, args=(), **kwargs):
+            info = game.GameInfo(model, "A", None, Path("/tmp/m"), {arg[1:]: "" for arg in args}, "")
+            built = cli.build_spice_args(list(args), info, {}, **kwargs)
+            return [value for flag, value in zip(built, built[1:]) if flag == "-k"]
+
+        self.assertEqual(hooks("XIF", inject_xif_fixes=True), ["SpiceXIF.dll"])
+        self.assertEqual(hooks("XIF"), [])
+        self.assertEqual(hooks("XIF", ["-cfg"], inject_xif_fixes=True), [])
+        self.assertEqual(hooks("UJK", inject_xif_fixes=True), [])
+
     def test_iidx_without_tdj_gets_window_and_bridge_at_60_hz(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -245,7 +256,8 @@ class LauncherTests(unittest.TestCase):
         for invalid in ("", "0", "-1", "fast"):
             self.assertEqual(cli.main_refresh({}, info(**{"graphics-force-refresh": invalid})), 120)
         self.assertIsNone(cli.main_refresh({}, info("KFC", None)))
-        self.assertEqual(cli.main_refresh({}, info("MDX", None)), 60)
+        for model in ("MDX", "PAN", "REC"):
+            self.assertEqual(cli.main_refresh({}, info(model, None)), 60)
         self.assertEqual(game.parse_spice_args(["-graphics-force-refresh", "60"]), {"graphics-force-refresh": "60"})
         # A choice always wins, because patches can change what the game expects.
         for choice in ("60", "120"):
@@ -279,6 +291,19 @@ class LauncherTests(unittest.TestCase):
             for flag in ("audiohookdisable", "audiobackend", "asioconvert", "cfg"):
                 self.assertNotIn("-audiohookdisable", args(model, **{flag: ""}))
         self.assertNotIn("-audiohookdisable", args("J44"))
+
+    def test_rec_gets_shared_audio_a_window_and_its_plugin(self):
+        monitors = {"A": display.Monitor(2560, 1440, 10, 20, 165.0)}
+
+        def args(model="REC", plugin=True, **options):
+            info = game.GameInfo(model, "A", None, Path("/m"), options, "")
+            return " ".join(cli.build_spice_args([], info, monitors, inject_rec_fixes=plugin))
+
+        self.assertIn("-k SpiceREC.dll -wasapishared -w -windowborder 1 -windowsize 2560,1440 -windowpos 10,20", args())
+        for flag in ("wasapishared", "audiobackend", "asioconvert", "cfg"):
+            self.assertNotIn("-wasapishared", args(**{flag: ""}))
+        self.assertNotIn("SpiceREC.dll", args(plugin=False) + args(cfg="") + args("MDX"))
+        self.assertNotIn("-wasapishared", args("MDX"))
 
     def test_xact_registration_failure_is_logged_and_does_not_stop_the_game(self):
         dll = Path("/runtime/directx/xactengine2_10.dll")
