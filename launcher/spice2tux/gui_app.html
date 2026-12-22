@@ -703,10 +703,12 @@ function showHealth() {
   $("health").className = "spread " + (status || "");
   $("health-title").textContent = progress || result?.summary || "Couldn’t check your setup";
   const items = result?.items || [];
-  const installs = runtimeActions.map(action => items.find(item => item.action === action))
-    .filter(item => item?.status === "recommended" && canFix(item));
   const blocked = items.some(item => item.status === "blocking");
-  $("install-runtime").hidden = blocked || !installs.length;
+  const installs = runtimeActions.map(action => items.find(item => item.action === action))
+    .filter(item => item?.status === (blocked ? "blocking" : "recommended") && canFix(item));
+  // A single required install already has its own button below.
+  $("install-runtime").hidden = installs.length < (blocked ? 2 : 1);
+  $("install-runtime").textContent = blocked ? "Install both" : "Install recommended";
   $("install-runtime").onclick = () => perform($("install-runtime"), () => runFixes(installs.map(item => item.action)));
   const components = new Intl.ListFormat("en").format(installs.map(item => item.label));
   $("summary").textContent = progress ? "" : report?.error ||

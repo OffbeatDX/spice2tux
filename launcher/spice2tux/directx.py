@@ -105,7 +105,7 @@ def prepare(game_dir: Path, cache_dir: Path, custom: str | None, log) -> dict[st
     for lib, (_, _, dll_hash) in LIBS.items():
         src = found.get(lib)
         if src is None:
-            print(f"DirectX: missing {lib}.dll (optional; needed for SDVX Live2D / IIDX shaders)",
+            print(f"DirectX: missing {lib}.dll (needed for SDVX Live2D / IIDX shaders)",
                   file=log, flush=True)
         elif src.suffix == ".cab":
             dest = cache_dir / f"{lib}.dll"

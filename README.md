@@ -42,7 +42,7 @@ In the **Spice2Tux** launcher:
 
 1. Click **Add Game** and select your game folder.
 2. Click **Install spice2x** if the folder doesn't have it yet, and choose the stable version or the pre-release. This adds official `spice64.exe` (`spice.exe` for 32-bit games) and `spicecfg.exe` to the game folder, plus any NVIDIA stubs the game needs to the Linux runtime.
-3. Use **Install DXVK** / **Install DirectX** if prompted.
+3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX and SDVX need both, and 64-bit pop'n needs DXVK.
 4. Click **Configure** to open spicecfg, then hit **Play**.
 
 To switch versions later, open **Details** and click **Change version** next to spice2x.
@@ -54,7 +54,7 @@ Or from the CLI:
 # Add official spice2x to the game folder (skip this if it's already there)
 spice2tux --game /path/to/game --install-spice2x
 
-# One-time DXVK / DirectX June 2010 install (optional if Steam/Proton already has them)
+# One-time DXVK / DirectX June 2010 install (skip this if Steam/Proton already has them)
 spice2tux --install-dxvk
 spice2tux --install-directx
 

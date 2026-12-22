@@ -505,9 +505,15 @@ def inspect_setup(
         needed_stubs = [name for name in needed_stubs if name != "nvEncodeAPI64.dll"]
     missing_stubs = [name for name in needed_stubs if name not in stubs]
     title = game.GAMES[info.model].display_name if info.model in game.GAMES else "This game"
+    detected = game.detect_game_data(game_dir)
+    # Shared DXVK and DirectX are 64-bit, so older 32-bit games can't use them.
+    is_64bit = detected.arch == "x64" if detected else exe_name != "spice.exe"
+    # Without DXVK, SDVX can't start and IIDX is missing graphics.
+    needs_dxvk = is_64bit and info.model in ("LDJ", "KFC", "M39")
+    needs_directx = is_64bit and info.model in ("LDJ", "KFC")
     if not (game_dir / exe_name).is_file():
         action = None
-        if detected := game.detect_game_data(game_dir):
+        if detected:
             advice = f"Detected {detected.title} ({detected.arch})."
             if (game_dir / detected.spice_exe).is_file():
                 detail = (f"{detected.title} ({detected.arch}) has {detected.spice_exe}, "
@@ -536,7 +542,6 @@ def inspect_setup(
                    action="install-spice2x", action_label="Update spice2x")
     else:
         spice_adds_stubs = False
-        detected = game.detect_game_data(game_dir)
         can_change = detected is not None and detected.spice_exe == exe_name
         checks.add("spice_exe", "spice2x", "ok", f"{exe_name} is in the game folder.",
                    action="install-spice2x" if can_change else None, action_label="Change version")
@@ -564,7 +569,7 @@ def inspect_setup(
     elif (driver := diagnostics.check_vulkan_driver()) in ("none", "software"):
         topic = diagnostics.vulkan_driver_topic()
         advice = hint(topic) if topic else ""
-        if driver == "none" and dxvk:
+        if driver == "none" and (dxvk or needs_dxvk):
             errors.append("No Vulkan driver found for your graphics card, and DXVK needs one." + advice)
             checks.add("vulkan", "Vulkan", "blocking",
                        "Install the Vulkan driver for your graphics card.", package=topic)
@@ -588,9 +593,16 @@ def inspect_setup(
             "Proton/Lutris cache": "Provided by Proton or Lutris",
         }.get(source, str(dxvk)))
     elif (game_dir / "d3d9.dll").exists():
-        notes.append("Game d3d9.dll is not a valid x64 DLL and blocks DXVK overrides from --install-dxvk.")
-        checks.add("dxvk", "DXVK", "recommended",
-                   "The game’s d3d9.dll isn’t a valid 64-bit file. It takes priority over shared DXVK.")
+        (errors if needs_dxvk else notes).append(
+            "Game d3d9.dll is not a valid x64 DLL and blocks DXVK overrides from --install-dxvk.")
+        checks.add("dxvk", "DXVK", "blocking" if needs_dxvk else "recommended",
+                   "The game’s d3d9.dll isn’t a valid 64-bit file, and it’s used instead of shared DXVK. "
+                   "Rename or remove it.")
+    elif needs_dxvk:
+        errors.append(f"{title} needs DXVK. Run --install-dxvk to install it.")
+        checks.add("dxvk", "DXVK", "blocking",
+                   "Without it, the game may not start or parts of the picture can go missing.",
+                   action="install-dxvk")
     else:
         notes.append("No DXVK d3d9.dll found. WineD3D will be used. Run --install-dxvk to install DXVK.")
         checks.add("dxvk", "DXVK", "recommended",
@@ -706,24 +718,26 @@ def inspect_setup(
         buf_summary = ", ".join(f"{b.label} {b.requested}f" for b in buffers.values())
         lines.append(f"Audio buffers     {buf_summary}")
 
-    if info.profile in ("LDJ", "KFC") or (gui and info.model in ("LDJ", "KFC")):
+    if {info.profile, info.model} & {"LDJ", "KFC"}:
         dx_found = directx.available(game_dir, runtime / "directx", opts.get("dx-redist"))
         missing = [f"{lib}.dll" for lib in directx.LIBS if lib not in dx_found]
         has_cabs = any(path.suffix.lower() == ".cab" for path in dx_found.values())
         if missing:
-            notes.append("Optional DirectX June 2010 missing for Live2D/shaders: " + ", ".join(missing)
-                         + ". Run --install-directx to install.")
+            (errors if needs_directx else notes).append(
+                "DirectX June 2010 missing for Live2D/shaders: " + ", ".join(missing)
+                + ". Run --install-directx to install.")
         elif has_cabs:
             lines.append("DirectX Jun2010   cabinets found")
         else:
             lines.append("DirectX Jun2010   available")
         if (missing or has_cabs) and not (shutil.which("cabextract") or shutil.which("bsdtar")):
-            notes.append("DirectX cabinet extraction needs cabextract or bsdtar." + hint("cabextract"))
-            checks.add("directx", "DirectX June 2010", "recommended",
+            (errors if needs_directx else notes).append(
+                "DirectX cabinet extraction needs cabextract or bsdtar." + hint("cabextract"))
+            checks.add("directx", "DirectX June 2010", "blocking" if needs_directx else "recommended",
                        "Install cabextract or bsdtar to unpack DirectX.", package="cabextract")
         elif missing:
-            checks.add("directx", "DirectX June 2010", "recommended",
-                       "Enable Live2D animations and shader effects.", action="install-directx")
+            checks.add("directx", "DirectX June 2010", "blocking" if needs_directx else "recommended",
+                       "Without it, Live2D animations and shader effects can break.", action="install-directx")
         else:
             checks.add("directx", "DirectX June 2010", "ok", "Live2D animations and shader effects")
 

@@ -489,6 +489,29 @@ class ServerTests(IsolatedLibrary):
         result = sp.run([NODE, "-e", script], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the install button")
+    def test_one_button_installs_everything_shared_that_is_missing(self):
+        self.run_gui_script("""
+            checklistRow = () => ({});
+            updateHealthButtons = () => {};
+            for (const id of ["required", "checklist"]) $(id).replaceChildren = () => {};
+            capabilities = {can_install_dxvk: true, can_install_directx: true};
+            const show = (...statuses) => {
+                const items = ["dxvk", "directx"].map((id, i) => ({
+                    id, label: id, status: statuses[i], ...(statuses[i] === "ok" ? {} : {action: "install-" + id})
+                }));
+                reports.set(selected.path, {result: {items, status: "", summary: ""}});
+                showHealth();
+                return $("install-runtime").hidden ? null : [$("install-runtime").textContent, $("summary").textContent];
+            };
+            const both = "Adds dxvk and directx for all your games.";
+            assert.deepEqual(show("blocking", "blocking"), ["Install both", both]);
+            assert.deepEqual(show("recommended", "recommended"), ["Install recommended", both]);
+            assert.deepEqual(show("recommended", "ok"), ["Install recommended", "Adds dxvk for all your games."]);
+            assert.equal(show("blocking", "ok"), null);  // It has its own button.
+            assert.equal(show("ok", "ok"), null);
+        """)
+
     @unittest.skipUnless(NODE, "Node.js is needed to exercise the JavaScript flag editor")
     def test_flag_edits_preserve_shell_arguments(self):
         _, page = self.request("/")
@@ -939,8 +962,8 @@ class ServerTests(IsolatedLibrary):
         ):
             result = self.post_game("check")
             video.assert_called_once_with()
-            self.assertTrue(result["ok"])
-            self.assertEqual(result["status"], "recommended")
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["status"], "blocking")
             self.assertIn(result["report"].replace(str(self.root), "~"), result["support_report"])
             items = {item["id"]: item for item in result["items"]}
             self.assertNotIn("card_reader", items)
