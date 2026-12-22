@@ -256,7 +256,8 @@ class LauncherTests(unittest.TestCase):
         for invalid in ("", "0", "-1", "fast"):
             self.assertEqual(cli.main_refresh({}, info(**{"graphics-force-refresh": invalid})), 120)
         self.assertIsNone(cli.main_refresh({}, info("KFC", None)))
-        self.assertEqual(cli.main_refresh({}, info("MDX", None)), 60)
+        for model in ("MDX", "PAN"):
+            self.assertEqual(cli.main_refresh({}, info(model, None)), 60)
         self.assertEqual(game.parse_spice_args(["-graphics-force-refresh", "60"]), {"graphics-force-refresh": "60"})
         # A choice always wins, because patches can change what the game expects.
         for choice in ("60", "120"):

@@ -457,6 +457,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             self.assertEqual(check("LDJ", arch), ("blocking", "blocking"))
             self.assertEqual(check("KFC", arch), ("blocking", "blocking"))
             self.assertEqual(check("M39", arch), ("blocking", None))
+            self.assertEqual(check("PAN", arch), ("blocking", "blocking"))
             self.assertEqual(check("J44", arch), ("recommended", None))
         # Older 32-bit versions are not known to need them, so they stay optional.
         self.assertEqual(check("LDJ", "x86", "spice.exe"), ("recommended", "recommended"))

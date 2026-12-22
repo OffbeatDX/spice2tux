@@ -549,10 +549,11 @@ def inspect_setup(
     title = (game.GAMES[info.model].display_name if info.model in game.GAMES
              else detected.title if detected else "This game")
     arch = game.game_arch(game_dir, exe_name)
-    # Without DXVK, 64-bit SDVX can't start and IIDX is missing graphics. Older 32-bit versions are untested.
-    needs_dxvk = arch == "x64" and info.model in ("LDJ", "KFC", "M39", "UJK")
+    # Without DXVK, 64-bit SDVX can't start, and IIDX and NOSTALGIA are missing graphics.
+    # Older 32-bit versions are untested.
+    needs_dxvk = arch == "x64" and info.model in ("LDJ", "KFC", "M39", "UJK", "PAN")
     dxvk_name = info.dxvk_dlls[0]
-    needs_directx = arch == "x64" and info.model in ("LDJ", "KFC")
+    needs_directx = arch == "x64" and info.model in ("LDJ", "KFC", "PAN")
     # Installing writes the standard name, so it can't replace a renamed executable.
     can_change = detected is not None and detected.spice_exe == exe_name
     if not (game_dir / exe_name).is_file():
@@ -776,7 +777,7 @@ def inspect_setup(
         buf_summary = ", ".join(f"{b.label} {b.requested}f" for b in buffers.values())
         lines.append(f"Audio buffers     {buf_summary}")
 
-    if {info.profile, info.model} & {"LDJ", "KFC"}:
+    if {info.profile, info.model} & {"LDJ", "KFC", "PAN"}:
         dx_found = directx.available(game_dir, runtime / "directx", opts.get("dx-redist"), arch)
         needed_libs = [lib for lib in directx.LIBS
                        if not runtime_setup.native_dll(prefix, f"{lib}.dll", arch=arch)]
@@ -797,6 +798,7 @@ def inspect_setup(
                        "Install cabextract or bsdtar to unpack DirectX.", package="cabextract")
         elif missing:
             checks.add("directx", "DirectX June 2010", "blocking" if needs_directx else "recommended",
+                       f"{title} can’t start without it." if info.model == "PAN" else
                        "Without it, Live2D animations and shader effects can break.", action="install-directx")
         else:
             checks.add("directx", "DirectX June 2010", "ok", "Live2D animations and shader effects")
@@ -1053,7 +1055,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             prefix_dlls["dsdmo"] = dsdmo
         if info.model == "UJK" and (warp := config.runtime_file(runtime, "plugins", "d3d10warp.dll")):
             prefix_dlls["d3d10warp"] = warp
-        if info.model in ("LDJ", "KFC"):
+        if info.model in ("LDJ", "KFC", "PAN"):
             dx = directx.prepare(game_dir, runtime / "directx", opts.get("dx-redist"), log, arch)
             for lib_name, dll_path in dx.items():
                 if dll_path.parent != game_dir:
