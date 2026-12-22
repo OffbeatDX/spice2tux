@@ -371,13 +371,13 @@ class GameInfo(NamedTuple):
 
         Patches can change it, so players can override this.
         """
-        if not self.profile and self.model != "MDX":
+        if not self.profile and self.model not in ("MDX", "REC"):
             return None
         forced = self.options.get("graphics-force-refresh", "")
         if forced.isdecimal() and int(forced):
             return int(forced)
-        # DDR runs at 60 Hz, and so does IIDX unless it's in TDJ (Lightning) mode.
-        return 60 if self.model == "MDX" or self.model == "LDJ" and not self.is_tdj else 120
+        # DDR and DANCERUSH run at 60 Hz, and so does IIDX unless it's in TDJ (Lightning) mode.
+        return 60 if self.model in ("MDX", "REC") or self.model == "LDJ" and not self.is_tdj else 120
 
     @property
     def has_subscreen(self) -> bool:

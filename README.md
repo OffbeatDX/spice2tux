@@ -42,8 +42,10 @@ In the **Spice2Tux** launcher:
 
 1. Click **Add Game** and select your game folder.
 2. Click **Install spice2x** if the folder doesn't have it yet, and choose the stable version or the pre-release. This adds official `spice64.exe` (`spice.exe` for 32-bit games) and `spicecfg.exe` to the game folder, plus any NVIDIA stubs the game needs to the Linux runtime.
-3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX and SDVX need both, 64-bit pop'n needs DXVK, and 64-bit DDR needs DirectX if its `com` folder still has the 32-bit sound engine.
+3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX and SDVX need both, 64-bit pop'n and DANCERUSH need DXVK, and 64-bit DDR needs DirectX if its `com` folder still has the 32-bit sound engine.
 4. Click **Configure** to open spicecfg, then hit **Play**.
+
+DANCERUSH STARDOM shows a camera error at every start, because spice2x doesn't emulate its cameras. Press Test, then choose **GAME MODE** at the bottom of the menu. Step on the dance floor with a touchscreen. A mouse works too, but it's only one foot. Bind **Down Motion** in spicecfg for the moves the camera would see.
 
 32-bit games run too, but with Wine's own audio. The low-latency audio bridge, software recorder and keysound fixes are 64-bit only.
 
@@ -122,14 +124,14 @@ Requirements: `gcc`/`g++`, `make`, `pkg-config`, `libpipewire-0.3-dev`, `python3
 # Build the native PipeWire daemon and PC/SC filter, then run unit tests
 make all test
 
-# Build all Wine DLL plugins (SpicePipeWireASIO, dsdmo, SpiceWMA, software recorder)
+# Build all Wine DLL plugins (SpicePipeWireASIO, dsdmo, SpiceREC, SpiceWMA, software recorder)
 make plugins
 
 # Install into ~/.local/share/spice2tux and ~/.local/bin/spice2tux
 make install
 ```
 
-Individual plugin targets: `make asio-dll`, `make dsdmo-dll`, `make wma-dll`, `make play-video-dll`.
+Individual plugin targets: `make asio-dll`, `make dsdmo-dll`, `make dancerush-dll`, `make wma-dll`, `make play-video-dll`.
 
 </details>
 

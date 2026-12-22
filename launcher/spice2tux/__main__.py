@@ -216,6 +216,7 @@ def build_spice_args(
     guest_fallback: bool = False,
     host_rotated: bool = False,
     inject_wma_hook: bool = False,
+    inject_rec_fixes: bool = False,
 ) -> list[str]:
     """Compose spice2x arguments without clobbering user settings or ea3-config.xml servers."""
     given = info.options.keys()
@@ -235,13 +236,18 @@ def build_spice_args(
 
     if "cfg" not in given and inject_wma_hook and info.model == "LDJ":
         defaults.extend(("-k", "SpiceWMA.dll"))
+    if "cfg" not in given and inject_rec_fixes and info.model == "REC":
+        defaults.extend(("-k", "SpiceREC.dll"))
 
     if info.model == "MDX" and "cfg" not in given and audio.use_bridge("auto", info.options):
         # Wine finds the default sound device by comparing pointers, but spice2x wraps each device
         # in a new object. The background videos then crash the game as the first song starts.
         add("audiohookdisable")
+    if info.model == "REC" and "cfg" not in given and audio.use_bridge("auto", info.options):
+        # Wine can't open the sound device in exclusive mode, and the game doesn't make a sound without it.
+        add("wasapishared")
 
-    if info.model == "MDX" and "cfg" not in given:
+    if info.model in ("MDX", "REC") and "cfg" not in given:
         # Fullscreen minimizes and freezes when it loses focus, so fill the screen with a window.
         add("w")
         add("windowborder", "1")
@@ -546,7 +552,7 @@ def inspect_setup(
     detected = game.detect_game_data(game_dir)
     arch = game.game_arch(game_dir, exe_name)
     # Without DXVK, 64-bit SDVX can't start and IIDX is missing graphics. Older 32-bit versions are untested.
-    needs_dxvk = arch == "x64" and info.model in ("LDJ", "KFC", "M39")
+    needs_dxvk = arch == "x64" and info.model in ("LDJ", "KFC", "M39", "REC")
     needs_directx = arch == "x64" and info.model in ("LDJ", "KFC")
     # Installing writes the standard name, so it can't replace a renamed executable.
     can_change = detected is not None and detected.spice_exe == exe_name
@@ -649,6 +655,12 @@ def inspect_setup(
         notes.append("No DXVK d3d9.dll found. WineD3D will be used. Run --install-dxvk to install DXVK.")
         checks.add("dxvk", "DXVK", "recommended",
                    "Run the game’s graphics through Vulkan instead of Wine’s slower renderer.", action="install-dxvk")
+
+    if info.model == "REC" and not config.runtime_file(runtime, "plugins", "SpiceREC.dll"):
+        errors.append(f"{title} crashes when its videos change without Spice2Tux's SpiceREC.dll. "
+                      "Reinstall Spice2Tux, or run make plugins if you built it yourself.")
+        checks.add("rec", "SpiceREC.dll", "blocking",
+                   "The game crashes when its videos change without this file. Reinstall Spice2Tux to add it.")
 
     video_ok, missing_video = diagnostics.check_gstreamer_h264()
     lines.append("Video (H.264)     " + ("available" if video_ok else "missing " + ", ".join(missing_video)))
@@ -1147,6 +1159,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             guest_fallback=bool(opts.get("guest")),
             host_rotated=host_rotated,
             inject_wma_hook=inject_wma,
+            inject_rec_fixes=config.runtime_file(runtime, "plugins", "SpiceREC.dll") is not None,
         )
         cmd = [wine, exe_name, *final_args]
         print("Launching:", " ".join(cmd), file=log, flush=True)
