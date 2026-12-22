@@ -750,9 +750,9 @@ class DirectxInstallTests(RuntimeTest):
 
     def test_extract_and_verify_both_cabinets_with_each_tool(self):
         # Exercise the real directx.prepare checks with hashes of our synthetic CAB and DLL data.
-        libs, libs_x86 = (
+        libs, libs_x86, xact = (
             {lib: (name, hashlib.sha256(name.encode()).hexdigest(), hashlib.sha256(pe()).hexdigest())
-             for lib, (name, _, _) in table.items()} for table in (directx.LIBS, directx.LIBS_X86))
+             for lib, (name, _, _) in table.items()} for table in (directx.LIBS, directx.LIBS_X86, directx.XACT))
 
         def extract(cmd, *, stdout, check, timeout):
             self.assertEqual(cmd[0], tool)
@@ -771,11 +771,12 @@ class DirectxInstallTests(RuntimeTest):
                 mock.patch("subprocess.run", side_effect=extract),
                 mock.patch("subprocess.check_output", return_value=pe()) as unpack,
                 mock.patch.object(directx, "LIBS", libs), mock.patch.object(directx, "LIBS_X86", libs_x86),
+                mock.patch.object(directx, "XACT", xact),
             ):
                 result = setup.install_directx(runtime)
-                self.assertEqual(unpack.call_count, len(libs) + len(libs_x86))
+                self.assertEqual(unpack.call_count, len(libs) + len(libs_x86) + len(xact))
                 self.assertEqual({path.stem for path in (runtime / "directx/x86").iterdir()}, set(libs_x86))
-                self.assertEqual(result, {lib: runtime / "directx" / f"{lib}.dll" for lib in libs})
+                self.assertEqual(result, {lib: runtime / "directx" / f"{lib}.dll" for lib in (*libs, *xact)})
                 for path in result.values():
                     self.assertEqual(path.read_bytes(), pe())
 

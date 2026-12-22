@@ -42,7 +42,7 @@ In the **Spice2Tux** launcher:
 
 1. Click **Add Game** and select your game folder.
 2. Click **Install spice2x** if the folder doesn't have it yet, and choose the stable version or the pre-release. This adds official `spice64.exe` (`spice.exe` for 32-bit games) and `spicecfg.exe` to the game folder, plus any NVIDIA stubs the game needs to the Linux runtime.
-3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX and SDVX need both, and 64-bit pop'n needs DXVK.
+3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX and SDVX need both, 64-bit pop'n needs DXVK, and 64-bit DDR needs DirectX if its `com` folder still has the 32-bit sound engine.
 4. Click **Configure** to open spicecfg, then hit **Play**.
 
 32-bit games run too, but with Wine's own audio. The low-latency audio bridge, software recorder and keysound fixes are 64-bit only.

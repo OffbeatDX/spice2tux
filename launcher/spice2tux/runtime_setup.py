@@ -500,7 +500,7 @@ def install_directx(runtime: Path, *, url: str = _DIRECTX_URL, timeout: int = 60
             _download(url, dest, 128 * _MIB, timeout)
         extract_dir = Path(tmp) / "cabs"
         extract_dir.mkdir()
-        for name, _, _ in (*directx.LIBS.values(), *directx.LIBS_X86.values()):
+        for name, _, _ in (*directx.LIBS.values(), *directx.LIBS_X86.values(), *directx.XACT.values()):
             cmd = (["cabextract", "-q", "-p", "-F", name, str(redist)] if cabextract else
                    ["bsdtar", "-xOf", str(redist), name])
             with (extract_dir / name).open("wb") as cab:
@@ -510,9 +510,11 @@ def install_directx(runtime: Path, *, url: str = _DIRECTX_URL, timeout: int = 60
         empty = Path(tmp) / "empty"
         empty.mkdir()
         log = io.StringIO()
-        for arch in ("x86", "x64"):
-            installed = directx.prepare(empty, runtime / "directx", str(extract_dir), log, arch)
-            missing = directx.LIBS.keys() - installed.keys()
+        installed: dict[str, Path] = {}
+        for arch, xact in (("x86", False), ("x64", False), ("x64", True)):
+            libs = directx.prepare(empty, runtime / "directx", str(extract_dir), log, arch, xact=xact)
+            installed.update(libs)
+            missing = (directx.XACT if xact else directx.LIBS).keys() - libs.keys()
             if missing:
                 raise RuntimeError(f"Failed to install {', '.join(sorted(missing))}: {log.getvalue().strip()}")
         return installed

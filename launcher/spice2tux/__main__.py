@@ -785,6 +785,20 @@ def inspect_setup(
         else:
             checks.add("directx", "DirectX June 2010", "ok", "Live2D animations and shader effects")
 
+    if directx.needs_xact(info, game_dir, arch) and not runtime_setup.native_dll(prefix, "xactengine2_10.dll"):
+        reason = f"{title} can’t start without the 64-bit XACT sound engine, and its com folder doesn’t have it."
+        source = directx.available(game_dir, runtime / "directx", opts.get("dx-redist"), xact=True).get("xactengine2_10")
+        if source is None:
+            errors.append("64-bit xactengine2_10.dll missing from com/. Run --install-directx to install.")
+            checks.add("directx", "DirectX June 2010", "blocking", reason, action="install-directx")
+        elif source.suffix == ".cab" and not (shutil.which("cabextract") or shutil.which("bsdtar")):
+            errors.append("DirectX cabinet extraction needs cabextract or bsdtar." + hint("cabextract"))
+            checks.add("directx", "DirectX June 2010", "blocking",
+                       f"{reason} Install cabextract or bsdtar to unpack it.", package="cabextract")
+        else:
+            lines.append("XACT sound        64-bit, from DirectX June 2010")
+            checks.add("directx", "DirectX June 2010", "ok", "64-bit XACT sound engine")
+
     sc = pcsc.inspect(filter_available=_pcsc_filter_path(runtime) is not None)
     missing_pcscd = not sc.socket_present and not shutil.which("pcscd")
     checks.card_reader(sc, "scard" in info.options, missing_pcscd)
@@ -1025,6 +1039,9 @@ def run(opts: dict, spice_args: list[str]) -> int:
             for lib_name, dll_path in dx.items():
                 if dll_path.parent != game_dir:
                     prefix_dlls[lib_name] = dll_path
+        if directx.needs_xact(info, game_dir, arch) and not runtime_setup.native_dll(prefix, "xactengine2_10.dll"):
+            for dll_path in directx.prepare(game_dir, runtime / "directx", opts.get("dx-redist"), log, xact=True).values():
+                directx.register_xact(wine, boot_env, dll_path, log)
         # Proton-based Wine has a disabled nvcuda.dll in system32 that hides the stub on WINEPATH.
         stubs, _ = runtime_setup.find_nvidia_stubs(runtime)
         for name in runtime_setup.missing_nvidia_dlls(info, game_dir, prefix):
