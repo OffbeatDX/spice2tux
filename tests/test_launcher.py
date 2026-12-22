@@ -301,6 +301,33 @@ class LauncherTests(unittest.TestCase):
             self.assertNotIn("-windowsize", args(**{flag: ""}))
         self.assertNotIn("-w", args(cfg=""))
 
+    def test_games_without_a_profile_never_ask_wine_to_rotate_the_screen(self):
+        monitors = {"A": display.Monitor(1920, 1080, 0, 0, 60.0)}
+        info = game.GameInfo("L44", "F", None, Path("/m"), {"autoorientation": "1"}, "")
+        for rotates in (True, False):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "game").mkdir()
+                (root / "game/spice.exe").touch()
+                rotation = mock.MagicMock()
+                rotation.return_value.__enter__.return_value = (monitors, rotates)
+                with (
+                    mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(root / "data")}),
+                    mock.patch("shutil.which", return_value="/usr/bin/wine"),
+                    mock.patch.object(cli.runtime_setup, "select_wine", return_value=("wine", "test")),
+                    mock.patch.object(cli.game, "resolve_game", return_value=info),
+                    mock.patch.object(display, "list_monitors", return_value=monitors),
+                    mock.patch.object(display, "temporary_orientation", rotation),
+                    mock.patch.object(cli, "prepare_prefix"),
+                    mock.patch.object(cli, "emulate_display_modes"),
+                    mock.patch.object(cli.sp, "Popen") as popen,
+                ):
+                    popen.return_value.wait.return_value = 0
+                    args = {"game": str(root / "game"), "exe": "spice.exe"}
+                    self.assertEqual(cli.run(args, ["-autoorientation", "1"]), 0)
+                self.assertEqual(rotation.call_args.args[1], "1")
+                self.assertNotIn("-autoorientation", popen.call_args.args[0])
+
     def test_only_the_startup_race_is_retried(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "launcher.log"
