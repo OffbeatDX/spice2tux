@@ -32,6 +32,9 @@ Linux options:
   --pw-quantum N          PipeWire quantum request (16, 32, 64, 128, 256, 512, 1024)
   --asio-buffer N         ASIO callback block size (32, 64, 128, 256, 512, 1024)
   --panel OUTPUT          XRandR output name for secondary touch panel
+  --main-refresh RATE     Main screen rate the game expects: `auto`, `60`, or `120`
+                          (default: `auto`; choose 60 if you use a 60 Hz patch)
+  --sub-refresh RATE      Subscreen monitor rate during play: `keep`, `60`, or `120` (default: `keep`)
   --refresh-120           Match the primary monitor to the game (120 Hz, or 60 Hz for IIDX without TDJ) during play
   --keep-refresh          Keep the desktop refresh rate during play
   --dx-redist DIR         Local directory containing DirectX June 2010 x64 .cab files
@@ -64,6 +67,7 @@ VALUE_FLAGS = {
     "--game", "--exe", "--runtime", "--wine", "--wine-prefix",
     "--controller-mode", "--audio", "--audio-preset", "--pw-quantum", "--asio-buffer",
     "--panel", "--dx-redist", "--gpu-profile", "--spice2x-channel",
+    "--main-refresh", "--sub-refresh",
 }
 BOOL_FLAGS = {
     "--save-config", "--list-games", "--add-game",
@@ -97,6 +101,10 @@ def parse_cli(argv: list[str]) -> tuple[dict, list[str]]:
                 raise ValueError("--audio-preset expects low, balanced, or safe")
             if key == "gpu-profile" and val not in ("auto", "standard", "peak"):
                 raise ValueError("--gpu-profile expects auto, standard, or peak")
+            if key == "main-refresh" and val not in config.MAIN_REFRESH:
+                raise ValueError("--main-refresh expects auto, 60, or 120")
+            if key == "sub-refresh" and val not in config.SUB_REFRESH:
+                raise ValueError("--sub-refresh expects keep, 60, or 120")
             if key == "spice2x-channel" and val not in ("stable", "prerelease"):
                 raise ValueError("--spice2x-channel expects stable or prerelease")
             if key == "controller-mode" and val not in ("raw", "mapped"):
@@ -156,6 +164,26 @@ def resolve_gpu_profile(opts: dict, state_dir: Path) -> str:
     if "gpu-profile" in opts:
         return opts["gpu-profile"]
     return config.load_game_config(state_dir).gpu_profile
+
+
+def main_refresh(opts: dict, info: game.GameInfo) -> int | None:
+    """The rate the game expects, or None to leave the screen and frame rate alone."""
+    choice = opts.get("main-refresh", "auto")
+    return info.refresh_hz if choice == "auto" else int(choice)
+
+
+def sub_refresh(opts: dict, info: game.GameInfo,
+                monitors: dict[str, display.Monitor]) -> tuple[str, int] | None:
+    """The subscreen's monitor and the rate chosen for it, if it should change."""
+    choice = opts.get("sub-refresh", "keep")
+    name = subscreen_monitor(monitors, opts.get("panel"))
+    if choice == "keep" or not info.has_subscreen or name not in monitors:
+        return None
+    return name, int(choice)
+
+
+def subscreen_monitor(monitors: dict[str, display.Monitor], panel: str | None) -> str | None:
+    return panel or next(iter(list(monitors)[1:]), None)
 
 
 def strip_orientation_args(args: list[str]) -> list[str]:
@@ -237,9 +265,8 @@ def build_spice_args(
 
             if panel and (panel == main_name or panel not in monitors):
                 raise ValueError(f"Unknown secondary display: {panel}")
-            sub_name = panel or next((m for m in monitors if m != main_name), None)
-            # IIDX only has a second window in TDJ mode.
-            if sub_name and (info.profile != "LDJ" or info.is_tdj):
+            sub_name = subscreen_monitor(monitors, panel)
+            if sub_name and info.has_subscreen:
                 sub = monitors[sub_name]
                 prefix = {"LDJ": "iidx", "KFC": "sdvx", "M39": "popn"}[info.profile]
                 add(prefix + "wsubsize", f"{sub.width},{sub.height}")
@@ -306,6 +333,7 @@ def build_environment(
     linked_dlls: list[str],
     software_recorder: bool,
     synced_refresh: bool,
+    refresh_hz: int | None,
     host_rotated: bool,
     asio_ring_path: str | None = None,
 ) -> dict[str, str]:
@@ -367,8 +395,8 @@ def build_environment(
     else:
         env.pop("SPICE2X_HOST_ORIENTATION", None)
 
-    if info.profile and "cfg" not in info.options:
-        env.setdefault("DXVK_CONFIG", display.dxvk_config(synced_refresh, info.refresh_hz))
+    if refresh_hz and "cfg" not in info.options:
+        env.setdefault("DXVK_CONFIG", display.dxvk_config(synced_refresh, refresh_hz))
 
     if opts.get("fps"):
         env["DXVK_HUD"] = "fps"
@@ -585,18 +613,32 @@ def inspect_setup(
         lines.append(f"Displays          {desc}")
     else:
         notes.append("No XRandR displays detected (Wayland native Wine or missing xrandr).")
-    if info.profile and "cfg" not in info.options:
+    refresh_hz = None if "cfg" in info.options else main_refresh(opts, info)
+    if refresh_hz:
+        lines.append(f"Main screen       {refresh_hz} Hz expected during play")
         orient = None
-        with contextlib.suppress(ValueError):  # An invalid rotation is reported at launch.
-            orient = display.requested_orientation(info.options)
-        tool = display.missing_tool(monitors, orient,
-                                    None if opts.get("keep-refresh") else info.refresh_hz)
+        if info.profile:
+            with contextlib.suppress(ValueError):  # An invalid rotation is reported at launch.
+                orient = display.requested_orientation(info.options)
+        keep = opts.get("keep-refresh")
+        tool = display.missing_tool(monitors, orient, None if keep else refresh_hz)
+        if not tool and not keep and (sub := sub_refresh(opts, info, monitors)):
+            tool = display.missing_tool({sub[0]: monitors[sub[0]]}, None, sub[1])
         if tool:
             notes.append(f"Install {tool} to change the refresh rate or rotate the screen during play." + hint(tool))
             checks.add("display", "Display control", "recommended",
                        "Rotating the screen needs gdctl, which comes with GNOME 48 or later." if tool == "gdctl" else
                        f"Install {tool} so Spice2Tux can set the refresh rate and rotation while you play.",
                        package=tool)
+        main_name = next(iter(monitors), None)
+        if main_name and 0 < monitors[main_name].refresh_hz < refresh_hz - 1:
+            fastest = display.fastest_rate(main_name)
+            if fastest and fastest < refresh_hz - 1:
+                detail = (f"Your monitor can’t reach the game’s {refresh_hz} Hz at this resolution. "
+                          "If you use a 60 Hz patch, set Main screen refresh rate to 60 Hz.")
+                notes.append(detail if gui else detail.replace(
+                    "set Main screen refresh rate to 60 Hz", "add --main-refresh 60"))
+                checks.add("refresh", "Monitor refresh rate", "recommended", detail)
 
     pw_daemon = audio.find_pipewire_daemon(runtime)
     asio_dll = audio.find_asio_dll(runtime)
@@ -937,11 +979,14 @@ def run(opts: dict, spice_args: list[str]) -> int:
                     display.temporary_orientation(monitors, orient, display.list_monitors, log)
                 )
 
-        request_refresh = windowed and not opts.get("keep-refresh")
-        synced_refresh = stack.enter_context(
-            display.temporary_refresh(monitors, request_refresh, log=log, hz=info.refresh_hz)
+        refresh_hz = None if "cfg" in info.options else main_refresh(opts, info)
+        request_refresh = bool(refresh_hz) and not opts.get("keep-refresh")
+        synced_refresh = bool(refresh_hz) and stack.enter_context(
+            display.temporary_refresh(monitors, request_refresh, log=log, hz=refresh_hz)
         )
         if request_refresh:
+            if sub := sub_refresh(opts, info, monitors):
+                stack.enter_context(display.temporary_refresh(monitors, True, log=log, hz=sub[1], name=sub[0]))
             monitors = display.list_monitors() or monitors
 
         gpu_profile = resolve_gpu_profile(opts, state_dir)
@@ -1009,6 +1054,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             linked_dlls=linked,
             software_recorder=software_recorder,
             synced_refresh=synced_refresh,
+            refresh_hz=refresh_hz,
             host_rotated=host_rotated,
             asio_ring_path=asio_ring_path,
         )

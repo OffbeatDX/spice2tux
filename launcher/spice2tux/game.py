@@ -229,7 +229,7 @@ VALUE_OPTIONS = {
     "popnwsubsize", "popnwsubpos", "audiobackend", "asiodriverid",
     "asioconvert", "asiobuffersize", "asiodownmix", "exclusivebuffer",
     "downmix", "resample", "iidxasio", "sdvxasio", "iidxsounddevice",
-    "winedmo", "runas",
+    "winedmo", "runas", "graphics-force-refresh", "graphics-force-refresh-sub",
 }
 
 
@@ -352,9 +352,25 @@ class GameInfo(NamedTuple):
         return self.model == "LDJ" and not self.options.keys().isdisjoint({"iidxtdj", "iidxtdjw"})
 
     @property
-    def refresh_hz(self) -> int:
-        """IIDX runs at 60 Hz unless it's in TDJ (Lightning) mode."""
+    def refresh_hz(self) -> int | None:
+        """The main screen's expected rate, or None for games without a profile.
+
+        Patches can change it, so players can override this.
+        """
+        if not self.profile:
+            return None
+        forced = self.options.get("graphics-force-refresh", "")
+        if forced.isdecimal() and int(forced):
+            return int(forced)
+        # IIDX runs at 60 Hz unless it's in TDJ (Lightning) mode.
         return 60 if self.model == "LDJ" and not self.is_tdj else 120
+
+    @property
+    def has_subscreen(self) -> bool:
+        """Whether the game opens a second window. IIDX only has one in TDJ mode."""
+        disabled = {"LDJ": "iidxnosub", "KFC": "sdvxnosub", "M39": "popnnosub"}.get(self.profile)
+        return (disabled is not None and disabled not in self.options
+                and (self.profile != "LDJ" or self.is_tdj))
 
     @property
     def display_name(self) -> str:

@@ -403,6 +403,20 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
           <select id="panel" name="panel"></select>
           <small>Show the touch panel on a second screen.</small>
         </label>
+        <label>Main screen refresh rate
+          <select name="main_refresh">
+            <option value="auto" id="refresh-default">Automatic</option>
+            <option value="60">60 Hz</option><option value="120">120 Hz</option>
+          </select>
+          <small>If you use a 60 Hz patch, choose 60 Hz.</small>
+        </label>
+        <label>Subscreen refresh rate
+          <select name="sub_refresh">
+            <option value="keep">Keep desktop rate</option>
+            <option value="60">60 Hz</option><option value="120">120 Hz</option>
+          </select>
+          <small>Changes your second monitor’s rate while you play.</small>
+        </label>
         <label>Display orientation
           <select id="autoorientation">
             <option value="">Keep desktop orientation</option>
@@ -443,7 +457,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
             <small>Saved earlier. Configure has its own FPS display.</small>
           </span></label>
           <label><input type="checkbox" name="keep_refresh"><span>Keep desktop refresh rate
-            <small>Don’t switch to the game’s 60 or 120 Hz during play.</small>
+            <small>Limit the game’s frame rate without changing your monitors.</small>
           </span></label>
           <label><input type="checkbox" name="software_recorder"><span>Record IIDX video with the CPU
             <small>Use this with AMD or Intel graphics.</small>
@@ -902,6 +916,9 @@ function updateSettings(game) {
   $("ea3-note").hidden = !game.has_ea3_server;
   $("audio-default").textContent = game.profile ? "Default (" + game.default_audio_buffer + " frames)" : "Default";
   const controls = $("settings").elements;
+  $("refresh-default").textContent = "Automatic (" + (game.auto_refresh ? game.auto_refresh + " Hz" : "desktop rate") + ")";
+  controls.sub_refresh.closest("label").hidden = controls.sub_refresh.value === "keep" &&
+    !(game.has_subscreen && monitors.length > 1);
   const iidx = game.model === "LDJ";
   // spicecfg covers these. Older saved choices still need a way to turn them off.
   for (const name of ["guest", "fps"]) controls[name].closest("label").hidden = !controls[name].checked;

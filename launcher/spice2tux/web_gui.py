@@ -186,6 +186,8 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
         # The guest-mode note describes the EA3 service URL, independent of flags like -ea.
         "has_ea3_server": cli.has_configured_server(info._replace(options={})),
         "default_audio_buffer": config.ASIO_DEFAULTS.get(entry.profile, "64"),
+        "auto_refresh": info.refresh_hz,
+        "has_subscreen": info.has_subscreen,
         "has_prefix": _state_file(prefix / "user.reg", folder, prefix),
         "has_spicecfg": _has_spicecfg(folder, state_dir, prefix, entry.model, saved.extra_spice_args),
         "flags": shlex.join(saved.extra_spice_args),

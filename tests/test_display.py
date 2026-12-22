@@ -222,6 +222,32 @@ class DisplayTests(unittest.TestCase):
                         self.assertEqual(synced, expected)
                     self.run.assert_not_called()
 
+    def test_refresh_of_a_chosen_monitor_leaves_the_primary_alone(self):
+        def two(hz=59.94):
+            outputs = json.loads(kde())["outputs"] + json.loads(kde(hz))["outputs"]
+            outputs[1]["name"] = "HDMI-1"
+            return json.dumps({"outputs": outputs})
+
+        monitors = LANDSCAPE | {"HDMI-1": LANDSCAPE["DP-1"]}
+        self.desktop("kscreen-doctor", two(), two(119.88))
+        with display.temporary_refresh(monitors, True, self.log, 120, "HDMI-1") as synced:
+            self.assertTrue(synced)
+            self.assertEqual(self.writes(), [["kscreen-doctor", "output.HDMI-1.mode.2"]])
+        self.assertEqual(self.writes()[1:], [["kscreen-doctor", "output.HDMI-1.mode.1"]])
+
+    def test_fastest_rate_at_the_current_resolution(self):
+        for tool, (state, _, _) in REFRESH.items():
+            with self.subTest(tool=tool):
+                self.desktop(tool, state(target=74.97))  # 1280x720 also has 120 Hz.
+                self.assertEqual(display.fastest_rate("DP-1"), 74.97)
+                self.assertIsNone(display.fastest_rate("HDMI-9"))
+        self.desktop("gdctl", gnome())
+        self.assertIsNone(display.fastest_rate("DP-1"))
+        # XWayland lists only the current mode, so it can't answer.
+        self.desktop("xrandr", xrandr())
+        os.environ["WAYLAND_DISPLAY"] = "wayland-0"
+        self.assertIsNone(display.fastest_rate("DP-1"))
+
     def test_refresh_no_request_or_already_synced_does_not_write(self):
         self.desktop("wlr-randr", wlr())
         with display.temporary_refresh(LANDSCAPE, False, self.log) as synced:

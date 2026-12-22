@@ -413,7 +413,7 @@ class ServerTests(IsolatedLibrary):
         common, rest = settings.split('<details id="advanced-settings">')
         advanced, actions = rest.split("</details>")
         self.assertCountEqual(re.findall(r'name="(\w+)"', common), [
-            "name", "controller_mode", "audio_preset", "panel",
+            "name", "controller_mode", "audio_preset", "panel", "main_refresh", "sub_refresh",
         ])
         self.assertCountEqual(re.findall(r'name="(\w+)"', advanced), [
             "audio", "gpu_profile", "keep_refresh", "software_recorder", "guest", "fps",
@@ -435,8 +435,10 @@ class ServerTests(IsolatedLibrary):
         orientation = common.split('id="autoorientation">', 1)[1].split("</select>", 1)[0]
         self.assertEqual(re.findall(r'value="(\d*)"', orientation), ["", "0", "1", "2", "3"])
         for text in ("Advanced &amp; Troubleshooting", "Customized", "System default",
-                     "Audio Compatibility Fallbacks", "120 Hz", "Extra spice2x flags"):
+                     "Audio Compatibility Fallbacks", "Extra spice2x flags"):
             self.assertIn(text, advanced)
+        for text in ("Main screen refresh rate", "Subscreen refresh rate"):
+            self.assertIn(text, common)
         self.assertNotIn("Quick add", page)
         self.assertNotIn("data-flag", page)
 
@@ -583,6 +585,7 @@ class ServerTests(IsolatedLibrary):
         generic = self.post_game("config", config={"extra_spice_args": "-ea"})
         self.assertFalse(generic["has_ea3_server"])
         self.assertEqual(generic["default_audio_buffer"], "64")
+        self.assertEqual((generic["auto_refresh"], generic["has_subscreen"]), (None, False))
         (self.game / "prop").mkdir()
         ea3 = self.game / "prop/ea3-config.xml"
         ea3.write_text("<ea3><soft><model>LDJ</model></soft>"
@@ -592,6 +595,7 @@ class ServerTests(IsolatedLibrary):
         iidx = self.post_game("config", config={"extra_spice_args": "-ea -iidxtdj", "audio_preset": "safe"})
         self.assertFalse(iidx["has_ea3_server"])
         self.assertEqual(iidx["default_audio_buffer"], "32")
+        self.assertEqual((iidx["auto_refresh"], iidx["has_subscreen"]), (120, True))
         ea3.write_text(ea3.read_text().replace("http://localhost:8080", "https://example.net/services"))
         self.assertEqual(self.request("/api/state")["games"], [iidx | {"has_ea3_server": True}])
 
@@ -616,6 +620,7 @@ class ServerTests(IsolatedLibrary):
         settings = {
             "name": 'Cabinet <one> "A"', "audio": "wineasio", "audio_preset": "balanced",
             "controller_mode": "raw", "panel": "HDMI-1", "gpu_profile": "standard",
+            "main_refresh": "60", "sub_refresh": "120",
             "keep_refresh": True, "fps": True, "guest": True, "wine_effects": True,
             "wine_keysounds": True, "software_recorder": True,
             "extra_spice_args": """-scard   -k 'Driver file.dll' -windowpos -1920,0""",
@@ -638,7 +643,7 @@ class ServerTests(IsolatedLibrary):
         original = self.post_game("config", config={"fps": True, "extra_spice_args": ["-scard"]})
         for invalid in (
             None, [], {"unexpected": True}, {"audio": "invalid"}, {"audio_preset": "fast"},
-            {"controller_mode": 1}, {"gpu_profile": []}, {"guest": 1}, {"panel": "DP-\0"},
+            {"controller_mode": 1}, {"gpu_profile": []}, {"main_refresh": "75"}, {"sub_refresh": "auto"}, {"guest": 1}, {"panel": "DP-\0"},
             {"extra_spice_args": ["-k", 7]}, {"extra_spice_args": "'unclosed"},
             {"extra_spice_args": ["\0"]}, {"wine": "/bin/false"}, {"exe": "../file.exe"},
         ):

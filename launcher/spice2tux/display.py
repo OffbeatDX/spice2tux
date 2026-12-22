@@ -285,6 +285,26 @@ def missing_tool(monitors: dict[str, Monitor], orient_code: str | None, hz: int 
     return None if shutil.which(tool) else tool
 
 
+def fastest_rate(name: str) -> float | None:
+    """The highest rate at the current resolution, or None if this desktop doesn't list them."""
+    if shutil.which("kscreen-doctor"):
+        try:
+            if output := _kde_output(name):
+                size = next(m["size"] for m in output["modes"] if m["id"] == output["currentModeId"])
+                return max(float(m["refreshRate"]) for m in output["modes"] if m["size"] == size)
+        except _DISPLAY_ERRORS:
+            pass
+    # XWayland only lists the current mode.
+    tools = _wayland_tools() if os.getenv("WAYLAND_DISPLAY") else ("xrandr",)
+    for tool in tools:
+        if shutil.which(tool):
+            try:
+                return max(_read_output(tool, name).rates, default=None)
+            except _DISPLAY_ERRORS:
+                continue
+    return None
+
+
 def list_monitors() -> dict[str, Monitor]:
     if os.getenv("DISPLAY") and shutil.which("xrandr"):
         try:
@@ -475,8 +495,9 @@ def _set_output(tool: str, name: str, old: _Output, new: _Output) -> None:
     sp.run(args, check=True, timeout=8, stdout=sp.DEVNULL)
 
 
-def _change_for(monitors: dict[str, Monitor], orient_code: str | None, hz: int = 120) -> _Change:
-    name = next(iter(monitors))
+def _change_for(monitors: dict[str, Monitor], orient_code: str | None, hz: int = 120,
+                name: str | None = None) -> _Change:
+    name = name or next(iter(monitors))
     # Utilities may be installed for another session. Probe before choosing
     # a backend, but never retry a failed write through a second utility.
     if shutil.which("kscreen-doctor"):
@@ -577,14 +598,15 @@ def _temporary_change(change: _Change, log):
 
 
 @contextlib.contextmanager
-def temporary_refresh(monitors: dict[str, Monitor], request_switch: bool, log=None, hz: int = 120):
-    """Yield whether the primary display is running at about the given rate."""
-    name = next(iter(monitors), None)
-    synced = name is not None and _near(monitors[name].refresh_hz, hz)
+def temporary_refresh(monitors: dict[str, Monitor], request_switch: bool, log=None, hz: int = 120,
+                      name: str | None = None):
+    """Yield whether a display, the primary one by default, is running at about the given rate."""
+    name = name or next(iter(monitors), None)
+    synced = name in monitors and _near(monitors[name].refresh_hz, hz)
     with contextlib.ExitStack() as stack:
         if request_switch and name and not synced:
             try:
-                change = _change_for(monitors, None, hz)
+                change = _change_for(monitors, None, hz, name)
                 if change.before != change.after:
                     stack.enter_context(_temporary_change(change, log))
                     if log is not None:

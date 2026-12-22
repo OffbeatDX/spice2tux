@@ -461,6 +461,25 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.assertIsNone(check("Hyprland"))
         self.assertIsNone(check("KDE", opts={"keep-refresh": True}, autoorientation="7"))  # Invalid.
 
+    def test_monitor_too_slow_for_the_game_suggests_the_60_hz_choice(self):
+        def check(hz, fastest, opts=None, gui=True):
+            self.info = self.info._replace(options={"iidxtdj": ""})
+            monitors = {"DP-1": display.Monitor(1920, 1080, 0, 0, hz)}
+            with mock.patch.object(display, "fastest_rate", return_value=fastest):
+                report, ok, *checks = self.check_setup({}, tools=("wine",), gui=gui, opts=opts, monitors=monitors)
+            items = checks[0].items if checks else ()
+            return report, ok, next((item for item in items if item["id"] == "refresh"), None)
+
+        _, ok, item = check(60.0, 75.0)
+        self.assertTrue(ok)
+        self.assertEqual(item["status"], "recommended")
+        self.assertIn("120 Hz", item["detail"])
+        self.assertIsNone(check(60.0, 75.0, {"main-refresh": "60"})[2])
+        self.assertIsNone(check(60.0, 119.88)[2])
+        self.assertIsNone(check(60.0, None)[2])  # This desktop doesn't list its rates.
+        self.assertIsNone(check(144.0, 144.0)[2])
+        self.assertIn("--main-refresh 60", check(60.0, 75.0, gui=False)[0])
+
     def nvidia_check(self, needed, stubs, opts=None):
         with (
             mock.patch.object(cli.runtime_setup, "missing_nvidia_dlls", return_value=needed),
