@@ -696,6 +696,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             mock.patch.object(cli.config, "game_state_dir", return_value=state),
             mock.patch.object(cli.display, "list_monitors", return_value={}),
             mock.patch.object(cli, "prepare_prefix"),
+            mock.patch.object(cli, "emulate_display_modes"),
             mock.patch("shutil.which", return_value="/usr/bin/wine"),
             mock.patch("subprocess.Popen") as popen,
             mock.patch.object(diagnostics, "show_error_dialog") as dialog,

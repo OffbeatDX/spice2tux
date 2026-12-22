@@ -434,6 +434,19 @@ def prepare_prefix(wine: str, env: dict[str, str], prefix: Path, default_prefix:
         set_controller_mode(wine, env, controller_mode or "raw", game_dir, log)
 
 
+def emulate_display_modes(wine: str, env: dict[str, str], prefix: Path, game_dir: Path, log) -> None:
+    """Let Wine scale a fullscreen game instead of changing the monitor's resolution.
+
+    Xwayland can reject the change, which kills the game before its window appears.
+    """
+    with contextlib.suppress(OSError):
+        if '"EmulateModeset"' in (prefix / "user.reg").read_text(errors="replace"):
+            return  # Already set, or the player's own choice.
+    # Set it for the whole prefix: Wine's other processes restore the resolution when the game exits.
+    sp.run([wine, "reg", "add", r"HKCU\Software\Wine\X11 Driver", "/v", "EmulateModeset", "/t", "REG_SZ", "/d", "Y", "/f"],
+           cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT, check=False)
+
+
 def _has_lib(name: str) -> bool:
     try:
         ctypes.CDLL(name)
@@ -969,6 +982,8 @@ def run(opts: dict, spice_args: list[str]) -> int:
         prepare_prefix(wine, boot_env, prefix, default_prefix,
                        info.profile or (info.model if info.model in game.GAMES else None),
                        game_dir, opts.get("controller-mode"), log)
+        if not info.profile and "cfg" not in info.options:  # Games with a profile run in a window.
+            emulate_display_modes(wine, boot_env, prefix, game_dir, log)
 
         # Collect Linux-only DLL overlays strictly inside prefix/runtime (never touch game_dir).
         arch = game.game_arch(game_dir, exe_name)

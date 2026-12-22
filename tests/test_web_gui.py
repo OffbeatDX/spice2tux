@@ -1123,6 +1123,7 @@ class ServerTests(IsolatedLibrary):
             mock.patch.object(runtime_setup, "select_wine", return_value=("wine", "system PATH")),
             mock.patch.object(cli, "inspect_setup", return_value=("", True, checks)) as check,
             mock.patch.object(cli, "prepare_prefix"),
+            mock.patch.object(cli, "emulate_display_modes"),
             mock.patch("shutil.which", return_value="/usr/bin/wine"),
             mock.patch.object(sp, "Popen") as popen,
         ):

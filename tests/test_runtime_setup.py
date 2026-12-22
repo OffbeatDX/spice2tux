@@ -118,6 +118,7 @@ class NvidiaDllTests(RuntimeTest):
             mock.patch.dict(os.environ, {"HOME": str(self.home), "WINEPREFIX": str(self.prefix)}, clear=True),
             mock.patch.object(setup, "select_wine", return_value=("wine", "system PATH")),
             mock.patch.object(cli, "prepare_prefix"),
+            mock.patch.object(cli, "emulate_display_modes"),
             mock.patch.object(cli.display, "list_monitors", return_value={}),
             mock.patch.object(directx, "prepare", return_value={}),
             mock.patch("shutil.which", return_value="/usr/bin/wine"),
@@ -913,7 +914,7 @@ class CliTests(RuntimeTest):
         prefix = self.home / "prefix"
         target = prefix / "drive_c/windows/system32/d3d9.dll"
         target.parent.mkdir(parents=True)
-        write(prefix / "user.reg")
+        write(prefix / "user.reg", b'"EmulateModeset"="Y"')
         write(self.game / "spice64.exe")
         cache = write(self.lutris / "runtime/dxvk/2.5/x64/d3d9.dll", pe())
         opts = {"game": str(self.game), "runtime": str(self.runtime), "wine-prefix": str(prefix)}
@@ -945,7 +946,7 @@ class CliTests(RuntimeTest):
         windows = prefix / "drive_c/windows"
         for folder in ("system32", "syswow64"):
             (windows / folder).mkdir(parents=True)
-        write(prefix / "user.reg")
+        write(prefix / "user.reg", b'"EmulateModeset"="Y"')
         write(self.game / "spice.exe")
         write(self.game / "bm2dx.dll", pe(0x014C))
         for name in ("SpiceWMA.dll", "dsdmo.dll"):

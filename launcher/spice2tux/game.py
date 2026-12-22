@@ -367,17 +367,17 @@ class GameInfo(NamedTuple):
 
     @property
     def refresh_hz(self) -> int | None:
-        """The main screen's expected rate, or None for games without a profile.
+        """The main screen's expected rate, or None for games it isn't known for.
 
         Patches can change it, so players can override this.
         """
-        if not self.profile:
+        if not self.profile and self.model != "MDX":
             return None
         forced = self.options.get("graphics-force-refresh", "")
         if forced.isdecimal() and int(forced):
             return int(forced)
-        # IIDX runs at 60 Hz unless it's in TDJ (Lightning) mode.
-        return 60 if self.model == "LDJ" and not self.is_tdj else 120
+        # DDR runs at 60 Hz, and so does IIDX unless it's in TDJ (Lightning) mode.
+        return 60 if self.model == "MDX" or self.model == "LDJ" and not self.is_tdj else 120
 
     @property
     def has_subscreen(self) -> bool:

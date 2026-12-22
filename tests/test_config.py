@@ -280,6 +280,7 @@ class CliTests(GameTestCase):
             mock.patch.object(cli.display, "list_monitors", return_value={}),
             mock.patch.object(cli.shutil, "which", return_value="/opt/my-wine") as which,
             mock.patch.object(cli, "prepare_prefix"),
+            mock.patch.object(cli, "emulate_display_modes"),
             mock.patch.object(cli.sp, "Popen") as popen,
         ):
             popen.return_value.wait.return_value = 0

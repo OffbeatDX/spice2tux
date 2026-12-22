@@ -245,6 +245,7 @@ class LauncherTests(unittest.TestCase):
         for invalid in ("", "0", "-1", "fast"):
             self.assertEqual(cli.main_refresh({}, info(**{"graphics-force-refresh": invalid})), 120)
         self.assertIsNone(cli.main_refresh({}, info("KFC", None)))
+        self.assertEqual(cli.main_refresh({}, info("MDX", None)), 60)
         self.assertEqual(game.parse_spice_args(["-graphics-force-refresh", "60"]), {"graphics-force-refresh": "60"})
         # A choice always wins, because patches can change what the game expects.
         for choice in ("60", "120"):
@@ -268,6 +269,18 @@ class LauncherTests(unittest.TestCase):
         for flag in ("--main-refresh=75", "--sub-refresh=auto"):
             with self.assertRaises(ValueError):
                 cli.parse_cli([flag])
+
+    def test_fullscreen_games_emulate_display_modes_once(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cli.sp, "run") as run:
+            prefix = Path(tmp)
+            cli.emulate_display_modes("wine", {}, prefix, prefix, None)
+            command = run.call_args.args[0]
+            self.assertEqual(command[:4], ["wine", "reg", "add", r"HKCU\Software\Wine\X11 Driver"])
+            self.assertIn("EmulateModeset", command)
+            run.reset_mock()
+            (prefix / "user.reg").write_text('"EmulateModeset"="N"\n')
+            cli.emulate_display_modes("wine", {}, prefix, prefix, None)
+            run.assert_not_called()
 
     def test_x86_dlls_are_linked_where_32_bit_games_look(self):
         with tempfile.TemporaryDirectory() as tmp:
