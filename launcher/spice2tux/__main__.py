@@ -216,6 +216,7 @@ def build_spice_args(
     guest_fallback: bool = False,
     host_rotated: bool = False,
     inject_wma_hook: bool = False,
+    inject_xif_fixes: bool = False,
 ) -> list[str]:
     """Compose spice2x arguments without clobbering user settings or ea3-config.xml servers."""
     given = info.options.keys()
@@ -235,6 +236,8 @@ def build_spice_args(
 
     if "cfg" not in given and inject_wma_hook and info.model == "LDJ":
         defaults.extend(("-k", "SpiceWMA.dll"))
+    if "cfg" not in given and inject_xif_fixes and info.model == "XIF":
+        defaults.extend(("-k", "SpiceXIF.dll"))
 
     if info.model == "MDX" and "cfg" not in given and audio.use_bridge("auto", info.options):
         # Wine finds the default sound device by comparing pointers, but spice2x wraps each device
@@ -657,6 +660,11 @@ def inspect_setup(
                       "Reinstall Spice2Tux, or run make plugins if you built it yourself.")
         checks.add("d3d10warp", "d3d10warp.dll", "blocking",
                    "The game can’t start without this file, and Wine doesn’t have it. Reinstall Spice2Tux to add it.")
+    if info.model == "XIF" and not config.runtime_file(runtime, "plugins", "SpiceXIF.dll"):
+        errors.append(f"{title} has no sound without Spice2Tux's SpiceXIF.dll. "
+                      "Reinstall Spice2Tux, or run make plugins if you built it yourself.")
+        checks.add("xif", "SpiceXIF.dll", "blocking",
+                   "The game has no sound without this file. Reinstall Spice2Tux to add it.")
 
     video_ok, missing_video = diagnostics.check_gstreamer_h264()
     lines.append("Video (H.264)     " + ("available" if video_ok else "missing " + ", ".join(missing_video)))
@@ -1158,6 +1166,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             guest_fallback=bool(opts.get("guest")),
             host_rotated=host_rotated,
             inject_wma_hook=inject_wma,
+            inject_xif_fixes=config.runtime_file(runtime, "plugins", "SpiceXIF.dll") is not None,
         )
         cmd = [wine, exe_name, *final_args]
         print("Launching:", " ".join(cmd), file=log, flush=True)
