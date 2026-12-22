@@ -236,6 +236,20 @@ def build_spice_args(
     if "cfg" not in given and inject_wma_hook and info.model == "LDJ":
         defaults.extend(("-k", "SpiceWMA.dll"))
 
+    if info.model == "MDX" and "cfg" not in given and audio.use_bridge("auto", info.options):
+        # Wine finds the default sound device by comparing pointers, but spice2x wraps each device
+        # in a new object. The background videos then crash the game as the first song starts.
+        add("audiohookdisable")
+
+    if info.model == "MDX" and "cfg" not in given:
+        # Fullscreen minimizes and freezes when it loses focus, so fill the screen with a window.
+        add("w")
+        add("windowborder", "1")
+        if monitors and given.isdisjoint(("ddrsd", "o")):  # 4:3 mode would be stretched.
+            mon = next(iter(monitors.values()))
+            add("windowsize", f"{mon.width},{mon.height}")
+            add("windowpos", f"{mon.x},{mon.y}")
+
     if info.profile and "cfg" not in given:
         add("w")
         add("windowborder", "1")
@@ -445,6 +459,17 @@ def emulate_display_modes(wine: str, env: dict[str, str], prefix: Path, game_dir
     # Set it for the whole prefix: Wine's other processes restore the resolution when the game exits.
     sp.run([wine, "reg", "add", r"HKCU\Software\Wine\X11 Driver", "/v", "EmulateModeset", "/t", "REG_SZ", "/d", "Y", "/f"],
            cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT, check=False)
+
+
+def crashed_while_starting(status: int, log_path: Path) -> bool:
+    """Whether spice2x hit its startup race, where hooking DLLs collides with its MIDI scan.
+
+    Wine reports the access violation (0xC0000005) as 5. Later crashes reach spice2x's own handler.
+    """
+    if status != 5:
+        return False
+    text = log_path.read_text(errors="replace")
+    return "I:hooks::lang: initializing" in text and "I:signal: attached" not in text
 
 
 def _has_lib(name: str) -> bool:
@@ -982,7 +1007,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
         prepare_prefix(wine, boot_env, prefix, default_prefix,
                        info.profile or (info.model if info.model in game.GAMES else None),
                        game_dir, opts.get("controller-mode"), log)
-        if not info.profile and "cfg" not in info.options:  # Games with a profile run in a window.
+        if not info.profile and "cfg" not in info.options:  # Games with a profile always run in a window.
             emulate_display_modes(wine, boot_env, prefix, game_dir, log)
 
         # Collect Linux-only DLL overlays strictly inside prefix/runtime (never touch game_dir).
@@ -1109,18 +1134,22 @@ def run(opts: dict, spice_args: list[str]) -> int:
         cmd = [wine, exe_name, *final_args]
         print("Launching:", " ".join(cmd), file=log, flush=True)
 
-        proc = sp.Popen(cmd, cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT)
-        try:
-            auto_register()
-            rc = proc.wait()
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=6)
-                except sp.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
+        for attempts_left in (2, 1, 0):
+            proc = sp.Popen(cmd, cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT)
+            try:
+                auto_register()
+                rc = proc.wait()
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=6)
+                    except sp.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+            if not attempts_left or not crashed_while_starting(rc, log_dir / "launcher.log"):
+                break
+            print("spice2x crashed while starting; trying again.", file=log, flush=True)
 
     if rc:
         message = f"spice2x exited with status {rc}."

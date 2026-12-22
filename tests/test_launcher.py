@@ -270,6 +270,39 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cli.parse_cli([flag])
 
+    def test_mdx_turns_off_audio_hooks_unless_the_player_uses_them(self):
+        def args(model="MDX", **options):
+            return cli.build_spice_args([], game.GameInfo(model, "A", None, Path("/m"), options, ""), {})
+
+        self.assertIn("-audiohookdisable", args())
+        for flag in ("audiohookdisable", "audiobackend", "asioconvert", "cfg"):
+            self.assertNotIn("-audiohookdisable", args(**{flag: ""}))
+        self.assertNotIn("-audiohookdisable", args("J44"))
+
+    def test_mdx_fills_the_screen_with_a_window(self):
+        monitors = {"A": display.Monitor(2560, 1440, 10, 20, 165.0)}
+
+        def args(**options):
+            return " ".join(cli.build_spice_args([], game.GameInfo("MDX", "A", None, Path("/m"), options, ""), monitors))
+
+        self.assertIn("-w -windowborder 1 -windowsize 2560,1440 -windowpos 10,20", args())
+        for flag in ("ddrsd", "o"):
+            self.assertIn("-w", args(**{flag: ""}))
+            self.assertNotIn("-windowsize", args(**{flag: ""}))
+        self.assertNotIn("-w", args(cfg=""))
+
+    def test_only_the_startup_race_is_retried(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "launcher.log"
+            log.write_text("I:hooks::lang: initializing\n")
+            self.assertTrue(cli.crashed_while_starting(5, log))
+            for status in (0, 1, -15):
+                self.assertFalse(cli.crashed_while_starting(status, log))
+            log.write_text("I:hooks::lang: initializing\nI:signal: attached\n")
+            self.assertFalse(cli.crashed_while_starting(5, log))
+            log.write_text("I:launcher: started\n")
+            self.assertFalse(cli.crashed_while_starting(5, log))
+
     def test_fullscreen_games_emulate_display_modes_once(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cli.sp, "run") as run:
             prefix = Path(tmp)
