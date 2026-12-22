@@ -972,7 +972,7 @@ class ServerTests(IsolatedLibrary):
             self.assertEqual(items["dxvk"]["action"], "install-dxvk")
             self.assertNotRegex(result["report"] + result["summary"], r"--\w|-iidxtdj|-scard")
             with (
-                mock.patch.object(runtime_setup, "find_dxvk_d3d9", return_value=(Path("d3d9.dll"), "runtime")),
+                mock.patch.object(runtime_setup, "find_dxvk", return_value=(Path("d3d9.dll"), "runtime")),
                 mock.patch.object(directx, "available", return_value={lib: Path(lib + ".dll") for lib in directx.LIBS}),
             ):
                 ready = self.post_game("check")

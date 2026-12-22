@@ -47,6 +47,7 @@ jobs:
           test -f "$tmp/share/spice2tux/runtime/lib/libspice2tux-pcsc-filter.so"
           test -f "$tmp/share/spice2tux/runtime/plugins/SpicePipeWireASIO.dll"
           test -f "$tmp/share/spice2tux/runtime/plugins/dsdmo.dll"
+          test -f "$tmp/share/spice2tux/runtime/plugins/d3d10warp.dll"
           test -f "$tmp/share/spice2tux/runtime/plugins/SpiceWMA.dll"
           test -f "$tmp/share/spice2tux/runtime/plugins/record/nvEncodeAPI64.dll"
           rm -rf "$tmp"
