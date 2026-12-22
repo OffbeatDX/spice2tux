@@ -178,7 +178,7 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
     return {
         **asdict(entry), "config": asdict(saved),
         "title": title.display_name if title else entry.model,
-        "has_spice_exe": (folder / (saved.exe or "spice64.exe")).is_file(),
+        "has_spice_exe": (folder / (saved.exe or game.default_exe(folder))).is_file(),
         "has_game_data": detected is not None,
         "detected_title": detected.title if detected else "",
         "detected_arch": detected.arch if detected else "",
@@ -278,7 +278,7 @@ def _check(folder: Path) -> dict:
     if runtime_setup is not None:
         wine, _ = runtime_setup.select_wine(wine, runtime)
     report, ok, checks = cli.inspect_setup(
-        folder, saved.exe or "spice64.exe", runtime, state_dir, info,
+        folder, saved.exe or game.default_exe(folder), runtime, state_dir, info,
         os.path.expanduser(wine or "wine"), prefix, source, display.list_monitors(),
         opts, config.buffer_prefs(state_dir, info.profile, opts),
     )
@@ -465,13 +465,6 @@ class LauncherState:
             result = runtime_setup.install_spice2x(folder, runtime, include_nvidia_stubs=include_stubs,
                                                    channel=channel)
             with self.lock:
-                if result.spice_exe_path.name == "spice.exe":
-                    # Checks and launches share this default. Preserve explicit CLI overrides.
-                    saved = config.load_game_config(state_dir)
-                    if not saved.exe:
-                        _outside_games(state_dir, game_dir=folder)
-                        saved.exe = "spice.exe"
-                        config.save_game_config(state_dir, saved)
                 updated = _register(folder, refresh=True)
         finally:
             with self.lock:

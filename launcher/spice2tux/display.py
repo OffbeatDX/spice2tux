@@ -446,8 +446,9 @@ def _kde_change(name: str, orient_code: str | None, hz: int) -> _Change:
         raise KeyError(name)
     old = output["currentModeId"]
     current = next(m for m in output["modes"] if m["id"] == old)
-    target = next((m["id"] for m in (current, *output["modes"])
-                   if m["size"] == current["size"] and _near(m["refreshRate"], hz)), None)
+    target = min((m for m in (current, *output["modes"])
+                  if m["size"] == current["size"] and _near(m["refreshRate"], hz)),
+                 key=lambda m: abs(m["refreshRate"] - hz), default={"id": None})["id"]
     if target is None:
         raise ValueError(f"no {hz} Hz mode at the current resolution")
     return _Change(old, target, lambda: _kde_output(name)["currentModeId"],
@@ -525,7 +526,8 @@ def _change_for(monitors: dict[str, Monitor], orient_code: str | None, hz: int =
         raise ValueError("no supported display controller")
 
     if orient_code is None:
-        rate = next((rate for rate in (before.hz, *before.rates) if _near(rate, hz)), None)
+        rate = min((rate for rate in (before.hz, *before.rates) if _near(rate, hz)),
+                   key=lambda rate: abs(rate - hz), default=None)
         if rate is None:
             raise ValueError(f"no {hz} Hz mode at the current resolution")
         if before.hz <= 0:

@@ -391,8 +391,12 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                     self.assertNotIn("action", mismatch)
 
     def test_old_spice2x_blocks_play_only_with_a_card_reader(self):
+        data = game.DetectedGameData("bm2dx.dll", self.folder / "bm2dx.dll", self.folder,
+                                     "x64", "spice64.exe", "beatmania IIDX")
+
         def check():
-            _, ok, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True)
+            with mock.patch.object(game, "detect_game_data", return_value=data):
+                _, ok, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True)
             return ok, next(item for item in checks.items if item["id"] == "spice_exe")
 
         self.assertEqual(check()[1]["status"], "ok")
@@ -402,6 +406,12 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.assertEqual((item["status"], item["action"], item["action_label"]),
                          ("blocking", "install-spice2x", "Update spice2x"))
         self.assertIn("26-12-21", item["label"])
+        # Installing can't replace a renamed executable or one for unrecognized game data.
+        for data in (None, data._replace(spice_exe="spice.exe")):
+            ok, item = check()
+            self.assertFalse(ok)
+            self.assertNotIn("action", item)
+            self.assertIn("Replace spice64.exe", item["detail"])
         (self.folder / "spice64.exe").write_bytes(b"MZ wine_get_version")
         self.assertEqual(check()[1]["status"], "ok")
 
@@ -450,6 +460,15 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             self.assertEqual(check("J44", arch), ("recommended", None))
         # The shared files are 64-bit, so they can't help older 32-bit versions.
         self.assertEqual(check("LDJ", "x86", "spice.exe"), ("recommended", "recommended"))
+
+    def test_dxvk_and_directx_already_in_the_wine_prefix_count(self):
+        self.find_dxvk.return_value = (None, "")
+        cabs = {lib: Path(cab) for lib, (cab, _, _) in directx.LIBS.items()}
+        with mock.patch.object(cli.runtime_setup, "native_dll", side_effect=lambda prefix, name, marker=b"": prefix / name):
+            for found in ({}, cabs):
+                _, ok, checks = self.check_setup(found, tools=("wine",), gui=True)
+                items = {item["id"]: item["status"] for item in checks.items}
+                self.assertEqual((ok, items["dxvk"], items["directx"]), (True, "ok", "ok"))
 
     def test_audio_reports_missing_pipewire_instead_of_the_bridge(self):
         def check(running, opts=None):

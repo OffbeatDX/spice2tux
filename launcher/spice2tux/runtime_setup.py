@@ -221,24 +221,25 @@ def spice2x_releases(*, api_url: str = _SPICE2X_API, timeout: int = 45) -> list[
     releases = json.loads(metadata.getvalue())
     if not isinstance(releases, list):
         raise RuntimeError("Invalid spice2x release metadata")
-    newest = {}
+    newest: dict[str, Spice2xRelease] = {}
+    problem = "No spice2x release found on GitHub"
     for release in releases:
         if (not isinstance(release, dict) or release.get("draft")
                 or not re.fullmatch(r"\d\d-\d\d-\d\d", str(release.get("tag_name")))):
             continue
-        channel = "prerelease" if release.get("prerelease") else "stable"
-        if channel not in newest or release["tag_name"] > newest[channel]["tag_name"]:
-            newest[channel] = release
-    if len(newest) == 2 and newest["prerelease"]["tag_name"] <= newest["stable"]["tag_name"]:
-        del newest["prerelease"]
+        channel, tag = "prerelease" if release.get("prerelease") else "stable", release["tag_name"]
+        if channel in newest and tag <= newest[channel].tag:
+            continue
+        try:
+            newest[channel] = Spice2xRelease(
+                channel, tag, *_release_asset(release, "spice2x", r"spice2x-[^/]+(?<!-full)\.zip"))
+        except RuntimeError as err:
+            problem = str(err)  # Its download may not be up yet. Another release can still work.
     if not newest:
-        raise RuntimeError("No spice2x release found on GitHub")
-
-    found = []
-    for channel, release in newest.items():
-        url, sha256 = _release_asset(release, "spice2x", r"spice2x-[^/]+(?<!-full)\.zip")
-        found.append(Spice2xRelease(channel, release["tag_name"], url, sha256))
-    return sorted(found, key=lambda release: (not release.supports_wine, release.channel != "stable"))
+        raise RuntimeError(problem)
+    if len(newest) == 2 and newest["prerelease"].tag <= newest["stable"].tag:
+        del newest["prerelease"]
+    return sorted(newest.values(), key=lambda release: (not release.supports_wine, release.channel != "stable"))
 
 
 def _spice2x_release(channel: str | None, api_url: str, timeout: int) -> Spice2xRelease:
@@ -299,6 +300,19 @@ def _disabled_overrides(prefix: Path) -> set[str]:
                     if match := re.fullmatch(r'"([^"]+)"="(?:disabled)?"', line.strip()):
                         names.add(match[1].casefold().removesuffix(".dll"))
     return names
+
+
+def native_dll(prefix: Path, name: str, marker: bytes = b"") -> Path | None:
+    """A 64-bit DLL someone added to the prefix, such as with winetricks, not one of Wine's own."""
+    path = prefix / "drive_c/windows/system32" / name
+    if not is_pe64_dll(path) or name.removesuffix(".dll") in _disabled_overrides(prefix):
+        return None
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    # Wine marks its own files right after the DOS header.
+    return path if marker in data and not data[0x40:].startswith((b"Wine builtin", b"Wine placeholder")) else None
 
 
 def missing_nvidia_dlls(info: game.GameInfo, game_dir: Path, prefix: Path) -> list[str]:

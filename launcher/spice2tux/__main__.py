@@ -22,7 +22,7 @@ Linux options:
   --add-game              Add the game to the saved library and exit
   --list-games            List saved games and exit
   --save-config           Save options and spice2x arguments (continues with --check or --setup)
-  --exe NAME              spice2x executable in game folder (default: spice64.exe)
+  --exe NAME              spice2x executable in game folder (default: spice64.exe, or spice.exe for 32-bit games)
   --runtime DIR           Linux runtime directory for DXVK/stubs/plugins
   --wine EXE              Wine executable (default: $SPICE2X_WINE or auto-detect)
   --wine-prefix DIR       Wine prefix (default: $WINEPREFIX or per-game prefix)
@@ -35,7 +35,7 @@ Linux options:
   --main-refresh RATE     Main screen rate the game expects: `auto`, `60`, or `120`
                           (default: `auto`; choose 60 if you use a 60 Hz patch)
   --sub-refresh RATE      Subscreen monitor rate during play: `keep`, `60`, or `120` (default: `keep`)
-  --refresh-120           Match the primary monitor to the game (120 Hz, or 60 Hz for IIDX without TDJ) during play
+  --refresh-120           Same as --main-refresh 120, and turns off a saved --keep-refresh
   --keep-refresh          Keep the desktop refresh rate during play
   --dx-redist DIR         Local directory containing DirectX June 2010 x64 .cab files
   --install-spice2x       Download official spice64.exe or spice.exe and spicecfg.exe
@@ -123,7 +123,7 @@ def merge_config_opts(saved: config.GameConfig, opts: dict) -> dict:
         if value and key not in ("extra_spice_args", "name")
     }
     if opts.get("refresh-120"):
-        defaults["keep-refresh"] = False
+        defaults |= {"keep-refresh": False, "main-refresh": "120"}
     return defaults | opts
 
 
@@ -511,6 +511,8 @@ def inspect_setup(
     # Without DXVK, SDVX can't start and IIDX is missing graphics.
     needs_dxvk = is_64bit and info.model in ("LDJ", "KFC", "M39")
     needs_directx = is_64bit and info.model in ("LDJ", "KFC")
+    # Installing writes the standard name, so it can't replace a renamed executable.
+    can_change = detected is not None and detected.spice_exe == exe_name
     if not (game_dir / exe_name).is_file():
         action = None
         if detected:
@@ -535,14 +537,14 @@ def inspect_setup(
     elif "scard" in info.options and not runtime_setup.supports_wine(game_dir / exe_name):
         spice_adds_stubs = False
         errors.append(f"This {exe_name} is too old to use a card reader on Linux, and can crash at startup. "
-                      "Run --install-spice2x to replace it.")
+                      + ("Run --install-spice2x to replace it." if can_change else "Replace it with a newer spice2x."))
         checks.add("spice_exe", f"spice2x {runtime_setup.SPICE2X_MIN} or newer", "blocking",
-                   "This version crashes on Linux when a card reader is on. Updating replaces "
-                   f"{exe_name} and spicecfg.exe, and keeps your settings.",
-                   action="install-spice2x", action_label="Update spice2x")
+                   "This version crashes on Linux when a card reader is on. " + (
+                       f"Updating replaces {exe_name} and spicecfg.exe, and keeps your settings." if can_change else
+                       f"Replace {exe_name} with a newer spice2x."),
+                   action="install-spice2x" if can_change else None, action_label="Update spice2x")
     else:
         spice_adds_stubs = False
-        can_change = detected is not None and detected.spice_exe == exe_name
         checks.add("spice_exe", "spice2x", "ok", f"{exe_name} is in the game folder.",
                    action="install-spice2x" if can_change else None, action_label="Change version")
 
@@ -562,6 +564,8 @@ def inspect_setup(
             checks.add("wine", "Wine", "ok", f"Version {version[0]}.{version[1]}" if version else wine_exe)
 
     dxvk, source = runtime_setup.find_dxvk_d3d9(game_dir, runtime)
+    if not dxvk and not (game_dir / "d3d9.dll").exists():
+        dxvk, source = runtime_setup.native_dll(prefix, "d3d9.dll", b"DXVK"), "Wine prefix"
     if not _has_lib("libvulkan.so.1"):
         errors.append("Install the 64-bit Vulkan loader and your GPU Vulkan driver." + hint("vulkan"))
         checks.add("vulkan", "Vulkan", "blocking",
@@ -591,6 +595,7 @@ def inspect_setup(
             "runtime": "Shared across your games",
             "game folder": "Included in the game folder",
             "Proton/Lutris cache": "Provided by Proton or Lutris",
+            "Wine prefix": "Installed in the Wine prefix",
         }.get(source, str(dxvk)))
     elif (game_dir / "d3d9.dll").exists():
         (errors if needs_dxvk else notes).append(
@@ -720,8 +725,9 @@ def inspect_setup(
 
     if {info.profile, info.model} & {"LDJ", "KFC"}:
         dx_found = directx.available(game_dir, runtime / "directx", opts.get("dx-redist"))
-        missing = [f"{lib}.dll" for lib in directx.LIBS if lib not in dx_found]
-        has_cabs = any(path.suffix.lower() == ".cab" for path in dx_found.values())
+        needed_libs = [lib for lib in directx.LIBS if not runtime_setup.native_dll(prefix, f"{lib}.dll")]
+        missing = [f"{lib}.dll" for lib in needed_libs if lib not in dx_found]
+        has_cabs = any(dx_found[lib].suffix.lower() == ".cab" for lib in needed_libs if lib in dx_found)
         if missing:
             (errors if needs_directx else notes).append(
                 "DirectX June 2010 missing for Live2D/shaders: " + ", ".join(missing)
@@ -820,7 +826,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
     components = {"install-dxvk": "dxvk", "install-directx": "directx", "install-nvidia-stubs": "stubs64"}
     if opts.get("install-spice2x") or any(opts.get(flag) for flag in components):
         runtime = Path(opts["runtime"]).expanduser().resolve() if opts.get("runtime") else config.runtime_dir()
-        exe_name = opts.get("exe") or "spice64.exe"
+        exe_name = opts.get("exe") or game.default_exe(game_dir)
         if opts.get("game") or opts.get("install-spice2x") or (game_dir / exe_name).is_file():
             for flag, component in components.items():
                 if opts.get(flag) and (runtime / component).resolve().is_relative_to(game_dir):
@@ -863,7 +869,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
     saved = config.load_game_config(state_dir)
     opts = merge_config_opts(saved, opts)
     spice_args = merge_spice_args(saved.extra_spice_args, spice_args)
-    exe_name = opts.get("exe") or "spice64.exe"
+    exe_name = opts.get("exe") or game.default_exe(game_dir)
     if opts.get("setup") and not opts.get("game") and not (game_dir / exe_name).is_file():
         from . import web_gui
         return web_gui.serve_gui()

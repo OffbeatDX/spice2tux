@@ -208,6 +208,12 @@ def detect_game_data(game_dir: Path, *, modules_override: Path | None = None) ->
     return None
 
 
+def default_exe(game_dir: Path) -> str:
+    """The spice2x executable that can load this folder's game."""
+    detected = detect_game_data(game_dir)
+    return detected.spice_exe if detected else "spice64.exe"
+
+
 # Canonicalize known spice2x option aliases so host checks never miss user config.
 ALIASES = {
     "sp2x-iidxtdjw": "iidxtdjw",

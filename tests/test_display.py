@@ -248,6 +248,20 @@ class DisplayTests(unittest.TestCase):
         os.environ["WAYLAND_DISPLAY"] = "wayland-0"
         self.assertIsNone(display.fastest_rate("DP-1"))
 
+    def test_refresh_prefers_the_closest_rate(self):
+        size = {"width": 1920, "height": 1080}
+        rates = (144.0, 59.94, 60.0)
+        kscreen = json.loads(kde())
+        kscreen["outputs"][0]["modes"] = [{"id": str(i), "refreshRate": hz, "size": size} for i, hz in enumerate(rates)]
+        kscreen["outputs"][0]["currentModeId"] = "0"
+        wlroots = json.loads(wlr())
+        wlroots[0]["modes"] = [size | {"refresh": hz, "current": hz == 144.0} for hz in rates]
+        for tool, state, expected in (("kscreen-doctor", kscreen, "2"), ("wlr-randr", wlroots, 60.0)):
+            with self.subTest(tool=tool):
+                self.desktop(tool, json.dumps(state))
+                after = display._change_for(LANDSCAPE, None, 60).after
+                self.assertEqual(getattr(after, "hz", after), expected)
+
     def test_refresh_no_request_or_already_synced_does_not_write(self):
         self.desktop("wlr-randr", wlr())
         with display.temporary_refresh(LANDSCAPE, False, self.log) as synced:

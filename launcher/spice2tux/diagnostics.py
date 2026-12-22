@@ -1,6 +1,5 @@
 """Read-only setup probes, support reports, and explicit PC/SC repair."""
 from collections import deque
-from contextlib import suppress
 import os
 from pathlib import Path
 import shlex
@@ -9,7 +8,7 @@ import subprocess as sp
 import sys
 from typing import NamedTuple
 
-from . import game, pcsc
+from . import pcsc
 
 
 class DistroInfo(NamedTuple):

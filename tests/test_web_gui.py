@@ -1103,7 +1103,7 @@ class ServerTests(IsolatedLibrary):
         for name in runtime_setup.NVIDIA_STUB_DLLS:
             self.assertEqual((config.runtime_dir() / "stubs64" / name).read_bytes(), PE64 + name.encode())
 
-    def test_install_spice2x_x86_persists_launcher_for_checks_and_play(self):
+    def test_install_spice2x_x86_is_used_for_checks_and_play(self):
         self.mock_spice2x_download()
         (self.game / "popn19.dll").write_bytes(PE86)
         original = self.post_game("config", config={"fps": True, "name": "Cabinet"})
@@ -1115,7 +1115,7 @@ class ServerTests(IsolatedLibrary):
         self.assertFalse(config.runtime_dir().exists())
         updated = result["game"]
         self.assertTrue(updated["has_spice_exe"])
-        self.assertEqual(updated["config"], original["config"] | {"exe": "spice.exe"})
+        self.assertEqual(updated["config"], original["config"])
         self.assertEqual(json.loads((self.state / "config.json").read_text()), updated["config"])
         self.assertEqual(self.request("/api/state")["games"], [updated])
         checks = diagnostics.SetupChecklist("debian")
@@ -1134,6 +1134,15 @@ class ServerTests(IsolatedLibrary):
         self.assertEqual({p.name: p.read_bytes() for p in self.game.iterdir()}, {
             "popn19.dll": PE86, "spice.exe": PE86, "spicecfg.exe": PE86 + b"config",
         })
+
+    def test_x86_game_uses_spice_exe_added_by_hand(self):
+        (self.game / "popn19.dll").write_bytes(PE86)
+        (self.game / "spice64.exe").write_bytes(PE64)  # The archive has both.
+        self.assertFalse(self.post_game("add")["has_spice_exe"])
+        (self.game / "spice.exe").write_bytes(PE86)
+        self.assertTrue(self.post_game("add")["has_spice_exe"])
+        self.assertEqual(game.default_exe(self.game), "spice.exe")
+        self.assertEqual(game.default_exe(self.root), "spice64.exe")
 
     def test_install_spice2x_x86_preserves_explicit_launcher_override(self):
         self.mock_spice2x_download()

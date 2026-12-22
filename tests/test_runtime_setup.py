@@ -491,6 +491,46 @@ class Spice2xInstallTests(RuntimeTest):
         with self.assertRaisesRegex(RuntimeError, "No stable"):
             pick(first, channel="stable")
 
+    def test_release_without_a_usable_download_is_skipped(self):
+        def release(tag, pre=False, assets=True, digest=True):
+            name = f"spice2x-{tag}.zip"
+            return {"tag_name": tag, "prerelease": pre, "draft": False, "assets": assets and [{
+                "name": name, "browser_download_url": "https://github.com/spice2x/" + name,
+                "digest": "sha256:" + "a" * 64 if digest else None}] or []}
+
+        def tags(*releases):
+            with mock.patch.object(setup, "_download", side_effect=lambda url, dest, *_: dest.write(
+                    json.dumps(releases).encode())):
+                return [(r.channel, r.tag) for r in setup.spice2x_releases()]
+
+        stable, old = release("27-01-02"), release("26-12-21")
+        self.assertEqual(tags(release("27-01-09", pre=True, assets=False), stable), [("stable", "27-01-02")])
+        self.assertEqual(tags(release("27-01-09", digest=False), old), [("stable", "26-12-21")])
+        with self.assertRaisesRegex(RuntimeError, "SHA-256"):
+            tags(release("27-01-09", digest=False))
+
+    def test_native_dll_ignores_wine_and_disabled_files(self):
+        system = self.game.parent / "prefix/drive_c/windows/system32"
+        system.mkdir(parents=True)
+        dll = system / "d3d9.dll"
+
+        def find(marker=b"DXVK"):
+            return setup.native_dll(self.game.parent / "prefix", "d3d9.dll", marker)
+
+        self.assertIsNone(find())
+        dll.write_bytes(pe() + b"DXVK")
+        self.assertEqual(find(), dll)
+        self.assertIsNone(find(b"other"))
+        builtin = bytearray(dll.read_bytes())
+        builtin[0x40:0x50] = b"Wine builtin DLL"
+        dll.write_bytes(builtin)
+        self.assertIsNone(find())
+        dll.write_bytes(pe(0x014C) + b"DXVK")
+        self.assertIsNone(find())
+        dll.write_bytes(pe() + b"DXVK")
+        (self.game.parent / "prefix/user.reg").write_text('[Software\\\\Wine\\\\DllOverrides]\n"d3d9"=""\n')
+        self.assertIsNone(find())
+
     def test_versions_list_default_first_and_skip_superseded_prereleases(self):
         def versions(*releases):
             self.published(*releases)
@@ -736,7 +776,7 @@ class CliTests(RuntimeTest):
                 if install:
                     spice.assert_called_once_with(self.game, self.runtime, include_nvidia_stubs=include, channel=None)
                     standalone.assert_not_called()
-                    self.assertIn("--exe spice.exe", stdout.getvalue())
+                    self.assertNotIn("--exe", stdout.getvalue())
                 else:
                     standalone.assert_called_once_with(self.runtime)
                     spice.assert_not_called()
