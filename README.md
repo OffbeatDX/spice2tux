@@ -42,7 +42,7 @@ In the **Spice2Tux** launcher:
 
 1. Click **Add Game** and select your game folder.
 2. Click **Install spice2x** if the folder doesn't have it yet, and choose the stable version or the pre-release. This adds official `spice64.exe` (`spice.exe` for 32-bit games) and `spicecfg.exe` to the game folder, plus any NVIDIA stubs the game needs to the Linux runtime.
-3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX and SDVX need both, 64-bit pop'n needs DXVK, and 64-bit DDR needs DirectX if its `com` folder still has the 32-bit sound engine.
+3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX, SDVX and NOSTALGIA need both, 64-bit pop'n needs DXVK, and 64-bit DDR needs DirectX if its `com` folder still has the 32-bit sound engine.
 4. Click **Configure** to open spicecfg, then hit **Play**.
 
 32-bit games run too, but with Wine's own audio. The low-latency audio bridge, software recorder and keysound fixes are 64-bit only.
@@ -87,7 +87,7 @@ These are `spice2tux`'s own Linux options (any standard spice2x flags like `-sca
 - `--audio-preset low|balanced|safe` — Choose PipeWire/ASIO buffer presets (`32f`, `64f`, `128f`).
 - `--gpu-profile standard|peak|auto` — Hold stable AMDGPU clocks during play.
 - `--software-recorder` — Enable the standalone x264/FFmpeg software NVENC shim for IIDX recording on non-NVIDIA GPUs.
-- `--main-refresh auto|60|120` — The refresh rate your game expects. Automatic uses 120 Hz for recent SDVX and pop'n and for IIDX in TDJ mode, 60 Hz for DDR and other IIDX setups, and leaves other games alone. Choose `60` if you use a 60 Hz patch.
+- `--main-refresh auto|60|120` — The refresh rate your game expects. Automatic uses 120 Hz for recent SDVX and pop'n and for IIDX in TDJ mode, 60 Hz for DDR, NOSTALGIA and other IIDX setups, and leaves other games alone. Choose `60` if you use a 60 Hz patch.
 - `--sub-refresh keep|60|120` — Set the subscreen monitor's refresh rate during play.
 - `--keep-refresh` — Leave your monitors at their desktop refresh rate and only limit the game's frame rate.
 - `--audio auto|pipewire|wineasio|wasapi` — Override the audio backend (default `auto` uses the built-in PipeWire ASIO bridge).

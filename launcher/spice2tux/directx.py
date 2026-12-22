@@ -160,7 +160,7 @@ def prepare(game_dir: Path, cache_dir: Path, custom: str | None, log, arch: str 
     selected: dict[str, Path] = {}
     found = available(game_dir, cache_dir, custom, arch, xact=xact)
     libs, cache_dir = _libs(cache_dir, arch, xact)
-    purpose = "64-bit DDR sound" if xact else "SDVX Live2D / IIDX shaders"
+    purpose = "64-bit DDR sound" if xact else "SDVX Live2D / IIDX and NOSTALGIA shaders"
     for lib, (_, _, dll_hash) in libs.items():
         src = found.get(lib)
         if src is None:

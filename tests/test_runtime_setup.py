@@ -974,6 +974,30 @@ class CliTests(RuntimeTest):
         self.assertEqual([(link.name, link.resolve()) for link in (windows / "syswow64").iterdir()],
                          [("d3d9.dll", dxvk)])
 
+    def test_launching_pan_uses_microsoft_shader_dlls(self):
+        prefix = self.home / "prefix"
+        system32 = prefix / "drive_c/windows/system32"
+        system32.mkdir(parents=True)
+        write(prefix / "user.reg", b'"EmulateModeset"="Y"')
+        write(self.game / "spice64.exe")
+        dlls = {name: write(self.runtime / f"directx/{name}.dll", pe()) for name in directx.LIBS}
+        opts = {"game": str(self.game), "runtime": str(self.runtime), "wine-prefix": str(prefix), "wine": "wine",
+                "software-recorder": True}
+        with (
+            mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_DATA_HOME": str(self.home / "data")}, clear=True),
+            mock.patch.object(cli.game, "resolve_game",
+                              return_value=game.GameInfo("PAN", "A", None, self.game, {}, "")),
+            mock.patch.object(cli.directx, "prepare", return_value=dlls),
+            mock.patch.object(cli.display, "list_monitors", return_value={}),
+            mock.patch("shutil.which", side_effect=lambda exe: exe),
+            mock.patch("subprocess.Popen") as popen,
+        ):
+            popen.return_value.wait.return_value = 0
+            self.assertEqual(cli.run(opts, []), 0)
+        self.assertEqual({link.name: link.resolve() for link in system32.iterdir()},
+                         {f"{name}.dll": dll for name, dll in dlls.items()})
+        self.assertIn("maxFrameRate = 60;", popen.call_args.kwargs["env"]["DXVK_CONFIG"])
+
     def test_architecture_follows_the_executable_then_the_game(self):
         self.assertEqual(game.game_arch(self.game, "spice.exe"), "x86")
         self.assertEqual(game.game_arch(self.game, "spice64.exe"), "x64")
