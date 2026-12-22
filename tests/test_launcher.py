@@ -270,13 +270,14 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cli.parse_cli([flag])
 
-    def test_mdx_turns_off_audio_hooks_unless_the_player_uses_them(self):
+    def test_mdx_and_l44_turn_off_audio_hooks_unless_the_player_uses_them(self):
         def args(model="MDX", **options):
             return cli.build_spice_args([], game.GameInfo(model, "A", None, Path("/m"), options, ""), {})
 
-        self.assertIn("-audiohookdisable", args())
-        for flag in ("audiohookdisable", "audiobackend", "asioconvert", "cfg"):
-            self.assertNotIn("-audiohookdisable", args(**{flag: ""}))
+        for model in ("MDX", "L44"):
+            self.assertIn("-audiohookdisable", args(model))
+            for flag in ("audiohookdisable", "audiobackend", "asioconvert", "cfg"):
+                self.assertNotIn("-audiohookdisable", args(model, **{flag: ""}))
         self.assertNotIn("-audiohookdisable", args("J44"))
 
     def test_xact_registration_failure_is_logged_and_does_not_stop_the_game(self):

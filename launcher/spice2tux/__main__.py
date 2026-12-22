@@ -236,9 +236,9 @@ def build_spice_args(
     if "cfg" not in given and inject_wma_hook and info.model == "LDJ":
         defaults.extend(("-k", "SpiceWMA.dll"))
 
-    if info.model == "MDX" and "cfg" not in given and audio.use_bridge("auto", info.options):
+    if info.model in ("MDX", "L44") and "cfg" not in given and audio.use_bridge("auto", info.options):
         # Wine finds the default sound device by comparing pointers, but spice2x wraps each device
-        # in a new object. The background videos then crash the game as the first song starts.
+        # in a new object. MDX then crashes when a background video starts, and L44 at startup.
         add("audiohookdisable")
 
     if info.model == "MDX" and "cfg" not in given:
