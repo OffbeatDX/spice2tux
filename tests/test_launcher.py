@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from spice2tux import __main__ as cli
-from spice2tux import audio, config, display, game, pcsc
+from spice2tux import audio, config, directx, display, game, pcsc
 
 
 class LauncherTests(unittest.TestCase):
@@ -278,6 +278,15 @@ class LauncherTests(unittest.TestCase):
         for flag in ("audiohookdisable", "audiobackend", "asioconvert", "cfg"):
             self.assertNotIn("-audiohookdisable", args(**{flag: ""}))
         self.assertNotIn("-audiohookdisable", args("J44"))
+
+    def test_xact_registration_failure_is_logged_and_does_not_stop_the_game(self):
+        dll = Path("/runtime/directx/xactengine2_10.dll")
+        for result, logged in ((mock.Mock(returncode=0), False), (mock.Mock(returncode=3), True), (OSError("gone"), True)):
+            log = io.StringIO()
+            with mock.patch("subprocess.run", side_effect=[result]) as run:
+                directx.register_xact("wine", {"WINEPREFIX": "/p"}, dll, log)
+            self.assertEqual(run.call_args.args[0], ["wine", "regsvr32", "/s", r"Z:\runtime\directx\xactengine2_10.dll"])
+            self.assertEqual("couldn't register" in log.getvalue(), logged)
 
     def test_mdx_fills_the_screen_with_a_window(self):
         monitors = {"A": display.Monitor(2560, 1440, 10, 20, 165.0)}

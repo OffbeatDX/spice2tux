@@ -9,6 +9,8 @@ import shutil
 import subprocess as sp
 import tempfile
 
+from . import game
+
 LIBS = {
     "d3dx9_43": (
         "Jun2010_d3dx9_43_x64.cab",
@@ -36,8 +38,20 @@ LIBS_X86 = {
 }
 
 
-def _libs(cache_dir: Path, arch: str) -> tuple[dict, Path]:
+# The sound engine 64-bit DDR loads. Wine doesn't include this version.
+XACT = {
+    "xactengine2_10": (
+        "NOV2007_XACT_x64.cab",
+        "d01b468ec66b36bea0e20503c01b93ac64d9e001c20d28cf7c71293e9f874af0",
+        "3fcc50623a5da6b23788dbde6eb10418b414865b12c84247ddb3024fda59a8ab",
+    ),
+}
+
+
+def _libs(cache_dir: Path, arch: str, xact: bool = False) -> tuple[dict, Path]:
     """The libraries for a game's architecture and where they are cached."""
+    if xact:
+        return XACT, cache_dir
     return (LIBS_X86, cache_dir / "x86") if arch == "x86" else (LIBS, cache_dir)
 
 
@@ -84,9 +98,32 @@ def local_dlls(folder: Path) -> dict[str, Path]:
     }
 
 
-def available(game_dir: Path, cache_dir: Path, custom: str | None = None, arch: str = "x64") -> dict[str, Path]:
-    libs, cache_dir = _libs(cache_dir, arch)
-    found = local_dlls(game_dir)
+def needs_xact(info: game.GameInfo, game_dir: Path, arch: str) -> bool:
+    """Whether 64-bit DDR lacks a sound engine it can load.
+
+    spice2x registers the copy in com/, but updating from a 32-bit version leaves a 32-bit one there.
+    """
+    if info.model != "MDX" or arch != "x64":
+        return False
+    folders = (game_dir / "com", info.modules_dir.parent / "com")
+    return all(game.pe_machine(folder / "xactengine2_10.dll") != "x64" for folder in folders)
+
+
+def register_xact(wine: str, env: dict[str, str], dll: Path, log) -> None:
+    """Register the sound engine in the Wine prefix, leaving the game's com/ folder alone."""
+    path = "Z:" + str(dll.resolve()).replace("/", "\\")
+    try:
+        status = sp.run([wine, "regsvr32", "/s", path], env=env, stdout=log, stderr=sp.STDOUT, timeout=20).returncode
+    except (OSError, sp.SubprocessError) as err:
+        status = err
+    if status != 0:
+        print(f"DirectX: couldn't register {dll.name} ({status})", file=log, flush=True)
+
+
+def available(game_dir: Path, cache_dir: Path, custom: str | None = None, arch: str = "x64", *,
+              xact: bool = False) -> dict[str, Path]:
+    libs, cache_dir = _libs(cache_dir, arch, xact)
+    found = {lib: path for lib, path in local_dlls(game_dir).items() if lib in libs}
     for lib, (_, _, dll_hash) in libs.items():
         cached = cache_dir / f"{lib}.dll"
         if lib not in found and _matches_sha256(cached, dll_hash):
@@ -118,14 +155,16 @@ def extract_cab(cab: Path, target: Path, dll_hash: str) -> None:
         part.replace(target)
 
 
-def prepare(game_dir: Path, cache_dir: Path, custom: str | None, log, arch: str = "x64") -> dict[str, Path]:
+def prepare(game_dir: Path, cache_dir: Path, custom: str | None, log, arch: str = "x64", *,
+            xact: bool = False) -> dict[str, Path]:
     selected: dict[str, Path] = {}
-    found = available(game_dir, cache_dir, custom, arch)
-    libs, cache_dir = _libs(cache_dir, arch)
+    found = available(game_dir, cache_dir, custom, arch, xact=xact)
+    libs, cache_dir = _libs(cache_dir, arch, xact)
+    purpose = "64-bit DDR sound" if xact else "SDVX Live2D / IIDX shaders"
     for lib, (_, _, dll_hash) in libs.items():
         src = found.get(lib)
         if src is None:
-            print(f"DirectX: missing {lib}.dll (needed for SDVX Live2D / IIDX shaders)",
+            print(f"DirectX: missing {lib}.dll (needed for {purpose})",
                   file=log, flush=True)
         elif src.suffix == ".cab":
             dest = cache_dir / f"{lib}.dll"

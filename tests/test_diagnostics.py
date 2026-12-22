@@ -461,6 +461,37 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         # Older 32-bit versions are not known to need them, so they stay optional.
         self.assertEqual(check("LDJ", "x86", "spice.exe"), ("recommended", "recommended"))
 
+    def test_64_bit_mdx_needs_a_sound_engine_it_can_load(self):
+        def machine(value):
+            return b"MZ".ljust(0x3C, b"\0") + (64).to_bytes(4, "little") + b"PE\0\0" + value.to_bytes(2, "little")
+
+        x64, x86 = machine(0x8664), machine(0x014C)
+        self.info = game.GameInfo("MDX", "A", None, self.folder / "modules", {}, "")
+        com = self.folder / "com/xactengine2_10.dll"
+        com.parent.mkdir()
+
+        def check(found, tools=("wine",), exe="spice64.exe"):
+            (self.folder / exe).touch()
+            _, ok, checks = self.check_setup(found, tools=tools, gui=True, exe=exe)
+            item = next((item for item in checks.items if item["id"] == "directx"), {})
+            return ok, item.get("status"), item.get("action"), item.get("command")
+
+        cab, dll = ({"xactengine2_10": Path(name)} for name in ("xact.cab", "xactengine2_10.dll"))
+        for data in (None, x86):
+            if data:
+                com.write_bytes(data)
+            with self.subTest(com=data):
+                self.assertEqual(check({}), (False, "blocking", "install-directx", None))
+                self.assertEqual(check(cab), (False, "blocking", None, "sudo apt install cabextract"))
+                self.assertEqual(check(cab, ("wine", "bsdtar")), (True, "ok", None, None))
+                self.assertEqual(check(dll), (True, "ok", None, None))
+        self.assertIn("--install-directx", self.check_setup({}, tools=("wine",))[0])
+        self.assertIsNone(check({}, exe="spice.exe")[1])
+        with mock.patch.object(cli.runtime_setup, "native_dll", return_value=com):
+            self.assertIsNone(check({})[1])
+        com.write_bytes(x64)
+        self.assertIsNone(check({})[1])
+
     def test_dxvk_and_directx_already_in_the_wine_prefix_count(self):
         self.find_dxvk.return_value = (None, "")
         cabs = {lib: Path(cab) for lib, (cab, _, _) in directx.LIBS.items()}
@@ -482,7 +513,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.assertEqual(check(False)["status"], "recommended")
         self.assertIn("PipeWire isn’t running", check(False)["detail"])
         self.assertEqual(check(False, {"audio": "wasapi"})["status"], "ok")
-        self.info = game.GameInfo("MDX", "A", None, self.folder, {}, "")
+        self.info = game.GameInfo("J44", "A", None, self.folder, {}, "")
         self.assertEqual((check(False)["status"], check(True)["detail"]), ("ok", "Wine WASAPI"))
 
     def test_display_tool_is_recommended_only_when_the_game_needs_it(self):
