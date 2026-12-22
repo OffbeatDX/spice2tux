@@ -45,6 +45,8 @@ In the **Spice2Tux** launcher:
 3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX and SDVX need both, 64-bit pop'n needs DXVK, and 64-bit DDR needs DirectX if its `com` folder still has the 32-bit sound engine.
 4. Click **Configure** to open spicecfg, then hit **Play**.
 
+jubeat always draws at 768x1360. If your screen is shorter than that, choose a portrait **Display orientation** in the game's settings in Spice2Tux. Leave **Rotate Monitor** off in spicecfg, because Wine can't rotate the screen and the game won't start.
+
 32-bit games run too, but with Wine's own audio. The low-latency audio bridge, software recorder and keysound fixes are 64-bit only.
 
 To switch versions later, open **Details** and click **Change version** next to spice2x.
