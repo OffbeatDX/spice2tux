@@ -123,6 +123,7 @@ class GameConfig:
     panel: str = ""
     controller_mode: str = ""
     wine: str = ""
+    wine_prefix: str = ""
     wine_effects: bool = False
     wine_keysounds: bool = False
     exe: str = ""

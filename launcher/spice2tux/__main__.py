@@ -28,7 +28,8 @@ Linux options:
   --wine WINE             Wine or Proton to use: a name from --list-wine, a path to its `wine`,
                           or `auto` to undo a saved choice (default: $SPICE2X_WINE or `auto`)
   --list-wine             List the Wine and Proton versions found on this computer and exit
-  --wine-prefix DIR       Wine prefix (default: $WINEPREFIX or per-game prefix)
+  --wine-prefix DIR       Wine prefix to use, or `auto` to undo a saved choice
+                          (default: $WINEPREFIX or per-game prefix)
   --controller-mode MODE  Save WineBus `Map Controllers` (`raw` or `mapped`) in prefix
   --audio MODE            `auto` (PipeWire ASIO if built, else WASAPI), `pipewire`, `wineasio`, or `wasapi`
   --audio-preset PRESET   Set default PipeWire and ASIO buffers (`low`, `balanced`, or `safe`)
@@ -154,6 +155,17 @@ def choose_prefix(opts: dict, state_dir: Path) -> tuple[Path, str]:
     if os.environ.get("WINEPREFIX"):
         return Path(os.environ["WINEPREFIX"]).expanduser().resolve(), "WINEPREFIX"
     return (state_dir / "prefix").resolve(), "per-game default"
+
+
+def check_own_prefix(prefix: Path, game_dir: Path) -> None:
+    """Catch a wrong folder before it's saved, because Wine would fill it with a new prefix."""
+    if prefix.is_relative_to(game_dir):
+        raise RuntimeError("Choose a --wine-prefix outside the game folder.")
+    if (prefix / "drive_c").is_dir() or not prefix.exists():
+        return
+    if not prefix.is_dir() or any(prefix.iterdir()):
+        raise RuntimeError(f"{prefix} isn’t a Wine prefix. Choose the folder that contains drive_c, "
+                           "or an empty folder to start a new one.")
 
 
 def has_configured_server(info: game.GameInfo) -> bool:
@@ -1031,7 +1043,12 @@ def run(opts: dict, spice_args: list[str]) -> int:
         if opts.get("save-config") and opts["wine"] and "/" not in opts["wine"] and not shutil.which(opts["wine"]):
             raise RuntimeError(f"Cannot find {opts['wine']}. See --list-wine for the versions on this computer.")
     log_dir = state_dir / "logs"
+    if opts.get("wine-prefix") == "auto":
+        opts["wine-prefix"] = ""
     prefix, prefix_source = choose_prefix(opts, state_dir)
+    if opts.get("save-config") and opts.get("wine-prefix"):
+        check_own_prefix(prefix, game_dir)
+        opts["wine-prefix"] = str(prefix)
     default_prefix = (state_dir / "prefix").resolve()
 
     info = game.resolve_game(game_dir, prefix, spice_args, use_profiles=not opts.get("no-profile"))

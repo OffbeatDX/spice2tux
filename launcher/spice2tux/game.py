@@ -283,8 +283,12 @@ def resolve_wine_path(game_dir: Path, prefix: Path, value: str) -> Path:
 def spicecfg_path(game_dir: Path, prefix: Path, override: str | None) -> Path:
     if override:
         return resolve_wine_path(game_dir, prefix, override)
+    users = prefix / "drive_c/users"
     user = pwd.getpwuid(os.getuid()).pw_name
-    return prefix / "drive_c/users" / user / "AppData/Roaming/spicetools.xml"
+    # Someone's own Proton prefix only has this folder until the first launch links the two.
+    if not (users / user).exists() and (users / "steamuser").is_dir():
+        user = "steamuser"
+    return users / user / "AppData/Roaming/spicetools.xml"
 
 
 def saved_options(xml_path: Path, model: str) -> dict[str, str]:

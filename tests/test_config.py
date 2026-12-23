@@ -32,7 +32,7 @@ class ConfigTests(GameTestCase):
         cfg = config.GameConfig(
             audio="wineasio", audio_preset="low", gpu_profile="peak", keep_refresh=True,
             software_recorder=True, fps=True, guest=True, panel="DP-2", controller_mode="mapped",
-            wine="/opt/wine", wine_effects=True, wine_keysounds=True, exe="spice.exe",
+            wine="/opt/wine", wine_prefix="/games/pfx", wine_effects=True, wine_keysounds=True, exe="spice.exe",
             extra_spice_args=["-windowpos", "-1920,0", "-scard"], name="ゲーム",
         )
         path = config.save_game_config(self.state, cfg)
@@ -240,6 +240,52 @@ class CliTests(GameTestCase):
         self.assertEqual((self.state / "pw-quantum").read_text().strip(), "16")
         self.assertEqual(config.load_registry(), [config.GameEntry(str(self.game), "My Cabinet")])
         self.assertEqual(list(self.game.iterdir()), [])
+
+    def test_own_wine_prefix_is_checked_saved_and_undone(self):
+        own, other = self.root / "own", self.root / "documents"
+        (own / "drive_c").mkdir(parents=True)
+        other.mkdir()
+        (other / "notes.txt").touch()
+        (self.root / "empty").mkdir()
+
+        def save(value):
+            self.invoke("--game", str(self.game), "--save-config", "--wine-prefix", str(value))
+
+        def saved():
+            return config.load_game_config(self.state).wine_prefix
+
+        for wrong, message in ((other, "drive_c"), (other / "notes.txt", "drive_c"), (self.game / "pfx", "outside")):
+            with self.assertRaisesRegex(RuntimeError, message):
+                save(wrong)
+            self.assertEqual(saved(), "")
+        for name in ("empty", "new"):
+            save(self.root / name)
+            self.assertEqual(saved(), str(self.root / name))
+        self.assertFalse((self.root / "new").exists())
+        save(os.path.relpath(own))
+        self.invoke("--game", str(self.game), "--save-config", "--fps")
+        self.assertEqual(saved(), str(own))
+        save("auto")
+        self.assertEqual(saved(), "")
+        self.assertEqual(list(self.game.iterdir()), [])
+
+    def test_launch_uses_the_saved_prefix_unless_another_is_given(self):
+        (self.game / "spice64.exe").touch()
+        own, other, shell = (self.root / name for name in ("own", "other", "shell"))
+        config.save_game_config(self.state, config.GameConfig(wine_prefix=str(own)))
+        with (
+            mock.patch.dict(os.environ, {"SPICE2X_WINE": "my-wine", "WINEPREFIX": str(shell)}),
+            mock.patch.object(cli.display, "list_monitors", return_value={}),
+            mock.patch.object(cli.shutil, "which", return_value="/opt/my-wine"),
+            mock.patch.object(cli, "prepare_prefix"),
+            mock.patch.object(cli, "emulate_display_modes"),
+            mock.patch.object(cli.sp, "Popen") as popen,
+        ):
+            popen.return_value.wait.return_value = 0
+            for args, expected in (((), own), (("--wine-prefix", str(other)), other), (("--wine-prefix", "auto"), shell)):
+                self.invoke("--game", str(self.game), *args)
+                self.assertEqual(popen.call_args.kwargs["env"]["WINEPREFIX"], str(expected))
+        self.assertEqual(config.load_game_config(self.state).wine_prefix, str(own))
 
     @mock.patch.object(cli.display, "list_monitors", return_value={})
     @mock.patch.object(cli, "check_setup", return_value=("report", True))
