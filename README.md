@@ -74,6 +74,7 @@ You can do everything without the launcher window. Run `spice2tux help` for the 
 | `spice2tux shortcut [GAME]` | Adds a game to your applications menu, or to Steam with `--steam`. |
 | `spice2tux log [GAME]` / `report [GAME]` | Prints the last launch's log, or a report to share when asking for help. |
 | `spice2tux fix-card-reader` | Fixes card reader drivers. |
+| `spice2tux uninstall` | Removes Spice2Tux. See [Uninstalling](#uninstalling). |
 
 `GAME` is the folder name, library name or code of a saved game, or part of its name. A path works too. You can leave it out inside a game folder, or if you only have one game.
 
@@ -124,6 +125,21 @@ Any standard spice2x flags like `-scard`, `-url`, `-p`, `-ea`, `-iidxtdj` and `-
 3. Confirm your reader shows up under `PC/SC readers` with `spice2tux report GAME`.
 
 Games launched by `spice2tux` automatically ignore YubiKey readers so your card reader gets slot 1. Other applications can still use your YubiKey. Run `spice2tux report GAME` to see which readers are ignored, or set `SPICE2TUX_ALLOW_YUBIKEY=1` to show them in the game too.
+
+---
+
+## Uninstalling
+
+```bash
+spice2tux uninstall
+```
+
+This removes the program, your game shortcuts and your Steam entries. It shows you the list and asks first. Exit Steam before you start if you've added games to it.
+
+- Your settings, key bindings, downloads and Wine prefixes stay in `~/.local/share/spice2tux`, so you can reinstall later. Add `--purge` to delete them too.
+- Your game folders are never touched, and neither is a Wine prefix you chose yourself, apart from putting back the DLLs that Spice2Tux replaced.
+- **Installed from the tarball?** `./install.sh --uninstall` in the extracted folder does the same, and also takes `--purge`.
+- **Installed from the AUR?** Run `spice2tux uninstall` first, then remove the `spice2tux-bin` package with pacman.
 
 ---
 

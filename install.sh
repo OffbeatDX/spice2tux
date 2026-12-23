@@ -9,6 +9,33 @@ install_root=${SPICE2TUX_HOME:-"$data_home/spice2tux"}
 runtime_dir="$install_root/runtime"
 bin_dir=${SPICE2TUX_BIN_DIR:-"$HOME/.local/bin"}
 
+usage() {
+    echo "Usage: ./install.sh                                Install or update Spice2Tux"
+    echo "       ./install.sh --uninstall [--purge] [--yes]  Remove it, its shortcuts and Steam entries"
+    echo "  --purge   Also delete settings, downloads and Wine prefixes"
+    echo "  --yes     Don't ask first"
+}
+
+uninstall=0
+uninstall_args=()
+for arg in "$@"; do
+    case "$arg" in
+        --uninstall) uninstall=1 ;;
+        --purge|--yes|-y) uninstall_args+=("$arg") ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "Unknown option $arg" >&2; usage >&2; exit 2 ;;
+    esac
+done
+if (( uninstall )); then
+    exec python3 -IBc 'import sys
+sys.path.insert(0, sys.argv[1])
+from spice2tux.uninstall import from_installer
+sys.exit(from_installer(*sys.argv[2:]))' "$src_dir/launcher" "$install_root" "$bin_dir" "${uninstall_args[@]}"
+elif (( ${#uninstall_args[@]} )); then
+    echo "${uninstall_args[0]} only goes with --uninstall" >&2
+    exit 2
+fi
+
 mkdir -p "$install_root/bin" "$install_root/launcher" "$runtime_dir/bin" "$runtime_dir/lib" \
          "$runtime_dir/plugins/record" "$runtime_dir/dxvk" \
          "$runtime_dir/directx" "$runtime_dir/stubs64" "$bin_dir"

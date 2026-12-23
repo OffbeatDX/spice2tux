@@ -11,7 +11,7 @@ import sys
 from typing import Callable, NamedTuple
 
 from . import __main__ as cli
-from . import config, diagnostics, display, game, pcsc, runtime_setup, shortcuts, web_gui
+from . import config, diagnostics, display, game, pcsc, runtime_setup, shortcuts, uninstall, web_gui
 
 LAUNCHER_BIN = Path(__file__).resolve().parents[2] / "bin/spice2tux"
 MARKS = {"ok": "✓", "recommended": "!", "blocking": "✗"}
@@ -787,6 +787,15 @@ Components:
     "report": Command(report, "report [GAME]", "Print a report to share when asking for help", _GAME_HELP),
     "fix-card-reader": Command(fix_card_reader, "fix-card-reader", "Fix card reader drivers (asks for your password)"),
     "gui": Command(open_gui, "gui [GAME]", "Open the launcher window"),
+    "uninstall": Command(uninstall.main, "uninstall [--purge] [--yes]", "Remove Spice2Tux, its shortcuts and Steam entries", """
+Shows what it will remove and asks first. Settings and Wine prefixes stay, so you can reinstall later.
+Game folders are never touched. Exit Steam first if you've added games to it.
+
+  --purge   Also delete settings, key bindings, downloads and Wine prefixes, except prefixes you chose yourself
+  --yes     Don't ask
+
+If you installed from a package, such as the AUR one, run this first and then remove the package.
+"""),
 }
 
 

@@ -113,6 +113,16 @@ def remove_desktop_shortcut(
     return removed
 
 
+def find_desktop_shortcuts(applications_dir: Path) -> list[Path]:
+    """Every shortcut made for a game, including ones for games that were renamed or removed since."""
+    found = []
+    for folder in (applications_dir, Path.home() / "Desktop"):
+        for path in sorted(folder.glob("spice2tux-*.desktop")):
+            if re.fullmatch(r"spice2tux-.+-[0-9a-f]{16}\.desktop", path.name):
+                found.append(path)
+    return found
+
+
 def parse_binary_vdf(data: bytes) -> dict:
     """Read the binary KeyValues types used by Steam shortcuts, rejecting lossy edits."""
     pos = 0
@@ -299,6 +309,52 @@ def _update_steam_entry(entries: dict, game_dir: Path, fields: dict) -> None:
         raise ValueError("Invalid tags map in Steam shortcut")
     if "spice2tux" not in tags.values():
         tags[_next_key(tags)] = "spice2tux"
+
+
+def _starts_spice2tux(entry: object) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    fields = {key.lower(): value for key, value in entry.items()}
+    if Path(str(fields.get("exe", "")).strip('"')).name == "spice2tux":
+        return True
+    # Someone may have put a wrapper such as gamescope in front.
+    tags = fields.get("tags", {})
+    return (isinstance(tags, dict) and "spice2tux" in tags.values()
+            and "spice2tux" in str(fields.get("launchoptions", "")))
+
+
+def _app_name(entry: dict) -> str:
+    return next((str(value) for key, value in entry.items() if key.lower() == "appname"), "") or "Unnamed"
+
+
+def find_steam_shortcuts(userdata_dirs: list[Path] | None = None) -> tuple[dict[Path, list[str]], list[Path]]:
+    """Names of the games added to each Steam account, and any library files that can't be read."""
+    found, unreadable = {}, []
+    for user in find_steam_userdata_dirs() if userdata_dirs is None else userdata_dirs:
+        path = user / "config/shortcuts.vdf"
+        try:
+            entries = parse_binary_vdf(path.read_bytes()).get("shortcuts")
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            unreadable.append(path)
+            continue
+        if isinstance(entries, dict) and (names := [_app_name(e) for e in entries.values() if _starts_spice2tux(e)]):
+            found[path] = names
+    return found, unreadable
+
+
+def remove_from_steam(paths: list[Path]) -> None:
+    """Take every Spice2Tux entry out of these library files. Steam must be closed."""
+    for path in paths:
+        original = path.read_bytes()
+        root = parse_binary_vdf(original)
+        kept = [entry for entry in root["shortcuts"].values() if not _starts_spice2tux(entry)]
+        root["shortcuts"] = {str(i): entry for i, entry in enumerate(kept)}
+        backup = path.with_suffix(".vdf.bak")
+        if not backup.exists():
+            _atomic_write(backup, original)
+        _atomic_write(path, dump_binary_vdf(root))
 
 
 def add_to_steam(
