@@ -62,8 +62,12 @@ class DistroTests(unittest.TestCase):
                 self.assertTrue(gst.startswith(cmd + " "))
                 for plugin in ("base", "good", "bad", decoder):
                     self.assertIn(plugin, gst)
-        for topic in ("wine", "vulkan", "gstreamer", "cabextract", "pcsc", "acsccid"):
+        for topic in ("wine", "vulkan", "gstreamer", "cabextract", "pcsc", "acsccid", "locale"):
             self.assertIn(topic, diagnostics.install_hint("unknown", topic).lower())
+        # Its package is always there, so installing it again needs a different command.
+        self.assertEqual(diagnostics.install_hint("arch", "locale"), "sudo pacman -S glibc")
+        for family in cases:
+            self.assertRegex(diagnostics.install_hint(family, "locale"), r"^sudo .*glibc|^sudo .*libc-bin$")
 
 
 class ProbeTests(unittest.TestCase):
@@ -77,6 +81,14 @@ class ProbeTests(unittest.TestCase):
         for err in (OSError("no python"), sp.TimeoutExpired("python", 10)):
             with self.subTest(err=err), mock.patch("subprocess.run", side_effect=err):
                 self.assertEqual(diagnostics.check_vulkan_driver(), "unknown")
+
+    def test_locale_probe_reads_what_programs_get(self):
+        for output, found in (("UTF-8\n", True), ("ANSI_X3.4-1968\n", False)):
+            with mock.patch("subprocess.run", return_value=sp.CompletedProcess([], 0, output)) as run:
+                self.assertEqual(diagnostics.has_locale("C.UTF-8"), found)
+                self.assertEqual(run.call_args.kwargs["env"]["LC_ALL"], "C.UTF-8")
+        with mock.patch("subprocess.run", side_effect=FileNotFoundError):
+            self.assertTrue(diagnostics.has_locale("C.UTF-8"))
 
     def test_vulkan_driver_package_matches_the_graphics_card(self):
         for vendors, topic in (((), None), (("0x1002",), "vulkan-amd"), (("0x8086",), "vulkan-intel"),
@@ -345,7 +357,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.addCleanup(find_dxvk.stop)
 
     def check_setup(self, found, tools=(), video=None, vulkan=True, *, gui=False, opts=None,
-                    driver="ok", monitors=None, pipewire=True, exe="spice64.exe"):
+                    driver="ok", monitors=None, pipewire=True, exe="spice64.exe", locale=True):
         with (
             mock.patch.object(diagnostics, "detect_distro", return_value=self.distro),
             mock.patch.object(diagnostics, "check_gstreamer_h264", return_value=video or (True, [])),
@@ -353,6 +365,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             mock.patch.object(pcsc, "inspect", return_value=self.reader),
             mock.patch.object(cli, "_has_lib", return_value=vulkan),
             mock.patch.object(diagnostics, "check_vulkan_driver", return_value=driver),
+            mock.patch.object(diagnostics, "has_locale", return_value=locale),
             mock.patch.object(cli.audio, "pipewire_available", return_value=pipewire),
             mock.patch.object(cli, "_wine_version", return_value="wine-10.0"),
             mock.patch("shutil.which", side_effect=lambda exe: exe if exe in tools else None),
@@ -385,6 +398,18 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         for item in checks.items:
             self.assertTrue(item["label"] and item["detail"])
             self.assertNotRegex(item["detail"], r"--\w|-iidxtdj|-scard")
+
+    def test_missing_locale_is_recommended(self):
+        def check(locale):
+            _, ok, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True, locale=locale)
+            return ok, next(item for item in checks.items if item["id"] == "locale")
+
+        ok, item = check(True)
+        self.assertEqual((ok, item["status"], item["shared"]), (True, "ok", True))
+        self.assertNotIn("command", item)
+        ok, item = check(False)
+        self.assertEqual((ok, item["status"], item["command"]),
+                         (True, "recommended", "sudo apt install --reinstall libc-bin"))
 
     def test_spice2x_install_only_for_missing_detected_executable(self):
         def spice_item():

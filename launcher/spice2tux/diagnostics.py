@@ -65,6 +65,7 @@ _INSTALL = {
         "gstreamer": "gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav",
         "pcsc": "pcsclite ccid acsccid",
         "acsccid": "acsccid",
+        "locale": "sudo pacman -S glibc",
     },
     "debian": {
         "command": "sudo apt install",
@@ -76,6 +77,7 @@ _INSTALL = {
                       "gstreamer1.0-plugins-bad gstreamer1.0-libav"),
         "pcsc": "pcscd libccid libacsccid1",
         "acsccid": "libacsccid1",
+        "locale": "sudo apt install --reinstall libc-bin",
     },
     "fedora": {
         "command": "sudo dnf install",
@@ -88,6 +90,7 @@ _INSTALL = {
                       "gstreamer1-plugins-bad-free gstreamer1-plugin-openh264"),
         "pcsc": "pcsc-lite pcsc-lite-ccid pcsc-lite-acsccid",
         "acsccid": "pcsc-lite-acsccid",
+        "locale": "sudo dnf reinstall glibc-common",
     },
     "opensuse": {
         "command": "sudo zypper install",
@@ -99,6 +102,7 @@ _INSTALL = {
                       "gstreamer-plugins-bad gstreamer-plugin-openh264"),
         "pcsc": "pcsc-lite pcsc-ccid pcsc-acsccid",
         "acsccid": "pcsc-acsccid",
+        "locale": "sudo zypper install --force glibc-locale-base",
     },
     "void": {
         "command": "sudo xbps-install -S",
@@ -109,6 +113,7 @@ _INSTALL = {
         "gstreamer": "gstreamer1 gst-plugins-base1 gst-plugins-good1 gst-plugins-bad1 gst-libav",
         "pcsc": "pcsclite pcsc-ccid pcsc-acsccid",
         "acsccid": "pcsc-acsccid",
+        "locale": "sudo xbps-install -Sf glibc",
     },
 }
 # These packages have the same name on every supported family.
@@ -118,6 +123,7 @@ _GENERIC = {
     "vulkan": "Install the 64-bit Vulkan loader (libvulkan.so.1).",
     "gstreamer": "Install GStreamer tools and the base, good, bad and libav plugins.",
     "cabextract": "Install cabextract or bsdtar.",
+    "locale": "Install or generate the C.UTF-8 locale.",
     "pcsc": "Install pcscd and the CCID reader driver (plus acsccid for ACS ACR122U/ACR1252U readers).",
     "acsccid": "Install the ACS CCID driver (acsccid) for ACR122U/ACR1252U readers.",
 }
@@ -127,7 +133,19 @@ def install_hint(family: str, topic: str) -> str:
     packages = _INSTALL.get(family)
     if not packages or (topic not in packages and topic not in _SAME_NAME):
         return _GENERIC.get(topic, "Use your distribution's package manager.")
+    if topic == "locale":  # Its package is always installed, so it has to be reinstalled.
+        return packages[topic]
     return f"{packages['command']} {packages.get(topic, topic)}"
+
+
+def has_locale(name: str) -> bool:
+    """Whether programs can use a UTF-8 locale. A new process notices one that was just installed."""
+    try:
+        result = sp.run(["locale", "charmap"], env=os.environ | {"LC_ALL": name},
+                        capture_output=True, text=True, timeout=5)
+    except (OSError, sp.TimeoutExpired):
+        return True  # Unknown, so don't raise a false alarm.
+    return result.stdout.strip() == "UTF-8"
 
 
 # Runs in its own process because it loads the GPU driver.
@@ -229,7 +247,7 @@ class SetupChecklist:
             package: str | None = None) -> None:
         item = {
             "id": key, "label": label, "status": status, "detail": detail,
-            "shared": key in ("wine", "vulkan", "dxvk", "directx", "nvidia_stubs", "gstreamer", "card_reader"),
+            "shared": key in ("wine", "locale", "vulkan", "dxvk", "directx", "nvidia_stubs", "gstreamer", "card_reader"),
         }
         if action:
             item.update(action=action, action_label=action_label or _ACTION_LABELS[action])
