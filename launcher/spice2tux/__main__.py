@@ -314,6 +314,21 @@ def build_spice_args(
                 add(prefix + "wsubsize", f"{sub.width},{sub.height}")
                 add(prefix + "wsubpos", f"{sub.x},{sub.y}")
                 add(prefix + "wsubborderless")
+            nosub = {"LDJ": "iidxnosub", "M39": "popnnosub"}.get(info.profile)
+            if (nosub and info.has_subscreen and len(monitors) == 1
+                    and not any(key.startswith(("iidxwsub", "popnwsub")) for key in given)):
+                # The main window would cover the subscreen's, and spice2x only offers its subscreen
+                # overlay without that window.
+                add(nosub)
+            beside = mon.x + mon.width - (x + w)
+            if (info.profile == "KFC" and info.has_subscreen and len(monitors) == 1 and beside >= 320
+                    and not any(key.startswith("sdvxwsub") for key in given)):
+                # KFC has no overlay in windowed mode, and its subscreen would open on top of the game.
+                # Put it in the empty space to the right of the portrait picture.
+                height = beside * 9 // 16
+                add("sdvxwsubsize", f"{beside},{height}")
+                add("sdvxwsubpos", f"{x + w},{y + h - height}")
+                add("sdvxwsubborderless")
 
     forwarded = strip_orientation_args(user_args) if host_rotated else list(user_args)
     return forwarded + defaults
