@@ -1321,6 +1321,8 @@ def main(argv: list[str] | None = None) -> int:
         argv = ["help"]
     if argv == ["-h"]:
         argv = ["help"]
+    if argv[0] == "--uninstall":
+        argv = ["uninstall", *argv[1:]]
     if not argv[0].startswith("-"):
         from . import commands
         return commands.main(argv)
