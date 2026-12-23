@@ -113,6 +113,35 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("-popnwsubborderless", args)
             self.assertNotIn("-sdvxwsubsize", args)
 
+    def test_window_mode(self):
+        def info(model, profile=None, **options):
+            return game.GameInfo(model, "A", profile, Path("/m"), options, "")
+
+        tdj = info("LDJ", "LDJ", iidxtdj="")
+        for target, auto in ((tdj, True), (info("KFC", "KFC"), True), (info("MDX"), True), (info("REC"), True),
+                             (info("PAN"), False), (info("XIF"), False)):
+            for mode, expected in (("auto", auto), ("windowed", True), ("fullscreen", False)):
+                self.assertEqual(cli.runs_windowed({"window-mode": mode}, target), expected, (target.model, mode))
+            self.assertEqual(cli.runs_windowed({}, target), auto)
+        # spicecfg's windowed option wins, and spicecfg itself is left alone.
+        self.assertTrue(cli.runs_windowed({"window-mode": "fullscreen"}, info("LDJ", "LDJ", w="")))
+        self.assertFalse(cli.runs_windowed({"window-mode": "windowed"}, info("LDJ", "LDJ", cfg="")))
+        with self.assertRaises(ValueError):
+            cli.parse_cli(["--window-mode=full"])
+
+        monitors = {"A": display.Monitor(2560, 1440, 0, 0, 120.0), "B": display.Monitor(1920, 1080, 2560, 0, 60.0)}
+        args = cli.build_spice_args([], tdj, monitors, windowed=False, asio_driver="Spice2x PipeWire")
+        self.assertEqual(args, ["-runas", "user", "-iidxasio", "Spice2x PipeWire", "-asiodownmix", "front"])
+        # A landscape screen has no portrait mode for KFC.
+        portrait = {"A": display.Monitor(1440, 2560, 0, 0, 120.0)}
+        for screens, options, expected in ((monitors, {}, True), (portrait, {}, False),
+                                           (monitors, {"autoorientation": "1"}, False)):
+            args = cli.build_spice_args([], info("KFC", "KFC", **options), screens, windowed=False)
+            self.assertEqual("-sdvxlandscape" in args, expected, (screens, options))
+        self.assertNotIn("-sdvxlandscape", cli.build_spice_args([], info("KFC", "KFC"), monitors))
+        self.assertEqual(cli.build_spice_args([], info("PAN"), monitors, windowed=True)[2:],
+                         ["-w", "-windowborder", "1", "-windowsize", "2560,1440", "-windowpos", "0,0"])
+
     def test_one_monitor_uses_the_subscreen_overlay(self):
         one = {"A": display.Monitor(2560, 1440, 0, 0, 120.0)}
         two = one | {"B": display.Monitor(1920, 1080, 2560, 0, 60.0)}

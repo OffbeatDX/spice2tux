@@ -28,6 +28,7 @@ Launch options:
   --pw-quantum N          PipeWire quantum request (16, 32, 64, 128, 256, 512, 1024)
   --asio-buffer N         ASIO callback block size (32, 64, 128, 256, 512, 1024)
   --panel OUTPUT          XRandR output name for secondary touch panel
+  --window-mode MODE      `auto`, `windowed` (a borderless window that fills the screen), or `fullscreen`
   --main-refresh RATE     Main screen rate the game expects: `auto`, `60`, or `120`
                           (default: `auto`; choose 60 if you use a 60 Hz patch)
   --sub-refresh RATE      Subscreen monitor rate during play: `keep`, `60`, or `120` (default: `keep`)
@@ -75,7 +76,7 @@ VALUE_FLAGS = {
     "--game", "--exe", "--runtime", "--wine", "--wine-prefix",
     "--controller-mode", "--audio", "--audio-preset", "--pw-quantum", "--asio-buffer",
     "--panel", "--dx-redist", "--gpu-profile", "--spice2x-channel",
-    "--main-refresh", "--sub-refresh",
+    "--main-refresh", "--sub-refresh", "--window-mode",
 }
 BOOL_FLAGS = {
     "--save-config", "--list-games", "--list-wine", "--add-game",
@@ -113,6 +114,8 @@ def parse_cli(argv: list[str]) -> tuple[dict, list[str]]:
                 raise ValueError("--main-refresh expects auto, 60, or 120")
             if key == "sub-refresh" and val not in config.SUB_REFRESH:
                 raise ValueError("--sub-refresh expects keep, 60, or 120")
+            if key == "window-mode" and val not in config.WINDOW_MODES:
+                raise ValueError("--window-mode expects auto, windowed, or fullscreen")
             if key == "spice2x-channel" and val not in ("stable", "prerelease"):
                 raise ValueError("--spice2x-channel expects stable or prerelease")
             if key == "controller-mode" and val not in ("raw", "mapped"):
@@ -185,6 +188,17 @@ def resolve_gpu_profile(opts: dict, state_dir: Path) -> str:
     return config.load_game_config(state_dir).gpu_profile
 
 
+def runs_windowed(opts: dict, info: game.GameInfo) -> bool:
+    """Whether the game gets a window that fills the screen. spicecfg's own windowed option always wins."""
+    if "cfg" in info.options:
+        return False
+    choice = opts.get("window-mode", "auto")
+    if "w" in info.options or choice == "windowed":
+        return True
+    # By default, DDR and DANCERUSH use one because they freeze when they lose focus in full screen.
+    return choice == "auto" and (bool(info.profile) or info.model in ("MDX", "REC"))
+
+
 def main_refresh(opts: dict, info: game.GameInfo) -> int | None:
     """The rate the game expects, or None to leave the screen and frame rate alone."""
     choice = opts.get("main-refresh", "auto")
@@ -229,6 +243,7 @@ def build_spice_args(
     info: game.GameInfo,
     monitors: dict[str, display.Monitor],
     *,
+    windowed: bool = True,
     panel: str | None = None,
     asio_driver: str | None = None,
     use_wasapi_shared: bool = False,
@@ -269,8 +284,7 @@ def build_spice_args(
         # Wine can't open the sound device in exclusive mode, and the game doesn't make a sound without it.
         add("wasapishared")
 
-    if info.model in ("MDX", "REC") and "cfg" not in given:
-        # Fullscreen minimizes and freezes when it loses focus, so fill the screen with a window.
+    if windowed and not info.profile and "cfg" not in given:
         add("w")
         add("windowborder", "1")
         if monitors and given.isdisjoint(("ddrsd", "o")):  # 4:3 mode would be stretched.
@@ -279,8 +293,6 @@ def build_spice_args(
             add("windowpos", f"{mon.x},{mon.y}")
 
     if info.profile and "cfg" not in given:
-        add("w")
-        add("windowborder", "1")
         if asio_driver:
             if info.profile == "LDJ":
                 add("iidxasio", asio_driver)
@@ -292,7 +304,14 @@ def build_spice_args(
         elif use_wasapi_shared:
             add("wasapishared")
 
-        if monitors:
+        if not windowed and info.model == "KFC" and monitors and given.isdisjoint(("forceresswap", "autoorientation")):
+            mon = next(iter(monitors.values()))
+            if mon.width > mon.height:  # The game stops if the screen has no portrait mode.
+                add("sdvxlandscape")
+        if windowed:
+            add("w")
+            add("windowborder", "1")
+        if windowed and monitors:
             main_name = next(iter(monitors))
             mon = monitors[main_name]
             w, h, x, y = mon.width, mon.height, mon.x, mon.y
@@ -531,7 +550,8 @@ def prepare_prefix(wine: str, env: dict[str, str], prefix: Path, default_prefix:
 def emulate_display_modes(wine: str, env: dict[str, str], prefix: Path, game_dir: Path, log) -> None:
     """Let Wine scale a fullscreen game instead of changing the monitor's resolution.
 
-    Xwayland can reject the change, which kills the game before its window appears.
+    Xwayland can reject the change, which kills the game before its window appears. It can also
+    keep the desktop's resolution, and then clicks on the subscreen overlay land in the wrong place.
     """
     with contextlib.suppress(OSError):
         if '"EmulateModeset"' in (prefix / "user.reg").read_text(errors="replace"):
@@ -1170,7 +1190,8 @@ def run(opts: dict, spice_args: list[str]) -> int:
         prepare_prefix(wine, boot_env, prefix, default_prefix,
                        info.profile or (info.model if info.model in game.GAMES else None),
                        game_dir, opts.get("controller-mode"), log)
-        if not info.profile and "cfg" not in info.options:  # Games with a profile always run in a window.
+        windowed = runs_windowed(opts, info)
+        if not windowed and "cfg" not in info.options:
             emulate_display_modes(wine, boot_env, prefix, game_dir, log)
 
         # Collect Linux-only DLL overlays strictly inside prefix/runtime (never touch game_dir).
@@ -1201,7 +1222,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
                 prefix_dlls[name.removesuffix(".dll")] = stubs[name]
         linked = _link_prefix_dlls(prefix, prefix_dlls, log, arch)
 
-        windowed = bool(info.profile) and "cfg" not in info.options
+        tuned = bool(info.profile) and "cfg" not in info.options
         host_rotated = False
         if "cfg" not in info.options:
             orient = display.requested_orientation(info.options)
@@ -1223,7 +1244,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             monitors = display.list_monitors() or monitors
 
         gpu_profile = resolve_gpu_profile(opts, state_dir)
-        if windowed and gpu_profile in ("standard", "peak"):
+        if tuned and gpu_profile in ("standard", "peak"):
             try:
                 stack.enter_context(amdgpu.hold_pstate(gpu_profile, log))
             except (OSError, AttributeError, RuntimeError) as err:
@@ -1235,7 +1256,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
         asio_ring_path: str | None = None
         use_wasapi_shared = False
 
-        if windowed and audio.use_bridge(audio_mode, info.options):
+        if tuned and audio.use_bridge(audio_mode, info.options):
             if audio_mode == "wineasio":
                 asio_driver = "WineASIO"
             else:
@@ -1288,13 +1309,15 @@ def run(opts: dict, spice_args: list[str]) -> int:
             opts, prefix, log_dir, runtime, info,
             linked_dlls=linked,
             software_recorder=software_recorder,
-            synced_refresh=synced_refresh,
+            # Vsync runs slow while Wine scales a full screen game (58 FPS instead of 60 or 120).
+            synced_refresh=synced_refresh and windowed,
             refresh_hz=refresh_hz,
             host_rotated=host_rotated,
             asio_ring_path=asio_ring_path,
         )
         final_args = build_spice_args(
             spice_args, info, monitors,
+            windowed=windowed,
             panel=opts.get("panel"),
             asio_driver=asio_driver,
             use_wasapi_shared=use_wasapi_shared,

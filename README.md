@@ -102,9 +102,10 @@ Any standard spice2x flags like `-scard`, `-url`, `-p`, `-ea`, `-iidxtdj` and `-
 - `--audio-preset low|balanced|safe` — Choose PipeWire/ASIO buffer presets (`32f`, `64f`, `128f`).
 - `--gpu-profile standard|peak|auto` — Hold stable AMDGPU clocks during play.
 - `--software-recorder` — Enable the standalone x264/FFmpeg software NVENC shim for IIDX recording on non-NVIDIA GPUs.
+- `--window-mode auto|windowed|fullscreen` — Run the game in a borderless window that fills the screen, or in full screen. Automatic picks a window for SDVX, IIDX, pop'n, DDR and DANCERUSH, and full screen for the rest. In full screen, most games minimize when you switch away with Alt+Tab, and may do it again when you switch back. Click the game in your taskbar to return to it.
 - `--main-refresh auto|60|120` — The refresh rate your game expects. Automatic uses 120 Hz for recent SDVX and pop'n and for IIDX in TDJ mode, 60 Hz for DDR, NOSTALGIA and other IIDX setups, and leaves other games alone. Choose `60` if you use a 60 Hz patch.
 - `--sub-refresh keep|60|120` — Set the subscreen monitor's refresh rate during play.
-- **Subscreen on one monitor:** IIDX in TDJ mode and recent pop'n show the subscreen as an overlay inside the game. Open or close it with spice2x's **Toggle Sub Screen** key, Page Up by default. To get a separate window instead, set its size or position in spicecfg. SDVX puts its subscreen beside the game.
+- **Subscreen on one monitor:** IIDX in TDJ mode and recent pop'n show the subscreen as an overlay inside the game. Open or close it with spice2x's **Toggle Sub Screen** key, Page Up by default. To get a separate window instead, set its size or position in spicecfg. SDVX puts its subscreen beside the game, or in the same overlay in full screen.
 - `--keep-refresh` — Leave your monitors at their desktop refresh rate and only limit the game's frame rate.
 - `--audio auto|pipewire|wineasio|wasapi` — Override the audio backend (default `auto` uses the built-in PipeWire ASIO bridge).
 - `--wine-effects` / `--wine-keysounds` — Fall back to Wine's built-in `dsdmo.dll` or WMA decoder.

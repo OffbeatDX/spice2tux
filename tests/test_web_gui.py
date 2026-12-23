@@ -428,7 +428,7 @@ class ServerTests(IsolatedLibrary):
         common, rest = settings.split('<details id="advanced-settings">')
         advanced, actions = rest.split("</details>")
         self.assertCountEqual(re.findall(r'name="(\w+)"', common), [
-            "name", "controller_mode", "audio_preset", "panel", "main_refresh", "sub_refresh",
+            "name", "controller_mode", "audio_preset", "panel", "window_mode", "main_refresh", "sub_refresh",
         ])
         self.assertCountEqual(re.findall(r'name="(\w+)"', advanced), [
             "audio", "gpu_profile", "keep_refresh", "software_recorder", "guest", "fps",
@@ -658,7 +658,7 @@ class ServerTests(IsolatedLibrary):
         settings = {
             "name": 'Cabinet <one> "A"', "audio": "wineasio", "audio_preset": "balanced",
             "controller_mode": "raw", "panel": "HDMI-1", "gpu_profile": "standard",
-            "main_refresh": "60", "sub_refresh": "120",
+            "main_refresh": "60", "sub_refresh": "120", "window_mode": "fullscreen",
             "keep_refresh": True, "fps": True, "guest": True, "wine_effects": True,
             "wine_keysounds": True, "software_recorder": True,
             "extra_spice_args": """-scard   -k 'Driver file.dll' -windowpos -1920,0""",
@@ -681,7 +681,7 @@ class ServerTests(IsolatedLibrary):
         original = self.post_game("config", config={"fps": True, "extra_spice_args": ["-scard"]})
         for invalid in (
             None, [], {"unexpected": True}, {"audio": "invalid"}, {"audio_preset": "fast"},
-            {"controller_mode": 1}, {"gpu_profile": []}, {"main_refresh": "75"}, {"sub_refresh": "auto"}, {"guest": 1}, {"panel": "DP-\0"},
+            {"controller_mode": 1}, {"gpu_profile": []}, {"main_refresh": "75"}, {"window_mode": "full"}, {"sub_refresh": "auto"}, {"guest": 1}, {"panel": "DP-\0"},
             {"extra_spice_args": ["-k", 7]}, {"extra_spice_args": "'unclosed"},
             {"extra_spice_args": ["\0"]}, {"wine": "/bin/false"}, {"exe": "../file.exe"}, {"wine_prefix": "/tmp"},
         ):
