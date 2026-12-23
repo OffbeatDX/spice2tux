@@ -205,11 +205,9 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
     prefix = _prefix(state_dir, saved)
     if info is None:
         info = game.resolve_game(folder, prefix, saved.extra_spice_args)
-    title = game.GAMES.get(entry.model)
     detected = game.detect_game_data(folder)
     return {
         **asdict(entry), "config": asdict(saved),
-        "title": title.display_name if title else entry.model,
         "has_spice_exe": (folder / (saved.exe or game.default_exe(folder))).is_file(),
         "has_game_data": detected is not None,
         "detected_title": detected.title if detected else "",
@@ -293,11 +291,10 @@ def _register(folder: Path, changes: dict | None = None, *, refresh: bool = Fals
     name = "" if refresh else saved.name
     if changes is not None:
         if "name" in changes and not name:
-            title = game.GAMES.get(info.model)
-            name = title.display_name if title else folder.name
+            name = game.default_name(folder, info.model)
         config.save_game_config(state_dir, saved)
-    entries = config.register_game(folder, name, info.model, info.profile)
-    return _game_data(next(entry for entry in entries if entry.path == str(folder)), info)
+    config.register_game(folder, name, info.model, info.profile)
+    return _game_data(next(entry for entry in config.name_games() if entry.path == str(folder)), info)
 
 
 def _check(folder: Path) -> dict:
@@ -418,7 +415,7 @@ class LauncherState:
             return time.monotonic() - self.idle_since >= WINDOW_GRACE
 
     def state(self) -> dict:
-        entries = config.load_registry()
+        entries = config.name_games()
         if self.initial_game:
             entries.sort(key=lambda entry: entry.path != str(self.initial_game))
         monitors = [

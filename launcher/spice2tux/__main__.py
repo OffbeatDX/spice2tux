@@ -1009,7 +1009,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
         print(f"spice2tux {app_version()}")
         return 0
     if opts.get("list-games"):
-        entries = config.load_registry()
+        entries = config.name_games()
         if not entries:
             print("No saved games yet. Use --game DIR --add-game to add one.")
         for entry in entries:

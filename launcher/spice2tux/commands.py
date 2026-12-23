@@ -238,8 +238,7 @@ def save_settings(folder: Path, changes: dict[str, str]) -> None:
     for key, value in sizes.items():
         buffers[key].save(buffers[key].default if value in ("", "default") else value)
     if "name" in parsed:
-        title = game.GAMES.get(entry["model"])
-        name = saved.name or (title.display_name if title else folder.name)
+        name = saved.name or game.default_name(folder, entry["model"])
         config.register_game(folder, name, entry["model"], entry["profile"])
 
 
@@ -579,7 +578,7 @@ def list_games(args: list[str]) -> int:
     _switches(args)
     if args:
         raise ValueError("list doesn't take a game.")
-    entries = config.load_registry()
+    entries = config.name_games()
     if not entries:
         print("You haven't added any games yet. Run: spice2tux setup")
         return 0
