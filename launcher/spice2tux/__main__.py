@@ -4,6 +4,7 @@ import ctypes
 import fcntl
 import os
 from pathlib import Path
+import pwd
 import shutil
 import signal
 import subprocess as sp
@@ -24,7 +25,9 @@ Linux options:
   --save-config           Save options and spice2x arguments (continues with --check or --setup)
   --exe NAME              spice2x executable in game folder (default: spice64.exe, or spice.exe for 32-bit games)
   --runtime DIR           Linux runtime directory for DXVK/stubs/plugins
-  --wine EXE              Wine executable (default: $SPICE2X_WINE or auto-detect)
+  --wine WINE             Wine or Proton to use: a name from --list-wine, a path to its `wine`,
+                          or `auto` to undo a saved choice (default: $SPICE2X_WINE or `auto`)
+  --list-wine             List the Wine and Proton versions found on this computer and exit
   --wine-prefix DIR       Wine prefix (default: $WINEPREFIX or per-game prefix)
   --controller-mode MODE  Save WineBus `Map Controllers` (`raw` or `mapped`) in prefix
   --audio MODE            `auto` (PipeWire ASIO if built, else WASAPI), `pipewire`, `wineasio`, or `wasapi`
@@ -70,7 +73,7 @@ VALUE_FLAGS = {
     "--main-refresh", "--sub-refresh",
 }
 BOOL_FLAGS = {
-    "--save-config", "--list-games", "--add-game",
+    "--save-config", "--list-games", "--list-wine", "--add-game",
     "--refresh-120", "--keep-refresh", "--wine-effects", "--wine-keysounds",
     "--software-recorder", "--guest", "--fps", "--install-dxvk", "--install-directx",
     "--install-spice2x", "--install-nvidia-stubs",
@@ -438,6 +441,43 @@ def set_controller_mode(wine: str, env: dict[str, str], mode: str, game_dir: Pat
         sp.run([server, "-w"], env=env, stdout=log, stderr=sp.STDOUT, timeout=6, check=True)
 
 
+LAST_WINE = ".spice2tux-wine"
+
+
+def finish_previous_wine(wine: str, env: dict[str, str], prefix: Path, log) -> None:
+    """Let the last Wine version leave the prefix. A different one can't start while it's still there."""
+    try:
+        previous = (prefix / LAST_WINE).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        previous = ""
+    server = env.get("WINESERVER") or str(Path(wine).with_name("wineserver"))
+    if previous and previous != wine and os.access(server, os.X_OK):
+        print(f"Wine changed from {previous} to {wine}", file=log, flush=True)
+        try:
+            # Wine can idle for about 15 seconds after its last program closes.
+            sp.run([server, "-w"], env=env, stdout=log, stderr=sp.STDOUT, timeout=30)
+        except sp.TimeoutExpired:
+            raise RuntimeError("Another Windows program is still using this game’s Wine prefix with a different "
+                               "Wine version. Close it, then try again.") from None
+    prefix.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (prefix / LAST_WINE).write_text(wine, encoding="utf-8")
+
+
+def share_user_folder(prefix: Path, log) -> None:
+    """Proton always runs as "steamuser", so give it the same settings folder that other Wine versions use."""
+    users = prefix / "drive_c/users"
+    mine, proton = users / pwd.getpwuid(os.getuid()).pw_name, users / "steamuser"
+    if mine == proton or mine.is_symlink() or proton.is_symlink():
+        return
+    if not proton.exists():
+        mine.mkdir(parents=True, exist_ok=True)
+        proton.symlink_to(mine.name)
+    elif not mine.exists():
+        mine.symlink_to(proton.name)
+    else:
+        print(f"Proton and other Wine versions have separate settings in {users}", file=log, flush=True)
+
+
 def prepare_prefix(wine: str, env: dict[str, str], prefix: Path, default_prefix: Path,
                    profile: str | None, game_dir: Path, controller_mode: str | None, log) -> None:
     if (prefix / "user.reg").is_file():
@@ -598,7 +638,12 @@ def inspect_setup(
                    action="install-spice2x" if can_change else None, action_label="Change version")
 
     wine_exe = shutil.which(wine)
-    if not wine_exe:
+    if not wine_exe and opts.get("wine"):
+        errors.append(f"Cannot find {wine}. Choose another with --wine NAME, or --wine auto. "
+                      "See --list-wine." + hint("wine"))
+        checks.add("wine", "Wine", "blocking",
+                   "The Wine version chosen for this game is missing. Choose another in Advanced & Troubleshooting.")
+    elif not wine_exe:
         errors.append(f"Cannot find {wine}. Install 64-bit Wine 10.1+ or pass --wine PATH." + hint("wine"))
         checks.add("wine", "Wine", "blocking", "Install 64-bit Wine 10.1 or later to run Windows games.", package="wine")
     else:
@@ -905,6 +950,16 @@ def run(opts: dict, spice_args: list[str]) -> int:
         for entry in entries:
             print(f"{entry.name}\t{entry.path}")
         return 0
+    if opts.get("list-wine"):
+        runtime = Path(opts["runtime"]).expanduser().resolve() if opts.get("runtime") else config.runtime_dir()
+        runners = [r for r in runtime_setup.discover_wine_runners(runtime) if r.runs]
+        if not runners:
+            print("No Wine or Proton found. Install 64-bit Wine 10.1 or later.")
+        automatic, _ = runtime_setup.pick_wine(runners)
+        for r in runners:
+            mark = "\t(automatic)" if str(r.path) == automatic else ""
+            print(f"{r.name}\t{r.version_text}\t{r.source}\t{r.path}{mark}")
+        return 0
     if opts.get("fix-card-reader"):
         ok, message = diagnostics.apply_card_reader_fix(pcsc.inspect())
         print(message)
@@ -971,6 +1026,10 @@ def run(opts: dict, spice_args: list[str]) -> int:
         if any(p.resolve().is_relative_to(game_dir) for p in (config.data_root(), state_dir)):
             raise RuntimeError("Set XDG_DATA_HOME outside the game directory")
     runtime = Path(opts["runtime"]).expanduser().resolve() if opts.get("runtime") else config.runtime_dir()
+    if opts.get("wine"):
+        opts["wine"] = "" if opts["wine"] == "auto" else runtime_setup.resolve_wine_name(opts["wine"], runtime)
+        if opts.get("save-config") and opts["wine"] and "/" not in opts["wine"] and not shutil.which(opts["wine"]):
+            raise RuntimeError(f"Cannot find {opts['wine']}. See --list-wine for the versions on this computer.")
     log_dir = state_dir / "logs"
     prefix, prefix_source = choose_prefix(opts, state_dir)
     default_prefix = (state_dir / "prefix").resolve()
@@ -1038,7 +1097,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
         raise RuntimeError(f"Missing {exe_name} in {game_dir}")
     resolved_wine = shutil.which(wine)
     if not resolved_wine:
-        raise RuntimeError(f"Cannot find Wine executable: {wine}")
+        raise RuntimeError(f"Cannot find Wine executable: {wine}. See --list-wine.")
     wine = os.path.abspath(resolved_wine)
 
     state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -1060,6 +1119,8 @@ def run(opts: dict, spice_args: list[str]) -> int:
         boot_env["WINEPREFIX"] = str(prefix)
         boot_env.setdefault("WINEDEBUG", "-all")
         boot_env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d;mscoree,mshtml="
+        finish_previous_wine(wine, boot_env, prefix, log)
+        share_user_folder(prefix, log)
         prepare_prefix(wine, boot_env, prefix, default_prefix,
                        info.profile or (info.model if info.model in game.GAMES else None),
                        game_dir, opts.get("controller-mode"), log)

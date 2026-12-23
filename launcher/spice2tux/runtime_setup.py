@@ -1,4 +1,5 @@
 """Discover local Wine/DXVK installations and install spice2x and Linux runtime components."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, suppress
 import hashlib
 import io
@@ -20,7 +21,8 @@ import zlib
 from . import config, directx, game
 
 _MIB = 1024 * 1024
-_WINEHQ_ROOT = Path("/opt")
+_OPT_ROOT = Path("/opt")
+_COMPAT_ROOTS = (Path("/usr/share/steam/compatibilitytools.d"), Path("/usr/local/share/steam/compatibilitytools.d"))
 _DXVK_API = "https://api.github.com/repos/doitsujin/dxvk/releases/latest"
 _DXVK_DLLS = ("d3d9.dll", "d3d11.dll", "dxgi.dll")
 _SPICE2X_API = "https://api.github.com/repos/spice2x/spice2x.github.io/releases?per_page=30"
@@ -45,6 +47,18 @@ class WineRunner(NamedTuple):
     version_text: str
     version: tuple[int, int] | None
     source: str
+
+    @property
+    def name(self) -> str:
+        """What the player calls it, such as GE-Proton10-4."""
+        if self.source == "system PATH":
+            return "System Wine"
+        build = self.path.parent.parent
+        return (build.parent if build.name in ("files", "dist") else build).name
+
+    @property
+    def runs(self) -> bool:
+        return bool(self.version_text)
 
 
 def wine_version(wine: str) -> str:
@@ -87,14 +101,29 @@ def _wine_candidates(runtime: Path, home: Path, path_env: str | None):
     system = shutil.which("wine", path=path_env)
     if system:
         yield Path(system).absolute(), "system PATH"
-    for path in sorted(_WINEHQ_ROOT.glob("wine-*/bin/wine")):
-        yield path, "WineHQ"
+    for path in sorted(_OPT_ROOT.glob("wine-*/bin/wine")):
+        winehq = path.parent.parent.name in ("wine-stable", "wine-devel", "wine-staging")
+        yield path, "WineHQ" if winehq else str(_OPT_ROOT)
     for files, source in _proton_dirs(home):
         yield files / "bin/wine", source
-    for path in sorted(home.glob(".local/share/lutris/runners/wine/*/bin/wine")):
-        yield path, "Lutris"
-    for path in sorted(home.glob(".config/heroic/tools/wine/*/bin/wine")):
-        yield path, "Heroic"
+    extra = [Path(p) for p in os.environ.get("STEAM_EXTRA_COMPAT_TOOLS_PATHS", "").split(":") if p.startswith("/")]
+    for root in (*_COMPAT_ROOTS, *extra):
+        for path in sorted(root.glob("*/files/bin/wine")):
+            yield path, "Steam compatibility tool"
+    flatpak = home / ".var/app"
+    for source, roots, patterns in (
+        ("Lutris", (home / ".local/share/lutris/runners", flatpak / "net.lutris.Lutris/data/lutris/runners"),
+         ("wine/*/bin/wine", "proton/*/files/bin/wine")),
+        ("Heroic", (home / ".config/heroic/tools", flatpak / "com.heroicgameslauncher.hgl/config/heroic/tools"),
+         ("wine/*/bin/wine", "proton/*/files/bin/wine")),
+        ("Bottles", (home / ".local/share/bottles/runners",
+                     flatpak / "com.usebottles.bottles/data/bottles/runners"),
+         ("*/bin/wine", "*/files/bin/wine")),
+    ):
+        for root in roots:
+            for pattern in patterns:
+                for path in sorted(root.glob(pattern)):
+                    yield path, source
 
 
 def discover_wine_runners(runtime: Path, *, home: Path | None = None,
@@ -108,17 +137,30 @@ def discover_wine_runners(runtime: Path, *, home: Path | None = None,
         if resolved not in candidates or source == "system PATH":
             candidates[resolved] = path, source
 
-    runners = []
-    for path, source in candidates.values():
-        version = wine_version(str(path))
-        runners.append(WineRunner(path, version, parse_wine_version(version), source))
-    return runners
+    with ThreadPoolExecutor(8) as pool:
+        versions = pool.map(wine_version, [str(path) for path, _ in candidates.values()])
+        return [WineRunner(path, version, parse_wine_version(version), source)
+                for (path, source), version in zip(candidates.values(), versions)]
+
+
+def resolve_wine_name(choice: str, runtime: Path) -> str:
+    """Turn a name from --list-wine into its path. Leave paths and commands on PATH alone."""
+    if "/" in choice or choice.startswith("~") or shutil.which(choice):
+        return choice
+    for runner in discover_wine_runners(runtime):
+        if runner.name.casefold() == choice.casefold():
+            return str(runner.path)
+    return choice
 
 
 def select_wine(explicit: str | None, runtime: Path, *, home: Path | None = None) -> tuple[str, str]:
     if explicit:
         return os.path.expanduser(explicit), "explicit"
-    runners = discover_wine_runners(runtime, home=home)
+    return pick_wine(discover_wine_runners(runtime, home=home))
+
+
+def pick_wine(runners: list[WineRunner]) -> tuple[str, str]:
+    """The automatic choice: system Wine if it's new enough, else the newest one."""
     modern = [r for r in runners if r.version and r.version >= (10, 1)]
     if modern:
         best = max(modern, key=lambda r: (r.source == "system PATH", r.version))

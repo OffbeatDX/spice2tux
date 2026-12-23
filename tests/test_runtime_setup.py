@@ -1,4 +1,5 @@
 """Offline tests for local runtime discovery, downloads and CLI wiring."""
+from contextlib import redirect_stdout
 import hashlib
 import io
 import json
@@ -14,7 +15,7 @@ from unittest import mock
 import zipfile
 
 from spice2tux import __main__ as cli
-from spice2tux import directx, game, runtime_setup as setup
+from spice2tux import config, directx, game, runtime_setup as setup
 
 
 def pe(machine=0x8664):
@@ -263,11 +264,18 @@ class WineTests(RuntimeTest):
             self.runtime / "wine/custom/bin/wine": "spice2tux runtime",
             self.home / "bin/wine": "system PATH",
             opt / "wine-devel/bin/wine": "WineHQ",
+            opt / "wine-cachyos/bin/wine": str(opt),
             self.steam / "steamapps/common/Proton 10/files/bin/wine": "Steam Proton",
             library / "steamapps/common/Proton 9/dist/bin/wine": "Steam Proton",
             self.home / ".steam/steam/compatibilitytools.d/GE/files/bin/wine": "Steam compatibility tool",
+            self.home / "system/proton-slr/files/bin/wine": "Steam compatibility tool",
+            self.home / "extra/Nix GE/files/bin/wine": "Steam compatibility tool",
             self.lutris / "runners/wine/ge/bin/wine": "Lutris",
+            self.home / ".var/app/net.lutris.Lutris/data/lutris/runners/wine/ge/bin/wine": "Lutris",
             self.home / ".config/heroic/tools/wine/latest/bin/wine": "Heroic",
+            self.home / ".config/heroic/tools/proton/GE-Proton/files/bin/wine": "Heroic",
+            self.home / ".local/share/bottles/runners/soda/bin/wine": "Bottles",
+            self.home / ".var/app/com.usebottles.bottles/data/bottles/runners/caffe/bin/wine": "Bottles",
         }
         for path in expected:
             write(path).chmod(0o700)
@@ -283,11 +291,18 @@ class WineTests(RuntimeTest):
                 raise sp.TimeoutExpired(cmd, 3)
             return sp.CompletedProcess(cmd, 0, "wine-10.15 (Staging)\n")
 
-        with mock.patch.object(setup, "_WINEHQ_ROOT", opt), mock.patch("subprocess.run", side_effect=probe) as run:
+        with (mock.patch.object(setup, "_OPT_ROOT", opt),
+              mock.patch.object(setup, "_COMPAT_ROOTS", (self.home / "system",)),
+              mock.patch.dict(os.environ, {"STEAM_EXTRA_COMPAT_TOOLS_PATHS": f"{self.home / 'extra'}:relative:"}),
+              mock.patch("subprocess.run", side_effect=probe) as run):
             runners = setup.discover_wine_runners(self.runtime, home=self.home, path_env=str(self.home / "bin"))
         self.assertEqual(run.call_count, len(expected))
         self.assertEqual({r.path: r.source for r in runners}, expected)
         self.assertIsNone(runners[0].version)
+        self.assertEqual([r for r in runners if not r.runs], runners[:1])
+        names = [r.name for r in runners]
+        for name in ("System Wine", "wine-cachyos", "Proton 10", "Proton 9", "GE", "proton-slr", "Nix GE", "soda"):
+            self.assertIn(name, names)
         self.assertEqual(runners[1].version, (10, 15))
         self.assertEqual(runners[1].version_text, "wine-10.15 (Staging)")
 
@@ -309,6 +324,86 @@ class WineTests(RuntimeTest):
                 self.assertEqual(setup.select_wine(None, self.runtime), ("wine", "system PATH"))
             discover.return_value = [runner("legacy", (8, 0), "Heroic")]
             self.assertEqual(setup.select_wine(None, self.runtime), (str(self.home / "legacy"), "Heroic"))
+
+    def test_wine_names(self):
+        path = self.home / "GE-Proton10-4/files/bin/wine"
+        with (mock.patch.object(setup, "discover_wine_runners",
+                                return_value=[setup.WineRunner(path, "wine-10.0", (10, 0), "Heroic")]) as discover,
+              mock.patch("shutil.which", side_effect=lambda exe: exe if exe == "wine64" else None)):
+            self.assertEqual(setup.resolve_wine_name("ge-proton10-4", self.runtime), str(path))
+            self.assertEqual(setup.resolve_wine_name("GE-Proton9", self.runtime), "GE-Proton9")
+            discover.reset_mock()
+            for choice in ("wine64", "/opt/wine", "~/wine", "./wine"):
+                self.assertEqual(setup.resolve_wine_name(choice, self.runtime), choice)
+            discover.assert_not_called()
+
+    def test_list_and_save_wine_on_the_command_line(self):
+        path = self.home / "GE-Proton10-4/files/bin/wine"
+        runners = [setup.WineRunner(path, "wine-10.4", (10, 4), "Heroic"),
+                   setup.WineRunner(self.home / "broken/bin/wine", "", None, "Lutris")]
+
+        def run(*args):
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(cli.run(*cli.parse_cli(["--runtime", str(self.runtime), *args])), 0)
+            return output.getvalue()
+
+        def saved():
+            return config.load_game_config(config.game_state_dir(self.game)).wine
+
+        with (mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_DATA_HOME": str(self.home / "data")}, clear=True),
+              mock.patch.object(setup, "discover_wine_runners", return_value=runners)):
+            self.assertEqual(run("--list-wine"), f"GE-Proton10-4\twine-10.4\tHeroic\t{path}\t(automatic)\n")
+            save = ("--game", str(self.game), "--save-config", "--wine")
+            run(*save, "GE-Proton10-4")
+            self.assertEqual(saved(), str(path))
+            with self.assertRaisesRegex(RuntimeError, "--list-wine"):
+                run(*save, "GE-Protno10-4")
+            self.assertEqual(saved(), str(path))
+            run(*save, "auto")
+            self.assertEqual(saved(), "")
+
+    def test_switching_wine_waits_for_the_old_one(self):
+        prefix = self.home / "prefix"
+        first, second = (str(write(self.home / name / "bin/wine")) for name in ("a", "b"))
+        for wine in (first, second):
+            write(Path(wine).with_name("wineserver")).chmod(0o700)
+
+        def finish(wine):
+            cli.finish_previous_wine(wine, {}, prefix, io.StringIO())
+
+        with mock.patch.object(sp, "run") as run:
+            finish(first)
+            finish(first)
+            run.assert_not_called()
+            finish(second)
+            self.assertEqual(run.call_args.args[0], [str(Path(second).with_name("wineserver")), "-w"])
+            run.side_effect = sp.TimeoutExpired("wineserver", 30)
+            for _ in range(2):  # A failed switch isn't remembered as done.
+                with self.assertRaisesRegex(RuntimeError, "different Wine version"):
+                    finish(first)
+
+    def test_proton_shares_the_settings_folder(self):
+        log = io.StringIO()
+        with mock.patch.object(cli.pwd, "getpwuid") as user:
+            user.return_value.pw_name = "me"
+            for made_by, other in (("me", "steamuser"), ("steamuser", "me")):
+                with self.subTest(made_by=made_by):
+                    prefix = self.home / made_by
+                    users = prefix / "drive_c/users"
+                    write(users / made_by / "settings", b"keys")
+                    for _ in range(2):
+                        cli.share_user_folder(prefix, log)
+                    self.assertEqual((users / other / "settings").read_bytes(), b"keys")
+                    self.assertFalse((users / made_by).is_symlink())
+            cli.share_user_folder(self.home / "new", log)
+            self.assertTrue((self.home / "new/drive_c/users/steamuser").samefile(self.home / "new/drive_c/users/me"))
+            self.assertEqual(log.getvalue(), "")
+            both = self.home / "both/drive_c/users"
+            for name in ("me", "steamuser"):
+                write(both / name / "settings", name.encode())
+            cli.share_user_folder(self.home / "both", log)
+            self.assertEqual((both / "steamuser/settings").read_bytes(), b"steamuser")
+            self.assertIn("separate settings", log.getvalue())
 
     def test_explicit_wine_skips_discovery(self):
         with mock.patch.object(setup, "discover_wine_runners") as discover:

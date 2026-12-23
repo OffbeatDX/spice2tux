@@ -61,6 +61,7 @@ def capabilities() -> dict:
         "can_install_directx": runtime_setup is not None,
         "can_fix_card_reader": diagnostics is not None,
         "can_diagnostics": diagnostics is not None,
+        "can_choose_wine": runtime_setup is not None,
         "can_shortcuts": shortcuts is not None,
     }
 
@@ -120,10 +121,37 @@ def _list_folders(folder: Path) -> dict:
     return {**describe(folder), "parent": str(folder.parent), "dirs": dirs}
 
 
+def _wine_paths() -> list[str]:
+    if runtime_setup is None:
+        return []
+    return [str(r.path) for r in runtime_setup.discover_wine_runners(config.runtime_dir()) if r.runs]
+
+
+def _wine_versions(folder: Path) -> dict:
+    """The Wine versions a game can use, including one saved with --wine that a scan doesn't find."""
+    if runtime_setup is None:
+        raise RequestError(501, "This version of Spice2Tux can’t look for Wine versions.")
+    _require_registered_game(folder, status=404)
+    runners = [r for r in runtime_setup.discover_wine_runners(config.runtime_dir()) if r.runs]
+    versions = [{"path": str(r.path), "name": r.name, "version": r.version_text.removeprefix("wine-"),
+                 "source": r.source, "missing": False} for r in runners]
+    labels = {v["path"]: v for v in versions}
+    saved = config.load_game_config(config.game_state_dir(folder)).wine
+    if saved and saved not in labels:
+        found = shutil.which(os.path.expanduser(saved))
+        version = runtime_setup.wine_version(found) if found else ""
+        versions.append({"path": saved, "name": saved, "version": version.removeprefix("wine-"),
+                         "source": "", "missing": not found})
+    automatic = os.getenv("SPICE2X_WINE") or runtime_setup.pick_wine(runners)[0]
+    return {"versions": versions, "automatic": labels.get(automatic, {"name": automatic, "version": ""})}
+
+
 def _edit_config(saved: config.GameConfig, changes: dict) -> None:
     for key, value in changes.items():
         # Preserve CLI overrides without exposing a way to choose a host executable over HTTP.
-        if key not in vars(saved) or (key in ("wine", "exe") and value != getattr(saved, key)):
+        # The launcher may only pick a Wine version that it found itself.
+        if (key not in vars(saved) or key == "exe" and value != saved.exe
+                or key == "wine" and value not in ("", saved.wine) and value not in _wine_paths()):
             raise ValueError(f"You can’t change {key} in the launcher.")
         if key == "extra_spice_args":
             if isinstance(value, str):
@@ -597,6 +625,8 @@ class LauncherHandler(BaseHTTPRequestHandler):
             return self.server.state.info(_path(path))
         if self.route == "/api/games/fingerprint":
             return {"fingerprint": _fingerprint(_path(path))}
+        if self.route == "/api/wine/versions":
+            return _wine_versions(_path(path))
         if self.route == "/api/spice2x/versions":
             return _spice2x_versions()
         raise RequestError(404, "Unknown endpoint.")
