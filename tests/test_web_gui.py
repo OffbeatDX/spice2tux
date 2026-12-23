@@ -98,6 +98,21 @@ class GameDataTests(IsolatedLibrary):
             (self.game / "user.reg").touch()
             self.assertFalse(web_gui._game_data(entry)["has_prefix"])
 
+    def test_own_proton_prefix_has_its_settings_before_the_first_launch(self):
+        entry = config.GameEntry(self.path, "Cabinet")
+        prefix = self.root / "pfx"
+        xml = prefix / "drive_c/users/steamuser/AppData/Roaming/spicetools.xml"
+        xml.parent.mkdir(parents=True)
+        xml.write_text("<games/>")
+        (prefix / "user.reg").touch()
+        config.save_game_config(self.state, config.GameConfig(wine_prefix=str(prefix)))
+        data = web_gui._game_data(entry)
+        self.assertTrue(data["has_prefix"])
+        self.assertTrue(data["has_spicecfg"])
+        cli.share_user_folder(prefix, io.StringIO())
+        self.assertNotEqual(game.spicecfg_path(self.game, prefix, None), xml)
+        self.assertTrue(web_gui._game_data(entry)["has_spicecfg"])
+
 
 class ServerTests(IsolatedLibrary):
     def setUp(self):
@@ -652,7 +667,7 @@ class ServerTests(IsolatedLibrary):
         self.assertEqual(updated["title"], "SOUND VOLTEX")
         settings["extra_spice_args"] = ["-scard", "-k", "Driver file.dll", "-windowpos", "-1920,0"]
         self.assertEqual(shlex.split(updated["flags"]), settings["extra_spice_args"])
-        self.assertEqual(updated["config"], settings | {"wine": "/opt/Wine runner", "exe": ""})
+        self.assertEqual(updated["config"], settings | {"wine": "/opt/Wine runner", "wine_prefix": "", "exe": ""})
         self.assertEqual(json.loads((self.state / "config.json").read_text()), updated["config"])
         self.assertEqual(config.load_registry()[0].name, settings["name"])
         self.assertEqual(self.request("/api/state")["games"], [updated])
@@ -668,7 +683,7 @@ class ServerTests(IsolatedLibrary):
             None, [], {"unexpected": True}, {"audio": "invalid"}, {"audio_preset": "fast"},
             {"controller_mode": 1}, {"gpu_profile": []}, {"main_refresh": "75"}, {"sub_refresh": "auto"}, {"guest": 1}, {"panel": "DP-\0"},
             {"extra_spice_args": ["-k", 7]}, {"extra_spice_args": "'unclosed"},
-            {"extra_spice_args": ["\0"]}, {"wine": "/bin/false"}, {"exe": "../file.exe"},
+            {"extra_spice_args": ["\0"]}, {"wine": "/bin/false"}, {"exe": "../file.exe"}, {"wine_prefix": "/tmp"},
         ):
             with self.subTest(invalid=invalid):
                 response = self.post_game("config", status=400, config=invalid)
@@ -676,6 +691,25 @@ class ServerTests(IsolatedLibrary):
                     self.assertIn("Extra spice2x flags", response["error"])
                     self.assertIn("quotes", response["error"])
         self.assertEqual(self.request("/api/state")["games"], [original])
+
+    def test_saved_prefix_is_used_and_cannot_be_changed_here(self):
+        prefix = self.root / "own"
+        (prefix / "drive_c").mkdir(parents=True)
+        self.post_game("add")
+        config.save_game_config(self.state, config.GameConfig(wine_prefix=str(prefix)))
+        route = "/api/games/fingerprint?" + urlencode({"path": self.path})
+        before = self.request(route)
+        (prefix / "user.reg").touch()
+        self.assertNotEqual(self.request(route), before)
+        updated = self.post_game("config", config={"fps": True, "wine_prefix": str(prefix)})
+        self.assertTrue(updated["has_prefix"])
+        self.assertEqual(updated["config"]["wine_prefix"], str(prefix))
+        for value in ("", str(self.root)):
+            self.post_game("config", status=400, config={"wine_prefix": value})
+        config.save_game_config(self.state, config.GameConfig(wine_prefix=self.path))
+        with mock.patch.object(sp, "Popen") as popen:
+            self.post_game("launch", status=400)
+            popen.assert_not_called()
 
     def test_wine_choice_is_limited_to_found_versions(self):
         route = "/api/wine/versions?" + urlencode({"path": self.path})

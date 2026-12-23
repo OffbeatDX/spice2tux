@@ -146,11 +146,15 @@ def _wine_versions(folder: Path) -> dict:
     return {"versions": versions, "automatic": labels.get(automatic, {"name": automatic, "version": ""})}
 
 
+def _prefix(state_dir: Path, saved: config.GameConfig) -> Path:
+    return cli.choose_prefix({"wine-prefix": saved.wine_prefix}, state_dir)[0]
+
+
 def _edit_config(saved: config.GameConfig, changes: dict) -> None:
     for key, value in changes.items():
-        # Preserve CLI overrides without exposing a way to choose a host executable over HTTP.
+        # Preserve CLI overrides without exposing a way to choose a host executable or folder over HTTP.
         # The launcher may only pick a Wine version that it found itself.
-        if (key not in vars(saved) or key == "exe" and value != saved.exe
+        if (key not in vars(saved) or key in ("exe", "wine_prefix") and value != getattr(saved, key)
                 or key == "wine" and value not in ("", saved.wine) and value not in _wine_paths()):
             raise ValueError(f"You can’t change {key} in the launcher.")
         if key == "extra_spice_args":
@@ -198,7 +202,7 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
     folder = Path(entry.path)
     state_dir = config.game_state_dir(folder)
     saved = config.load_game_config(state_dir)
-    prefix, _ = cli.choose_prefix({}, state_dir)
+    prefix = _prefix(state_dir, saved)
     if info is None:
         info = game.resolve_game(folder, prefix, saved.extra_spice_args)
     title = game.GAMES.get(entry.model)
@@ -236,20 +240,21 @@ def _file_version(path: Path) -> tuple[int, ...] | None:
 
 
 @lru_cache(maxsize=32)
-def _watch_targets(folder: Path, state_dir: Path, _registry_version, _config_version) -> tuple[str, str | None]:
+def _watch_targets(folder: Path, state_dir: Path, _registry_version,
+                   _config_version) -> tuple[config.GameConfig, str | None]:
     # Resolve membership and overrides only when the launcher's JSON files change.
     # Atomic replacement changes the inode even if two writes have the same timestamp.
     _require_registered_game(folder, status=404)
     saved = config.load_game_config(state_dir)
-    return saved.exe, game.parse_spice_args(saved.extra_spice_args).get("cfgpath")
+    return saved, game.parse_spice_args(saved.extra_spice_args).get("cfgpath")
 
 
 def _fingerprint(folder: Path) -> str:
     """Sample setup metadata without reading game files or running setup probes."""
     state_dir = config.game_state_dir(folder)
-    exe, cfgpath = _watch_targets(folder, state_dir, _file_version(config.data_root() / "games.json"),
-                                  _file_version(state_dir / "config.json"))
-    prefix, _ = cli.choose_prefix({}, state_dir)
+    saved, cfgpath = _watch_targets(folder, state_dir, _file_version(config.data_root() / "games.json"),
+                                    _file_version(state_dir / "config.json"))
+    prefix = _prefix(state_dir, saved)
     runtime = config.runtime_dir()
     directories = (folder, folder / "modules", folder / "prop", runtime / "directx", runtime / "stubs64")
     files = [
@@ -257,8 +262,8 @@ def _fingerprint(folder: Path) -> str:
         prefix / "user.reg", game.spicecfg_path(folder, prefix, cfgpath),
         runtime / "dxvk/d3d9.dll", runtime / "dxvk/d3d11.dll",
     ]
-    if exe:
-        files.append(folder / exe)
+    if saved.exe:
+        files.append(folder / saved.exe)
 
     def stamp(path: Path, *, directory: bool = False) -> int | tuple[int, int] | None:
         try:
@@ -282,7 +287,7 @@ def _register(folder: Path, changes: dict | None = None, *, refresh: bool = Fals
     saved = config.load_game_config(state_dir)
     if changes is not None:
         _edit_config(saved, changes)
-    prefix, _ = cli.choose_prefix({}, state_dir)
+    prefix = _prefix(state_dir, saved)
     info = game.resolve_game(folder, prefix, saved.extra_spice_args)
     # On refresh, register_game preserves the library label and skips unchanged entries.
     name = "" if refresh else saved.name
@@ -433,7 +438,8 @@ class LauncherState:
             code = proc.poll() if proc else None
         result = {"log": _log_tail(folder), "running": proc is not None and code is None, "exit_code": code}
         if result["running"]:
-            prefix, _ = cli.choose_prefix({}, config.game_state_dir(folder))
+            state_dir = config.game_state_dir(folder)
+            prefix = _prefix(state_dir, config.load_game_config(state_dir))
             result["has_prefix"] = _state_file(prefix / "user.reg", folder, prefix)
         return result
 
@@ -447,7 +453,7 @@ class LauncherState:
         if not folder.is_dir():
             raise ValueError(f"Can’t find the game folder at {folder}.")
         state = config.game_state_dir(folder)
-        prefix, _ = cli.choose_prefix({}, state)
+        prefix = _prefix(state, config.load_game_config(state))
         _outside_games(config.data_root(), state, state / "logs/launcher.log", state / "launch.lock",
                        prefix, prefix / "drive_c/windows/system32", config.runtime_dir() / "directx",
                        game_dir=folder)
@@ -478,8 +484,9 @@ class LauncherState:
             proc = self.processes.get(folder)
             if proc is not None and proc.poll() is None:
                 raise RequestError(409, "Stop this game before installing spice2x.")
-            prefix, _ = cli.choose_prefix({}, state_dir)
-            info = game.resolve_game(folder, prefix, config.load_game_config(state_dir).extra_spice_args)
+            saved = config.load_game_config(state_dir)
+            prefix = _prefix(state_dir, saved)
+            info = game.resolve_game(folder, prefix, saved.extra_spice_args)
             stubs, _ = runtime_setup.find_nvidia_stubs(runtime)
             include_stubs = any(name not in stubs
                                 for name in runtime_setup.missing_nvidia_dlls(info, folder, prefix))
