@@ -162,10 +162,9 @@ class ShortcutTests(unittest.TestCase):
         base = f'Exec="{self.launcher}" --game "{self.game}"'
         for line in ("[Desktop Entry]", "Type=Application", "Name=Beat Mix (spice2x)",
                      base + " -- -w", "Icon=spice2tux", "Categories=Game;", "Terminal=false",
-                     "StartupNotify=true", "Actions=Configure;Setup;"):
+                     "StartupNotify=true", "Actions=Configure;"):
             self.assertIn(line, text.splitlines())
         self.assertIn(f"[Desktop Action Configure]\nName=Configure\n{base} -- -cfg\n", text)
-        self.assertIn(f"[Desktop Action Setup]\nName=Setup\n{base} --setup\n", text)
         copy = desktop / path.name
         self.assertEqual(copy.read_bytes(), path.read_bytes())
         self.assertEqual(copy.stat().st_mode & 0o777, 0o755)
@@ -327,15 +326,15 @@ class ShortcutTests(unittest.TestCase):
 
     def test_cli_writes_both_without_launch_and_forwards_spice_args(self):
         self.user.mkdir(parents=True)
-        args = ["--game", str(self.game), "--create-shortcut", "--add-to-steam", "--", "-w", "--setup"]
+        args = ["--game", str(self.game), "--create-shortcut", "--add-to-steam", "--", "-w", "--check"]
         with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
             self.assertEqual(cli.run(*cli.parse_cli(args)), 0)
         desktop, steam = map(Path, stdout.getvalue().splitlines())
         self.assertEqual(steam, self.vdf)
-        self.assertIn(f'--game "{self.game}" -- -w --setup\n', desktop.read_text())
+        self.assertIn(f'--game "{self.game}" -- -w --check\n', desktop.read_text())
         entry = shortcuts.parse_binary_vdf(steam.read_bytes())["shortcuts"]["0"]
         self.assertEqual(entry["AppName"], self.game.name)
-        self.assertEqual(shlex.split(entry["LaunchOptions"]), ["--game", str(self.game), "--", "-w", "--setup"])
+        self.assertEqual(shlex.split(entry["LaunchOptions"]), ["--game", str(self.game), "--", "-w", "--check"])
         self.assertEqual(list(self.game.iterdir()), [])
 
     def test_installer_respects_data_home_and_overrides(self):
@@ -351,7 +350,7 @@ class ShortcutTests(unittest.TestCase):
                 self.assertEqual(self.launcher.resolve(), install_root / "bin/spice2tux")
                 lines = (self.share / "applications/spice2tux.desktop").read_text().splitlines()
                 for line in ("[Desktop Entry]", "Type=Application", "Name=Spice2Tux",
-                             "Comment=Run spice2x arcade games on Linux", f'Exec="{self.launcher}" --setup',
+                             "Comment=Run spice2x arcade games on Linux", f'Exec="{self.launcher}"',
                              "Icon=spice2tux", "Categories=Game;Utility;", "Terminal=false"):
                     self.assertIn(line, lines)
                 icon = (self.share / "icons/hicolor/scalable/apps/spice2tux.svg").read_bytes()

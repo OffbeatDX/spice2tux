@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from . import amdgpu, audio, config, diagnostics, directx, display, game, gui, pcsc, runtime_setup, shortcuts
+from . import amdgpu, audio, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts
 
 LAUNCH_OPTIONS = """
 Launch options:
@@ -52,7 +52,7 @@ Options:
   --game DIR|NAME         Game folder or saved game name (default: current directory)
   --add-game              Add the game to the saved library and exit
   --list-games            List saved games and exit
-  --save-config           Save options and spice2x arguments (continues with --check or --setup)
+  --save-config           Save options and spice2x arguments (continues with --check)
   --list-wine             List the Wine and Proton versions found on this computer and exit
   --install-spice2x       Download official spice64.exe or spice.exe and spicecfg.exe
                           into a validated game folder and exit
@@ -65,7 +65,6 @@ Options:
   --gui                   Open the desktop launcher (default with no arguments on a desktop)
   --diagnostics           Print setup, desktop details and recent logs with home paths shortened
   --fix-card-reader       Fix ACR122U driver conflicts and enable pcscd.socket (requires root)
-  --setup                 Open optional KDialog/Zenity setup menu
   --create-shortcut       Add this game to the desktop applications menu
   --add-to-steam          Add this game to each local Steam library (exit Steam first)
   --version               Show version and exit
@@ -83,7 +82,7 @@ BOOL_FLAGS = {
     "--refresh-120", "--keep-refresh", "--wine-effects", "--wine-keysounds",
     "--software-recorder", "--guest", "--fps", "--install-dxvk", "--install-directx",
     "--install-spice2x", "--install-nvidia-stubs",
-    "--no-profile", "--check", "--diagnostics", "--fix-card-reader", "--gui", "--setup",
+    "--no-profile", "--check", "--diagnostics", "--fix-card-reader", "--gui",
     "--create-shortcut", "--add-to-steam", "--version", "--help",
 }
 
@@ -1056,9 +1055,6 @@ def run(opts: dict, spice_args: list[str]) -> int:
     opts = merge_config_opts(saved, opts)
     spice_args = merge_spice_args(saved.extra_spice_args, spice_args)
     exe_name = opts.get("exe") or game.default_exe(game_dir)
-    if opts.get("setup") and not opts.get("game") and not (game_dir / exe_name).is_file():
-        from . import web_gui
-        return web_gui.serve_gui()
     if registering or (game_dir / exe_name).is_file():
         if any(p.resolve().is_relative_to(game_dir) for p in (config.data_root(), state_dir)):
             raise RuntimeError("Set XDG_DATA_HOME outside the game directory")
@@ -1103,7 +1099,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
     if registering:
         config.register_game(game_dir, saved.name, info.model, info.profile)
         print(f"Registered game: {game_dir}")
-        if not opts.get("save-config") or not (opts.get("check") or opts.get("setup")):
+        if not opts.get("save-config") or not opts.get("check"):
             return 0
 
     def auto_register() -> None:
@@ -1116,24 +1112,17 @@ def run(opts: dict, spice_args: list[str]) -> int:
     wine, _ = runtime_setup.select_wine(opts.get("wine") or os.environ.get("SPICE2X_WINE"), runtime)
     monitors = display.list_monitors()
 
-    if opts.get("check") or opts.get("setup") or opts.get("diagnostics"):
+    if opts.get("check") or opts.get("diagnostics"):
         report, ok = check_setup(
             game_dir, exe_name, runtime, state_dir, info, wine, prefix, prefix_source, monitors, opts, buffers
         )
         if opts.get("diagnostics"):
             print(diagnostics.build_support_report(report, log_dir / "launcher.log"))
             return 0
-        if opts.get("check"):
-            if ok and (game_dir / exe_name).is_file():
-                auto_register()
-            print(report)
-            return 0 if ok else 1
-        action = gui.show_menu(info.display_name, report, ok, buffers)
-        if action not in ("play", "config"):
-            return 0 if ok else 1
-        if action == "config":
-            spice_args = ["-cfg", *spice_args]
-            info = game.resolve_game(game_dir, prefix, spice_args, use_profiles=not opts.get("no-profile"))
+        if ok and (game_dir / exe_name).is_file():
+            auto_register()
+        print(report)
+        return 0 if ok else 1
 
     if not (game_dir / exe_name).is_file():
         raise RuntimeError(f"Missing {exe_name} in {game_dir}")

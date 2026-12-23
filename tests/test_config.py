@@ -289,14 +289,11 @@ class CliTests(GameTestCase):
 
     @mock.patch.object(cli.display, "list_monitors", return_value={})
     @mock.patch.object(cli, "check_setup", return_value=("report", True))
-    def test_save_continues_to_check_and_setup(self, check, monitors):
+    def test_save_continues_to_check(self, check, monitors):
         opts = ["--game", str(self.game), "--save-config", "--audio-preset", "balanced"]
         self.assertIn("report", self.invoke(*opts, "--check"))
         self.assertEqual(check.call_args.args[-1]["pw-quantum"].requested, "64")
         self.assertEqual(len(config.load_registry()), 1)
-        with mock.patch.object(cli.gui, "show_menu", return_value=None) as menu:
-            self.invoke(*opts, "--setup")
-            menu.assert_called_once()
 
     @mock.patch.object(cli.display, "list_monitors", return_value={})
     @mock.patch.object(cli, "check_setup", return_value=("report", True))
