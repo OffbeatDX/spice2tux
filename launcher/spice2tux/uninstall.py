@@ -17,6 +17,7 @@ PROGRAM_FILES = (
     "runtime/alsa.conf", "runtime/bin/spice2tux-pipewire", "runtime/lib/libspice2tux-pcsc-filter.so",
     *(f"runtime/plugins/{name}" for name in (
         "SpicePipeWireASIO.dll", "dsdmo.dll", "d3d10warp.dll", "SpiceWMA.dll", "SpiceXIF.dll", "SpiceREC.dll",
+        "SpiceTouch.dll",
         "record/nvEncodeAPI64.dll")),
 )
 PROGRAM_FOLDERS = ("runtime/plugins/record", "runtime/plugins", "runtime/bin", "runtime/lib", "runtime/dxvk",
