@@ -9,6 +9,8 @@ import shutil
 import signal
 import subprocess as sp
 import sys
+import threading
+import time
 
 from . import amdgpu, audio, config, diagnostics, directx, display, game, gui, pcsc, runtime_setup, shortcuts
 
@@ -531,6 +533,25 @@ def crashed_while_starting(status: int, log_path: Path) -> bool:
         return False
     text = log_path.read_text(errors="replace")
     return "I:hooks::lang: initializing" in text and "I:signal: attached" not in text
+
+
+@contextlib.contextmanager
+def watch_iidx_mode(log_path: Path, *, interval: float = 1, limit: float = 120):
+    """Warn once if IIDX starts in a different mode than spice2x is set to."""
+    done = threading.Event()
+
+    def watch() -> None:
+        deadline = time.monotonic() + limit
+        while not done.wait(interval) and time.monotonic() < deadline:
+            if problem := diagnostics.iidx_mode_problem(log_path):
+                diagnostics.show_warning(problem)
+                return
+
+    threading.Thread(target=watch, daemon=True).start()
+    try:
+        yield
+    finally:
+        done.set()
 
 
 def _has_lib(name: str) -> bool:
@@ -1278,6 +1299,8 @@ def run(opts: dict, spice_args: list[str]) -> int:
         cmd = [wine, exe_name, *final_args]
         print("Launching:", " ".join(cmd), file=log, flush=True)
 
+        if info.model == "LDJ" and "cfg" not in info.options:
+            stack.enter_context(watch_iidx_mode(log_dir / "launcher.log"))
         for attempts_left in (2, 1, 0):
             proc = sp.Popen(cmd, cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT)
             try:

@@ -126,6 +126,7 @@ h2 svg { width: 21px; height: 21px }
   border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px #69db9e18; margin: 0 7px 2px 3px;
 }
 .warning { color: var(--amber) }
+#mode-problem:not(:empty) { margin-top: 12px; max-width: 70ch }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 15px;
         padding: 21px 23px; margin-top: 16px; box-shadow: 0 3px 8px #0002 }
 #setup { padding: 14px 18px }
@@ -362,6 +363,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
           <button id="view-log" hidden>View Log</button>
         </div>
       </div>
+      <p class="warning" id="mode-problem" role="status"></p>
     </header>
     <section class="card" id="setup" aria-label="Setup">
       <div id="health" class="spread">
@@ -553,6 +555,7 @@ let capabilities = {}, fixProgress = "";
 let dirty = false, saveTimer, statusTimer;
 const fingerprints = new Map();
 const running = new Set(), stopping = new Set(), reports = new Map(), exits = new Map();
+const modeProblems = new Map();
 const fixes = {
   "install-spice2x": {cap: "can_install_spice2x", progress: "Installing spice2x"},
   "install-nvidia-stubs": {cap: "can_install_nvidia_stubs", progress: "Installing NVIDIA stubs"},
@@ -830,6 +833,8 @@ function updateStatus() {
     status.textContent = stopped ? "Stopped" : "";
   }
   $("view-log").hidden = !failed;
+  const problem = modeProblems.get(path) || "";
+  if ($("mode-problem").textContent !== problem) $("mode-problem").textContent = problem;
   $("exit").textContent = active ? "Running" : code == null ? "" : "Exit code " + code;
 }
 
@@ -1490,6 +1495,7 @@ async function launch(mode) {
   running.add(path);
   stopping.delete(path);
   exits.delete(path);
+  modeProblems.delete(path);
   renderLibrary();
 }
 onClick("play", () => launch("play"));
@@ -1528,6 +1534,7 @@ async function readLog(path) {
     renderLibrary();
   }
   exits.set(path, result.exit_code);
+  modeProblems.set(path, result.mode_problem);
   if (selected === game) {
     const log = $("log");
     const text = result.log || "Launch this game to see its log here.";

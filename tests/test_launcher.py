@@ -3,6 +3,7 @@ import io
 import os
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -364,6 +365,19 @@ class LauncherTests(unittest.TestCase):
             self.assertFalse(cli.crashed_while_starting(5, log))
             log.write_text("I:launcher: started\n")
             self.assertFalse(cli.crashed_while_starting(5, log))
+
+    def test_iidx_mode_is_watched_until_a_problem_or_exit(self):
+        warned = threading.Event()
+        with (mock.patch.object(cli.diagnostics, "iidx_mode_problem", side_effect=["", "Wrong mode", "Again"]) as problem,
+              mock.patch.object(cli.diagnostics, "show_warning", side_effect=lambda _: warned.set()) as warn):
+            with cli.watch_iidx_mode(Path("log"), interval=0.01):
+                self.assertTrue(warned.wait(3))
+            warn.assert_called_once_with("Wrong mode")
+            self.assertEqual(problem.call_count, 2)
+            problem.reset_mock()
+            with cli.watch_iidx_mode(Path("log"), interval=60):
+                pass
+            problem.assert_not_called()
 
     def test_fullscreen_games_emulate_display_modes_once(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cli.sp, "run") as run:
