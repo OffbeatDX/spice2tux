@@ -14,25 +14,15 @@ import time
 
 from . import amdgpu, audio, config, diagnostics, directx, display, game, gui, pcsc, runtime_setup, shortcuts
 
-HELP = """spice2tux [Linux options] [--] [spice2x arguments...]
-
-Runs stock upstream spice64.exe (or spice.exe) under Wine while keeping all
-Linux-specific DLLs (DXVK, DirectX June 2010, stubs, optional plugins) in a
-separate runtime directory/prefix so Windows and Linux can share one game folder.
-
-Linux options:
-  --game DIR|NAME         Game folder or saved game name (default: current directory)
-  --add-game              Add the game to the saved library and exit
-  --list-games            List saved games and exit
-  --save-config           Save options and spice2x arguments (continues with --check or --setup)
+LAUNCH_OPTIONS = """
+Launch options:
   --exe NAME              spice2x executable in game folder (default: spice64.exe, or spice.exe for 32-bit games)
   --runtime DIR           Linux runtime directory for DXVK/stubs/plugins
-  --wine WINE             Wine or Proton to use: a name from --list-wine, a path to its `wine`,
-                          or `auto` to undo a saved choice (default: $SPICE2X_WINE or `auto`)
-  --list-wine             List the Wine and Proton versions found on this computer and exit
-  --wine-prefix DIR       Wine prefix to use, or `auto` to undo a saved choice
+  --wine WINE             Wine or Proton to use: a name from the list of installed versions, a path to its
+                          `wine`, or `auto` to ignore a saved choice (default: $SPICE2X_WINE or `auto`)
+  --wine-prefix DIR       Wine prefix to use, or `auto` to ignore a saved choice
                           (default: $WINEPREFIX or per-game prefix)
-  --controller-mode MODE  Save WineBus `Map Controllers` (`raw` or `mapped`) in prefix
+  --controller-mode MODE  Set WineBus `Map Controllers` (`raw` or `mapped`) in prefix
   --audio MODE            `auto` (PipeWire ASIO if built, else WASAPI), `pipewire`, `wineasio`, or `wasapi`
   --audio-preset PRESET   Set default PipeWire and ASIO buffers (`low`, `balanced`, or `safe`)
   --pw-quantum N          PipeWire quantum request (16, 32, 64, 128, 256, 512, 1024)
@@ -44,13 +34,6 @@ Linux options:
   --refresh-120           Same as --main-refresh 120, and turns off a saved --keep-refresh
   --keep-refresh          Keep the desktop refresh rate during play
   --dx-redist DIR         Local directory containing DirectX June 2010 .cab files
-  --install-spice2x       Download official spice64.exe or spice.exe and spicecfg.exe
-                          into a validated game folder and exit
-  --spice2x-channel NAME  Version for --install-spice2x: `stable` or `prerelease`
-                          (default: newest stable that supports Wine, else the pre-release)
-  --install-nvidia-stubs  Download official 64-bit NVIDIA stub DLLs into the Linux runtime (stubs64/) and exit
-  --install-dxvk          Download the latest DXVK (64-bit and 32-bit) into the runtime and exit
-  --install-directx       Download and verify DirectX June 2010 libraries (64-bit and 32-bit) and exit
   --wine-effects          Use Wine's built-in dsdmo.dll instead of spice2tux's dsdmo.dll
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
   --software-recorder     Enable optional standalone x264/FFmpeg nvEncodeAPI64.dll for IIDX
@@ -58,6 +41,26 @@ Linux options:
   --guest                 Enable spice2x's local guest server (`-ea`) even without `-url`
   --fps                   Show DXVK FPS HUD
   --no-profile            Skip automatic game-specific window/audio defaults
+"""
+
+# From before there were commands. Shortcuts and Steam entries use these, so they need to keep working.
+FLAGS_HELP = """spice2tux [options] [--] [spice2x arguments...]
+
+Without a command, spice2tux starts the game in --game or the current directory.
+
+Options:
+  --game DIR|NAME         Game folder or saved game name (default: current directory)
+  --add-game              Add the game to the saved library and exit
+  --list-games            List saved games and exit
+  --save-config           Save options and spice2x arguments (continues with --check or --setup)
+  --list-wine             List the Wine and Proton versions found on this computer and exit
+  --install-spice2x       Download official spice64.exe or spice.exe and spicecfg.exe
+                          into a validated game folder and exit
+  --spice2x-channel NAME  Version for --install-spice2x: `stable` or `prerelease`
+                          (default: newest stable that supports Wine, else the pre-release)
+  --install-nvidia-stubs  Download official 64-bit NVIDIA stub DLLs into the Linux runtime (stubs64/) and exit
+  --install-dxvk          Download the latest DXVK (64-bit and 32-bit) into the runtime and exit
+  --install-directx       Download and verify DirectX June 2010 libraries (64-bit and 32-bit) and exit
   --check                 Print detected setup and diagnostics without launching
   --gui                   Open the desktop launcher (default with no arguments on a desktop)
   --diagnostics           Print setup, desktop details and recent logs with home paths shortened
@@ -66,8 +69,8 @@ Linux options:
   --create-shortcut       Add this game to the desktop applications menu
   --add-to-steam          Add this game to each local Steam library (exit Steam first)
   --version               Show version and exit
-  --help                  Show this help
-"""
+  --help                  Show the list of commands
+""" + LAUNCH_OPTIONS
 
 VALUE_FLAGS = {
     "--game", "--exe", "--runtime", "--wine", "--wine-prefix",
@@ -971,7 +974,8 @@ def app_version() -> str:
 
 def run(opts: dict, spice_args: list[str]) -> int:
     if opts.get("help"):
-        print(HELP, end="")
+        from . import commands
+        print(commands.help_text(), end="")
         return 0
     if opts.get("version"):
         print(f"spice2tux {app_version()}")
@@ -1337,8 +1341,12 @@ def main(argv: list[str] | None = None) -> int:
         if os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"):
             from . import web_gui
             return web_gui.serve_gui()
-        print(HELP, end="")
-        return 0
+        argv = ["help"]
+    if argv == ["-h"]:
+        argv = ["help"]
+    if not argv[0].startswith("-"):
+        from . import commands
+        return commands.main(argv)
     opts, spice_args = parse_cli(argv)
     return run(opts, spice_args)
 
@@ -1349,7 +1357,10 @@ def entrypoint(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, RuntimeError, sp.SubprocessError) as err:
         message = f"spice2tux: {err}"
         print(message, file=sys.stderr)
-        diagnostics.show_error_dialog("Spice2Tux", message)
+        first = (sys.argv[1:] if argv is None else argv)[:1]
+        # Shortcuts can start games without a terminal. A script running another command shouldn't wait on a window.
+        if not first or first[0].startswith("-") or first[0] in ("play", "configure"):
+            diagnostics.show_error_dialog("Spice2Tux", message)
         return 1
 
 

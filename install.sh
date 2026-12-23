@@ -104,5 +104,5 @@ esac
 
 echo ""
 echo "Next steps:"
-echo "  1. Open Spice2Tux from your desktop application menu (or run: spice2tux)."
-echo "  2. Use the launcher (or spice2tux --install-dxvk) to set up DXVK, DirectX, and your games."
+echo "  - Open Spice2Tux from your desktop application menu (or run: spice2tux)."
+echo "  - Or set up a game in the terminal: spice2tux setup"
