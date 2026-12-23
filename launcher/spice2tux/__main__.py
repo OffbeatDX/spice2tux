@@ -240,6 +240,7 @@ def build_spice_args(
 ) -> list[str]:
     """Compose spice2x arguments without clobbering user settings or ea3-config.xml servers."""
     given = info.options.keys()
+    windowed = "w" in given  # spice2x's own option decides. Without it, the game runs in full screen.
     defaults: list[str] = []
 
     def add(flag: str, *values: str) -> None:
@@ -269,9 +270,7 @@ def build_spice_args(
         # Wine can't open the sound device in exclusive mode, and the game doesn't make a sound without it.
         add("wasapishared")
 
-    if info.model in ("MDX", "REC") and "cfg" not in given:
-        # Fullscreen minimizes and freezes when it loses focus, so fill the screen with a window.
-        add("w")
+    if windowed and info.model in ("MDX", "REC") and "cfg" not in given:
         add("windowborder", "1")
         if monitors and given.isdisjoint(("ddrsd", "o")):  # 4:3 mode would be stretched.
             mon = next(iter(monitors.values()))
@@ -279,8 +278,6 @@ def build_spice_args(
             add("windowpos", f"{mon.x},{mon.y}")
 
     if info.profile and "cfg" not in given:
-        add("w")
-        add("windowborder", "1")
         if asio_driver:
             if info.profile == "LDJ":
                 add("iidxasio", asio_driver)
@@ -292,7 +289,13 @@ def build_spice_args(
         elif use_wasapi_shared:
             add("wasapishared")
 
-        if monitors:
+        if not windowed and info.model == "KFC" and monitors and given.isdisjoint(("forceresswap", "autoorientation")):
+            mon = next(iter(monitors.values()))
+            if mon.width > mon.height:  # The game stops if the screen has no portrait mode.
+                add("sdvxlandscape")
+        if windowed:
+            add("windowborder", "1")
+        if windowed and monitors:
             main_name = next(iter(monitors))
             mon = monitors[main_name]
             w, h, x, y = mon.width, mon.height, mon.x, mon.y
@@ -531,7 +534,8 @@ def prepare_prefix(wine: str, env: dict[str, str], prefix: Path, default_prefix:
 def emulate_display_modes(wine: str, env: dict[str, str], prefix: Path, game_dir: Path, log) -> None:
     """Let Wine scale a fullscreen game instead of changing the monitor's resolution.
 
-    Xwayland can reject the change, which kills the game before its window appears.
+    Xwayland can reject the change, which kills the game before its window appears. It can also
+    keep the desktop's resolution, and then clicks on the subscreen overlay land in the wrong place.
     """
     with contextlib.suppress(OSError):
         if '"EmulateModeset"' in (prefix / "user.reg").read_text(errors="replace"):
@@ -1170,7 +1174,8 @@ def run(opts: dict, spice_args: list[str]) -> int:
         prepare_prefix(wine, boot_env, prefix, default_prefix,
                        info.profile or (info.model if info.model in game.GAMES else None),
                        game_dir, opts.get("controller-mode"), log)
-        if not info.profile and "cfg" not in info.options:  # Games with a profile always run in a window.
+        windowed = "w" in info.options
+        if not windowed and "cfg" not in info.options:
             emulate_display_modes(wine, boot_env, prefix, game_dir, log)
 
         # Collect Linux-only DLL overlays strictly inside prefix/runtime (never touch game_dir).
@@ -1201,7 +1206,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
                 prefix_dlls[name.removesuffix(".dll")] = stubs[name]
         linked = _link_prefix_dlls(prefix, prefix_dlls, log, arch)
 
-        windowed = bool(info.profile) and "cfg" not in info.options
+        tuned = bool(info.profile) and "cfg" not in info.options
         host_rotated = False
         if "cfg" not in info.options:
             orient = display.requested_orientation(info.options)
@@ -1223,7 +1228,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             monitors = display.list_monitors() or monitors
 
         gpu_profile = resolve_gpu_profile(opts, state_dir)
-        if windowed and gpu_profile in ("standard", "peak"):
+        if tuned and gpu_profile in ("standard", "peak"):
             try:
                 stack.enter_context(amdgpu.hold_pstate(gpu_profile, log))
             except (OSError, AttributeError, RuntimeError) as err:
@@ -1235,7 +1240,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
         asio_ring_path: str | None = None
         use_wasapi_shared = False
 
-        if windowed and audio.use_bridge(audio_mode, info.options):
+        if tuned and audio.use_bridge(audio_mode, info.options):
             if audio_mode == "wineasio":
                 asio_driver = "WineASIO"
             else:
@@ -1288,7 +1293,8 @@ def run(opts: dict, spice_args: list[str]) -> int:
             opts, prefix, log_dir, runtime, info,
             linked_dlls=linked,
             software_recorder=software_recorder,
-            synced_refresh=synced_refresh,
+            # Vsync runs slow while Wine scales a full screen game (58 FPS instead of 60 or 120).
+            synced_refresh=synced_refresh and windowed,
             refresh_hz=refresh_hz,
             host_rotated=host_rotated,
             asio_ring_path=asio_ring_path,
