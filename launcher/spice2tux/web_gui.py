@@ -399,6 +399,7 @@ class LauncherState:
         self.token = secrets.token_urlsafe(24)
         self.lock = threading.Lock()
         self.processes: dict[Path, sp.Popen] = {}
+        self.launched: dict[Path, float] = {}
         self.installing: set[Path] = set()  # Folders getting spice2x. Guarded by lock.
         self.presence = threading.Lock()
         self.windows = self.requests = 0
@@ -436,7 +437,13 @@ class LauncherState:
         with self.lock:
             proc = self.processes.get(folder)
             code = proc.poll() if proc else None
+            launched = self.launched.get(folder)
         result = {"log": _log_tail(folder), "running": proc is not None and code is None, "exit_code": code}
+        if launched is not None:
+            path = config.game_state_dir(folder) / "logs/launcher.log"
+            # Until the new launch opens the log, it still describes the previous one.
+            if path.is_file() and path.stat().st_mtime >= launched:
+                result["mode_problem"] = diagnostics.iidx_mode_problem(path) if diagnostics else ""
         if result["running"]:
             state_dir = config.game_state_dir(folder)
             prefix = _prefix(state_dir, config.load_game_config(state_dir))
@@ -460,6 +467,7 @@ class LauncherState:
         cmd = [sys.executable, str(LAUNCHER_BIN), "--game", str(folder)]
         if mode == "cfg":
             cmd.extend(["--", "-cfg"])
+        self.launched[folder] = time.time()
         proc = sp.Popen(cmd, stdin=sp.DEVNULL, start_new_session=True)
         self.processes[folder] = proc
         threading.Thread(target=proc.wait, daemon=True).start()
@@ -542,6 +550,7 @@ class LauncherState:
             if route == "/api/games/remove":
                 _outside_games(config.data_root(), game_dir=folder)
                 self.processes.pop(folder, None)
+                self.launched.pop(folder, None)
                 return {"removed": config.remove_game(folder)}
             return self._launch(folder, data.get("mode", "play"))
 

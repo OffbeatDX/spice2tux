@@ -290,6 +290,39 @@ class ReportingTests(unittest.TestCase):
                     run.assert_not_called()
 
 
+class IidxModeTests(unittest.TestCase):
+    LDJ = "[2026/01/01 00:00:00] W:iidx: game is using LDJ I/O but spice TDJ mode is turned on! enable Force TDJ I/O patch\n"
+    TDJ = "[2026/01/01 00:00:00] W:iidx: game is using TDJ I/O but spice TDJ mode is turned off! turn on -iidxtdj\n"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "launcher.log"
+
+    def test_only_mismatches_are_reported(self):
+        self.assertEqual(diagnostics.iidx_mode_problem(self.path), "")
+        for text in ("", "Launching: spice64.exe -iidxtdj\n", "M:iidx: i/o mode validation passed\n"):
+            self.path.write_text(text)
+            self.assertEqual(diagnostics.iidx_mode_problem(self.path), "")
+        for line, patch in ((self.LDJ, "Force TDJ Mode patch"), (self.TDJ, "Force LDJ Mode patch")):
+            self.path.write_text("I:launcher: started\n" * 5000 + line + "later\n" * 500)
+            self.assertIn(patch, diagnostics.iidx_mode_problem(self.path))
+
+    def test_warning_goes_to_the_terminal_or_a_notification(self):
+        for env, tty, notified in (({"DISPLAY": ":0"}, True, False), ({"DISPLAY": ":0"}, False, True), ({}, False, False)):
+            with (
+                self.subTest(env=env, tty=tty),
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch("sys.stderr") as stderr,
+                mock.patch("shutil.which", return_value="notify-send"),
+                mock.patch("subprocess.run") as run,
+            ):
+                stderr.isatty.return_value = tty
+                diagnostics.show_warning("Wrong mode")
+                self.assertIn("Wrong mode", stderr.write.call_args_list[0].args[0])
+                self.assertEqual(run.called, notified)
+
+
 DIRECTX = {lib: Path(f"{lib}.dll") for lib in directx.LIBS}
 
 

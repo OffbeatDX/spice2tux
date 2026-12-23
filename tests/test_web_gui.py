@@ -1301,6 +1301,28 @@ class ServerTests(IsolatedLibrary):
             self.post_game("launch", mode="cfg")
             self.assertEqual(popen.call_args.args[0], command + ["--", "-cfg"])
 
+    def test_mode_problem_comes_only_from_the_current_launch(self):
+        (self.game / "spice64.exe").touch()
+        self.post_game("add")
+        log = self.state / "logs/launcher.log"
+        log.parent.mkdir(parents=True)
+        log.write_text("W:iidx: game is using LDJ I/O but spice TDJ mode is turned on!\n")
+        os.utime(log, (1, 1))
+        self.assertNotIn("mode_problem", self.log())
+        with (mock.patch.object(sp, "Popen") as popen,
+              mock.patch.object(web_gui, "diagnostics", diagnostics)):
+            popen.return_value.poll.return_value = None
+            self.post_game("launch", mode="play")
+            self.assertNotIn("mode_problem", self.log())  # Still the previous launch's log.
+            now = time.time() + 1  # File times can lag slightly behind time.time().
+            os.utime(log, (now, now))
+            self.assertIn("Force TDJ Mode", self.log()["mode_problem"])
+            popen.return_value.poll.return_value = 0
+            self.assertIn("Force TDJ Mode", self.log()["mode_problem"])
+            log.write_text("M:iidx: i/o mode validation passed\n")
+            os.utime(log, (now, now))
+            self.assertEqual(self.log()["mode_problem"], "")
+
     def test_concurrent_launches_share_one_process(self):
         (self.game / "spice64.exe").touch()
         self.post_game("add")

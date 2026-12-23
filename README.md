@@ -8,6 +8,7 @@ Run **spice2x games** on Linux with **unmodified [spice2x](https://github.com/sp
 - **Low-latency PipeWire audio** out of the box (built-in PipeWire ASIO bridge for ASIO and exclusive-WASAPI spice2x games — no JACK or WineASIO setup needed).
 - **Working DirectSound FX & WMAv2 audio decoding** under Wine (drop-in `dsdmo.dll` and `SpiceWMA.dll` plugins).
 - **Smooth 120 Hz display sync & portrait rotation** across KDE Plasma, Hyprland, wlroots, GNOME (`gdctl`), and X11 (restoring your desktop automatically on exit).
+- **A warning when IIDX runs in the wrong mode**, such as when a game update turns off your Force TDJ Mode patch, and how to fix it.
 - **Optional software video recording** on AMD/Intel GPUs (`--software-recorder`).
 - **Dual-boot friendly** — DXVK, DirectX June 2010, configs, and Wine plugins live in `~/.local/share/spice2tux/` and are symlinked into isolated per-game Wine prefixes, keeping your game folders 100% Windows-clean.
 

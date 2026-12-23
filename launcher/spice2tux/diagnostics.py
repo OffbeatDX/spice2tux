@@ -325,6 +325,41 @@ def build_support_report(check_report: str, log_path: Path, distro: DistroInfo |
     return sanitize_text("\n\n".join(sections))
 
 
+# spice2x logs one of these when IIDX opens its I/O, a few seconds after launch.
+_IIDX_MODE_PROBLEMS = {
+    b"W:iidx: game is using LDJ I/O but spice TDJ mode is turned on!":
+        "TDJ mode is on, but the game is running in LDJ mode. This can happen after a game update turns patches off. "
+        "In spicecfg, turn on the Force TDJ Mode patch for this game version, or turn off IIDX TDJ Mode.",
+    b"W:iidx: game is using TDJ I/O but spice TDJ mode is turned off!":
+        "The game is running in TDJ mode, but TDJ mode is off in spice2x. "
+        "In spicecfg, turn on IIDX TDJ Mode, or turn on the Force LDJ Mode patch for this game version.",
+}
+
+
+def iidx_mode_problem(log_path: Path) -> str:
+    """How to fix IIDX running in a different mode than spice2x is set to, or "" if there's no sign of it."""
+    try:
+        with log_path.open("rb") as log:
+            start = log.read(1024 * 1024)  # The log keeps growing during play, but this comes early.
+    except OSError:
+        return ""
+    return next((advice for line, advice in _IIDX_MODE_PROBLEMS.items() if line in start), "")
+
+
+def show_warning(message: str) -> None:
+    """Warn during play without taking focus from the game."""
+    if sys.stderr is not None:
+        print(f"Warning: {message}", file=sys.stderr, flush=True)
+        if sys.stderr.isatty():
+            return
+    if _has_display() and (notify := shutil.which("notify-send")):
+        try:
+            sp.run([notify, "--app-name=Spice2Tux", "--icon=spice2tux", "Spice2Tux", message],
+                   stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=5)
+        except (OSError, sp.SubprocessError):
+            pass
+
+
 def show_error_dialog(title: str, message: str, log_path: Path | None = None) -> bool:
     if not _has_display() or (sys.stderr is not None and sys.stderr.isatty()):
         return False
