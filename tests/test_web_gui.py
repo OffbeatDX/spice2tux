@@ -206,7 +206,7 @@ class ServerTests(IsolatedLibrary):
         _, page = self.request("/")
         card = page.split('id="setup"', 1)[1].split("</section>", 1)[0]
         before, details = card.split('<div id="setup-details" hidden>', 1)
-        for control in ("health-title", "install-runtime", "details-toggle", "required"):
+        for control in ("health-title", "install-all", "details-toggle", "required"):
             self.assertIn(f'id="{control}"', before)
         for control in ("checklist", "check", "diagnostics", "report"):
             self.assertIn(f'id="{control}"', details)
@@ -529,26 +529,37 @@ class ServerTests(IsolatedLibrary):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(NODE, "Node.js is needed to exercise the install button")
-    def test_one_button_installs_everything_shared_that_is_missing(self):
+    def test_one_button_installs_everything_that_is_missing(self):
         self.run_gui_script("""
             checklistRow = () => ({});
             updateHealthButtons = () => {};
+            perform = (button, task) => task();
+            let installed;
+            runFixes = actions => installed = actions;
             for (const id of ["required", "checklist"]) $(id).replaceChildren = () => {};
-            capabilities = {can_install_dxvk: true, can_install_directx: true};
-            const show = (...statuses) => {
-                const items = ["dxvk", "directx"].map((id, i) => ({
-                    id, label: id, status: statuses[i], ...(statuses[i] === "ok" ? {} : {action: "install-" + id})
+            for (const action of installActions) capabilities[fixes[action].cap] = true;
+            const show = statuses => {
+                const items = Object.entries(statuses).map(([id, status]) => ({
+                    id, label: id, status, shared: id !== "spice2x", ...(status === "ok" ? {} : {action: "install-" + id})
                 }));
                 reports.set(selected.path, {result: {items, status: "", summary: ""}});
                 showHealth();
-                return $("install-runtime").hidden ? null : [$("install-runtime").textContent, $("summary").textContent];
+                if ($("install-all").hidden) return null;
+                $("install-all").onclick();
+                return [$("install-all").textContent, $("summary").textContent, installed.join(" ")];
             };
-            const both = "Adds dxvk and directx for all your games.";
-            assert.deepEqual(show("blocking", "blocking"), ["Install both", both]);
-            assert.deepEqual(show("recommended", "recommended"), ["Install recommended", both]);
-            assert.deepEqual(show("recommended", "ok"), ["Install recommended", "Adds dxvk for all your games."]);
-            assert.equal(show("blocking", "ok"), null);  // It has its own button.
-            assert.equal(show("ok", "ok"), null);
+            assert.deepEqual(show({spice2x: "blocking", dxvk: "blocking", directx: "blocking"}),
+                ["Install all", "Adds spice2x, dxvk and directx.", "install-spice2x install-dxvk install-directx"]);
+            assert.deepEqual(show({"nvidia-stubs": "blocking", dxvk: "blocking", directx: "ok"}),
+                ["Install all", "Adds nvidia-stubs and dxvk for all your games.", "install-nvidia-stubs install-dxvk"]);
+            const both = ["Adds dxvk and directx for all your games.", "install-dxvk install-directx"];
+            assert.deepEqual(show({dxvk: "blocking", directx: "blocking"}), ["Install all", ...both]);
+            assert.deepEqual(show({dxvk: "recommended", directx: "recommended"}), ["Install recommended", ...both]);
+            assert.deepEqual(show({dxvk: "recommended", directx: "ok"}),
+                ["Install recommended", "Adds dxvk for all your games.", "install-dxvk"]);
+            assert.equal(show({spice2x: "blocking", dxvk: "ok"}), null);  // It has its own button.
+            assert.equal(show({spice2x: "blocking", dxvk: "recommended"}), null);
+            assert.equal(show({dxvk: "ok", directx: "ok"}), null);
         """)
 
     @unittest.skipUnless(NODE, "Node.js is needed to exercise the JavaScript flag editor")

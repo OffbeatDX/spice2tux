@@ -360,7 +360,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
       <div id="health" class="spread">
         <div role="status"><strong id="health-title"></strong><span id="summary"></span></div>
         <div class="row">
-          <button id="install-runtime" hidden>Install recommended</button>
+          <button id="install-all" hidden>Install recommended</button>
           <button id="details-toggle" class="quiet" aria-expanded="false" aria-controls="setup-details">Details
             <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
         </div>
@@ -554,7 +554,7 @@ const fixes = {
   "install-directx": {cap: "can_install_directx", progress: "Installing DirectX June 2010"},
   "fix-card-reader": {cap: "can_fix_card_reader", progress: "Setting up your card reader"}
 };
-const runtimeActions = ["install-dxvk", "install-directx"];
+const installActions = ["install-spice2x", "install-nvidia-stubs", "install-dxvk", "install-directx"];
 const launchModes = new Map();
 const flagsUnsaved = "Flags not saved. Check Advanced.";
 
@@ -707,15 +707,16 @@ function showHealth() {
   $("health-title").textContent = progress || result?.summary || "Couldn’t check your setup";
   const items = result?.items || [];
   const blocked = items.some(item => item.status === "blocking");
-  const installs = runtimeActions.map(action => items.find(item => item.action === action))
+  const installs = installActions.map(action => items.find(item => item.action === action))
     .filter(item => item?.status === (blocked ? "blocking" : "recommended") && canFix(item));
   // A single required install already has its own button below.
-  $("install-runtime").hidden = installs.length < (blocked ? 2 : 1);
-  $("install-runtime").textContent = blocked ? "Install both" : "Install recommended";
-  $("install-runtime").onclick = () => perform($("install-runtime"), () => runFixes(installs.map(item => item.action)));
-  const components = new Intl.ListFormat("en").format(installs.map(item => item.label));
+  $("install-all").hidden = installs.length < (blocked ? 2 : 1);
+  $("install-all").textContent = blocked ? "Install all" : "Install recommended";
+  $("install-all").onclick = () => perform($("install-all"), () => runFixes(installs.map(item => item.action)));
+  const components = new Intl.ListFormat("en-GB").format(installs.map(item => item.label));
+  const scope = installs.every(item => item.shared) ? " for all your games." : ".";
   $("summary").textContent = progress ? "" : report?.error ||
-    ($("install-runtime").hidden ? "" : "Adds " + components + " for all your games.");
+    ($("install-all").hidden ? "" : "Adds " + components + scope);
   // Only the steps that unblock Play stay visible. The rest waits in Details.
   const upFront = item => item.status === "blocking";
   const order = {blocking: 0, recommended: 1, ok: 2, optional: 3};
@@ -740,7 +741,7 @@ function updateHealthButtons() {
   const busy = Boolean(fixProgress || reports.get(selected.path)?.pending);
   $("check").disabled = busy || $("check").hasAttribute("aria-busy");
   $("diagnostics").disabled = busy || $("diagnostics").hasAttribute("aria-busy");
-  $("install-runtime").disabled = busy || $("install-runtime").hasAttribute("aria-busy");
+  $("install-all").disabled = busy || $("install-all").hasAttribute("aria-busy");
 }
 
 // Keep the last checklist in place during a recheck, even when a save or install
@@ -1454,7 +1455,7 @@ async function runFixes(actions) {
       }
       message = result.message;
     }
-    toast(actions.length > 1 ? "Recommended runtime installed." : message);
+    toast(actions.length > 1 ? "Installation complete." : message);
   } finally {
     // Earlier installs may have succeeded even if a later one failed.
     if (sharedChanged) for (const path of reports.keys()) invalidateHealth(path);
