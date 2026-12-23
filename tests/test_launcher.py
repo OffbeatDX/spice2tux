@@ -113,6 +113,40 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("-popnwsubborderless", args)
             self.assertNotIn("-sdvxwsubsize", args)
 
+    def test_one_monitor_uses_the_subscreen_overlay(self):
+        one = {"A": display.Monitor(2560, 1440, 0, 0, 120.0)}
+        two = one | {"B": display.Monitor(1920, 1080, 2560, 0, 60.0)}
+
+        def nosub(model, monitors, **options):
+            info = game.GameInfo(model, "A", model, Path("/m"), options, "")
+            return [arg for arg in cli.build_spice_args([], info, monitors) if arg.endswith("nosub")]
+
+        self.assertEqual(nosub("LDJ", one, iidxtdj=""), ["-iidxnosub"])
+        self.assertEqual(nosub("M39", one), ["-popnnosub"])
+        self.assertEqual(nosub("KFC", one), [])  # spice2x has no KFC overlay in windowed mode.
+        self.assertEqual(nosub("LDJ", one), [])
+        for monitors in (two, {}):
+            self.assertEqual(nosub("LDJ", monitors, iidxtdj=""), [])
+            self.assertEqual(nosub("M39", monitors), [])
+        # Someone who placed the subscreen window themselves keeps it.
+        self.assertEqual(nosub("LDJ", one, iidxtdj="", iidxwsubpos="0,0"), [])
+        self.assertEqual(nosub("M39", one, popnwsubtop=""), [])
+        self.assertEqual(nosub("LDJ", one, iidxtdj="", iidxnosub=""), [])
+
+    def test_one_monitor_puts_the_kfc_subscreen_beside_the_game(self):
+        def args(monitors, **options):
+            info = game.GameInfo("KFC", "G", "KFC", Path("/m"), options, "")
+            with mock.patch.object(display, "fit_workarea", side_effect=lambda mon: mon):
+                return " ".join(cli.build_spice_args([], info, monitors))
+
+        one = {"A": display.Monitor(2560, 1440, 0, 0, 120.0)}
+        self.assertIn("-windowsize 810,1440 -windowpos 875,0 "
+                      "-sdvxwsubsize 875,492 -sdvxwsubpos 1685,948 -sdvxwsubborderless", args(one))
+        portrait = {"A": display.Monitor(1080, 1920, 0, 0, 120.0)}
+        for case in (args(portrait), args({}), args(one, sdvxnosub=""), args(one, sdvxlandscape="")):
+            self.assertNotIn("wsub", case)
+        self.assertNotIn("wsubsize", args(one, sdvxwsubpos="0,0"))
+
     def test_non_kde_120hz_monitor_detected_via_xrandr(self):
         lm = (
             "Monitors: 1\n"
