@@ -1,0 +1,254 @@
+"""Terminal commands and the guided setup."""
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+import io
+import os
+from pathlib import Path
+import struct
+import subprocess as sp
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+from spice2tux import __main__ as cli
+from spice2tux import commands, config, display, shortcuts, web_gui
+
+PE64 = b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0" + struct.pack("<H", 0x8664) + bytes(64)
+
+
+class CommandTests(unittest.TestCase):
+    def setUp(self):
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        self.root = Path(self.stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        env = {"HOME": str(self.root), "XDG_DATA_HOME": str(self.root / "data"), "PATH": os.environ["PATH"]}
+        self.stack.enter_context(mock.patch.dict(os.environ, env, clear=True))
+        self.stack.enter_context(mock.patch.object(display, "list_monitors", return_value={}))
+        self.stack.enter_context(mock.patch.object(cli.signal, "signal"))
+        self.run_game = self.stack.enter_context(mock.patch.object(cli, "run", return_value=0))
+        self.stdin = self.stack.enter_context(mock.patch("sys.stdin"))
+        self.stdin.isatty.return_value = False
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.root)
+        self.iidx = self.add_game("Arcade/iidx-main", "LDJ", "bm2dx.dll")
+
+    def add_game(self, folder, model, dll):
+        path = self.root / folder
+        (path / "modules").mkdir(parents=True)
+        (path / "prop").mkdir()
+        (path / "modules" / dll).write_bytes(PE64)
+        (path / "spice64.exe").touch()
+        (path / "prop/ea3-config.xml").write_text(
+            f"<ea3><soft><model>{model}</model><spec>D</spec></soft></ea3>")
+        return path
+
+    def saved(self, folder=None):
+        return config.load_game_config(config.game_state_dir(folder or self.iidx))
+
+    def invoke(self, *args, status=0, answers=None):
+        """Run a command, answering its questions in order. Returns what it printed."""
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(out), mock.patch("builtins.input") as ask:
+            ask.side_effect = answers or []
+            self.assertEqual(cli.entrypoint(list(args)), status, out.getvalue())
+            self.assertEqual(ask.call_count, len(answers or []))
+        return out.getvalue()
+
+    def test_every_command_has_help(self):
+        overview = self.invoke("help")
+        for name in commands.COMMANDS:
+            self.assertIn(f"  {name} ", overview)
+            text = self.invoke("help", name)
+            self.assertTrue(text.startswith(f"Usage: spice2tux {name}"))
+            self.assertEqual(self.invoke(name, "--help"), text)
+        self.assertEqual(self.invoke("-h"), overview)
+        for flag in (*cli.VALUE_FLAGS, *cli.BOOL_FLAGS):
+            self.assertIn(f"  {flag} ", self.invoke("help", "flags"))
+
+    def test_flags_without_a_command_still_reach_run(self):
+        self.invoke("--game", str(self.iidx), "--", "-cfg")
+        self.run_game.assert_called_once_with({"game": str(self.iidx)}, ["-cfg"])
+
+    def test_mistakes_get_a_suggestion(self):
+        self.invoke("add", str(self.iidx))
+        for args, hint in ((["lst"], "Did you mean list?"), (["iidx-main"], "spice2tux play iidx-main"),
+                           (["play", "iidx-main", "--fsp"], "Did you mean --fps?"), (["play", "--gui"], "--gui"),
+                           (["settings", "iidx-main", "fsp=on"], "Did you mean fps?"), (["play", "nope"], "Arcade/iidx-main"),
+                           (["install", "dxkv"], "dxvk"), (["install", "dxvk", "iidx-main"], "only goes with spice2x")):
+            with self.subTest(args=args):
+                self.assertIn(hint, self.invoke(*args, status=1))
+        self.run_game.assert_not_called()
+
+    def test_only_launches_open_an_error_window(self):
+        with mock.patch.object(cli.diagnostics, "show_error_dialog") as dialog:
+            self.invoke("check", "nope", status=1)
+            dialog.assert_not_called()
+            self.invoke("play", "nope", status=1)
+            dialog.assert_called_once()
+
+    def test_games_are_found_by_folder_name_code_or_part(self):
+        self.invoke("add", str(self.iidx), "My Cabinet")
+        sdvx = self.add_game("Arcade/sdvx", "KFC", "soundvoltex.dll")
+        self.invoke("add", str(sdvx))
+        for query in ("iidx-main", "IIDX-Main", "my cabinet", "ldj", "iidx", "cab", str(self.iidx), "Arcade/iidx-main"):
+            with self.subTest(query=query):
+                self.assertEqual(commands.find_game(query), self.iidx)
+        self.assertIn(str(sdvx), self.invoke("play", status=1))
+        os.chdir(sdvx)
+        self.assertEqual(commands.find_game(None), sdvx)
+        config.remove_game(sdvx)
+        os.chdir(self.root)
+        self.assertEqual(commands.find_game(None), self.iidx)
+
+    def test_ambiguous_names_ask_or_list_the_choices(self):
+        other = self.add_game("Arcade/iidx-old", "LDJ", "bm2dx.dll")
+        for folder in (self.iidx, other):
+            self.invoke("add", str(folder))
+        self.assertEqual(commands.find_game("iidx-old"), other)
+        output = self.invoke("play", "ldj", status=1)
+        self.assertIn(str(self.iidx), output)
+        self.assertIn(str(other), output)
+        self.stdin.isatty.return_value = True
+        self.invoke("play", "ldj", answers=["5", "2"])
+        self.run_game.assert_called_once_with({"game": str(other)}, [])
+
+    def test_play_and_configure_pass_options_and_spice2x_flags(self):
+        self.invoke("add", str(self.iidx))
+        path = {"game": str(self.iidx)}
+        for args, opts, flags in (
+            (["play", "iidx-main", "--fps", "-windowpos", "-800,0"], {"fps": True}, ["-windowpos", "-800,0"]),
+            (["play", "--audio", "wasapi", "iidx-main", "-w"], {"audio": "wasapi"}, ["-w"]),
+            (["play", "--", "--fps"], {}, ["--fps"]),
+            (["configure", "iidx-main"], {}, ["-cfg"]),
+        ):
+            with self.subTest(args=args):
+                self.invoke(*args)
+                self.run_game.assert_called_with(path | opts, flags)
+        (self.iidx / "spice64.exe").unlink()
+        self.run_game.reset_mock()
+        self.assertIn("spice2tux setup iidx-main", self.invoke("play", status=1))
+        self.run_game.assert_not_called()
+
+    def test_settings_save_show_and_reset(self):
+        self.invoke("add", str(self.iidx))
+        self.invoke("settings", "iidx-main", "fps=on", "main-refresh=60", "flags=-scard -url 'a b'", "name=Cab")
+        saved = self.saved()
+        self.assertEqual((saved.fps, saved.main_refresh, saved.extra_spice_args), (True, "60", ["-scard", "-url", "a b"]))
+        self.assertEqual(config.load_registry()[0].name, "Cab")
+        self.assertRegex(self.invoke("settings"), r"\* fps +on")
+        self.invoke("settings", "fps=default", "flags=", "name=default")
+        self.assertEqual(self.saved(), config.GameConfig(main_refresh="60"))
+        self.assertEqual(config.load_registry()[0].name, "beatmania IIDX")
+
+    def test_one_bad_setting_saves_nothing(self):
+        self.invoke("add", str(self.iidx))
+        for bad in ("audio=loud", "guest=maybe", "wine=nope", "exe=nope.exe", "flags='", "pw-quantum=7", "asio-buffer=64",
+                    f"wine-prefix={self.iidx}/prefix"):
+            with self.subTest(bad=bad):
+                self.invoke("settings", "fps=on", bad, status=1)
+                self.assertEqual(self.saved(), config.GameConfig())
+
+    def test_remove_works_after_the_folder_is_gone(self):
+        self.invoke("add", str(self.iidx))
+        self.iidx.rename(self.root / "moved")
+        self.assertIn("folder not found", self.invoke("list"))
+        self.invoke("remove", str(self.iidx))
+        self.assertEqual(config.load_registry(), [])
+
+    def test_shortcut_keeps_following_the_saved_settings(self):
+        self.invoke("add", str(self.iidx), "Cab")
+        self.invoke("settings", "flags=-scard")
+        self.invoke("shortcut")
+        entry, = (self.root / "data/applications").glob("*.desktop")
+        self.assertIn("Name=Cab", entry.read_text())
+        self.assertNotIn("-scard", entry.read_text())
+        with mock.patch.object(shortcuts, "add_to_steam") as steam:
+            entry.unlink()
+            self.invoke("shortcut", "--steam")
+            steam.assert_called_once()
+            self.assertFalse(entry.exists())
+
+    def test_locate_game_accepts_nearby_folders(self):
+        arcade = self.iidx.parent
+        for text in (str(self.iidx), f"'{self.iidx}'", str(arcade), str(self.iidx / "modules")):
+            with self.subTest(text=text):
+                self.assertEqual(commands.locate_game(text), self.iidx)
+        self.add_game("Arcade/sdvx", "KFC", "soundvoltex.dll")
+        with self.assertRaisesRegex(ValueError, "more than one game"):
+            commands.locate_game(str(arcade))
+        with self.assertRaisesRegex(ValueError, "no game"):
+            commands.locate_game(str(self.root))
+
+    def checks(self, *rounds):
+        """Setup check results, one per call, each a list of (id, status, action)."""
+        results = []
+        for items in rounds:
+            results.append({"ok": all(status != "blocking" for _, status, _ in items), "summary": "", "items": [
+                {"id": key, "label": key, "status": status, "detail": "Why.",
+                 **({"action": action, "action_label": "Install " + key} if action else {})}
+                for key, status, action in items]})
+        return mock.patch.object(web_gui, "_check", side_effect=results)
+
+    def test_setup_needs_a_terminal_unless_told_yes(self):
+        self.assertIn("--yes", self.invoke("setup", str(self.iidx), status=1))
+        missing, done = [("dxvk", "blocking", "install-dxvk")], [("dxvk", "ok", None)]
+        with self.checks(missing, done), mock.patch.object(commands, "run_fix", return_value=True) as fix:
+            self.assertIn("spice2tux play iidx-main", self.invoke("setup", "--yes", str(self.iidx)))
+            fix.assert_called_once_with("install-dxvk", self.iidx, True)
+        self.run_game.assert_not_called()
+
+    def test_setup_yes_leaves_system_changes_to_the_player(self):
+        reader = [("card_reader", "recommended", "fix-card-reader")]
+        with self.checks(reader), mock.patch.object(commands, "run_fix") as fix:
+            self.assertIn("spice2tux fix-card-reader", self.invoke("setup", "--yes", str(self.iidx)))
+            fix.assert_not_called()
+
+    def test_setup_walks_through_everything(self):
+        self.stdin.isatty.return_value = True
+        missing, done = [("dxvk", "blocking", "install-dxvk")], [("dxvk", "ok", None)]
+        reader = [("card_reader", "recommended", "fix-card-reader")]
+        with (self.checks(missing, done, reader), mock.patch.dict(os.environ, {"DISPLAY": ":0"}),
+              mock.patch.object(commands, "ask_folder", side_effect=["", "/nope", str(self.iidx)]),
+              mock.patch.object(commands, "run_fix", return_value=True) as fix):
+            self.invoke("setup", answers=[
+                "Cab", "", "y", "2", "4", "2",  # Name, install DXVK, change settings
+                "", "n", "y", "y"])  # spicecfg, card reader, menu entry, play
+        self.assertEqual([call.args[0] for call in fix.call_args_list], ["install-dxvk"])
+        saved = self.saved()
+        self.assertEqual((saved.name, saved.controller_mode, saved.audio_preset, saved.main_refresh),
+                         ("Cab", "mapped", "safe", "60"))
+        self.assertEqual([call.args[1] for call in self.run_game.call_args_list], [["-cfg"], []])
+        self.assertEqual(len(list((self.root / "data/applications").glob("*.desktop"))), 1)
+
+    def test_setup_can_switch_back_to_an_arcade_controller(self):
+        self.invoke("add", str(self.iidx))
+        for answers, mode in ((["2", "", ""], "mapped"), (["1", "", ""], "raw"), (["", "", ""], "raw")):
+            with redirect_stdout(io.StringIO()), mock.patch("builtins.input", side_effect=answers):
+                commands._ask_settings(self.iidx)
+            self.assertEqual(self.saved().controller_mode, mode)
+
+    def test_output_can_be_cut_short(self):
+        reader, writer = os.pipe()
+        os.close(reader)
+        with os.fdopen(writer, "wb") as closed:
+            result = sp.run([sys.executable, "-B", commands.LAUNCHER_BIN, "help", "flags"], stdout=closed, stderr=sp.PIPE)
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+
+    def test_setup_stops_when_something_is_still_missing(self):
+        self.stdin.isatty.return_value = True
+        missing, manual = [("dxvk", "blocking", "install-dxvk")], [("wine", "blocking", None)]
+        with self.checks(missing + manual, missing + manual), mock.patch.object(
+                commands, "run_fix", side_effect=RuntimeError("Offline")):
+            output = self.invoke("setup", str(self.iidx), status=1, answers=["", "y", "y", "n"])
+        self.assertIn("Offline", output)
+        self.assertIn("then run: spice2tux setup iidx-main", output)
+        self.run_game.assert_not_called()
+
+    def test_running_out_of_answers_is_not_a_crash(self):
+        self.stdin.isatty.return_value = True
+        with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()), mock.patch("builtins.input", side_effect=EOFError):
+            self.assertEqual(cli.entrypoint(["setup"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -22,7 +22,7 @@ from urllib.parse import urlencode
 import zipfile
 
 from spice2tux import __main__ as cli
-from spice2tux import amdgpu, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts, web_gui
+from spice2tux import amdgpu, commands, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts, web_gui
 
 NODE = shutil.which("node")
 # Minimal PE headers with the signature at offset 64 and a COFF machine field.
@@ -1301,6 +1301,28 @@ class ServerTests(IsolatedLibrary):
             self.post_game("launch", mode="cfg")
             self.assertEqual(popen.call_args.args[0], command + ["--", "-cfg"])
 
+    def test_mode_problem_comes_only_from_the_current_launch(self):
+        (self.game / "spice64.exe").touch()
+        self.post_game("add")
+        log = self.state / "logs/launcher.log"
+        log.parent.mkdir(parents=True)
+        log.write_text("W:iidx: game is using LDJ I/O but spice TDJ mode is turned on!\n")
+        os.utime(log, (1, 1))
+        self.assertNotIn("mode_problem", self.log())
+        with (mock.patch.object(sp, "Popen") as popen,
+              mock.patch.object(web_gui, "diagnostics", diagnostics)):
+            popen.return_value.poll.return_value = None
+            self.post_game("launch", mode="play")
+            self.assertNotIn("mode_problem", self.log())  # Still the previous launch's log.
+            now = time.time() + 1  # File times can lag slightly behind time.time().
+            os.utime(log, (now, now))
+            self.assertIn("Force TDJ Mode", self.log()["mode_problem"])
+            popen.return_value.poll.return_value = 0
+            self.assertIn("Force TDJ Mode", self.log()["mode_problem"])
+            log.write_text("M:iidx: i/o mode validation passed\n")
+            os.utime(log, (now, now))
+            self.assertEqual(self.log()["mode_problem"], "")
+
     def test_concurrent_launches_share_one_process(self):
         (self.game / "spice64.exe").touch()
         self.post_game("add")
@@ -1459,7 +1481,7 @@ class EntryPointTests(IsolatedLibrary):
 
     def test_explicit_gui_by_saved_name_and_passthrough(self):
         self.assertEqual(cli.parse_cli(["--gui", "--", "--gui"]), ({"gui": True}, ["--gui"]))
-        self.assertIn("--gui", cli.HELP)
+        self.assertIn("--gui", cli.FLAGS_HELP)
         self.assertEqual(cli.main(["--gui"]), 0)
         self.serve.assert_called_once_with(initial_game=None)
         config.register_game(self.game, "My Game")
@@ -1469,7 +1491,7 @@ class EntryPointTests(IsolatedLibrary):
     def test_empty_argv(self):
         with redirect_stdout(io.StringIO()) as output:
             self.assertEqual(cli.main([]), 0)
-        self.assertEqual(output.getvalue(), cli.HELP)
+        self.assertEqual(output.getvalue(), commands.help_text())
         self.serve.assert_not_called()
         for name in ("DISPLAY", "WAYLAND_DISPLAY"):
             with mock.patch.dict(os.environ, {name: ":1"}):

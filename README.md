@@ -8,6 +8,7 @@ Run **spice2x games** on Linux with **unmodified [spice2x](https://github.com/sp
 - **Low-latency PipeWire audio** out of the box (built-in PipeWire ASIO bridge for ASIO and exclusive-WASAPI spice2x games — no JACK or WineASIO setup needed).
 - **Working DirectSound FX & WMAv2 audio decoding** under Wine (drop-in `dsdmo.dll` and `SpiceWMA.dll` plugins).
 - **Smooth 120 Hz display sync & portrait rotation** across KDE Plasma, Hyprland, wlroots, GNOME (`gdctl`), and X11 (restoring your desktop automatically on exit).
+- **A warning when IIDX runs in the wrong mode**, such as when a game update turns off your Force TDJ Mode patch, and how to fix it.
 - **Optional software video recording** on AMD/Intel GPUs (`--software-recorder`).
 - **Dual-boot friendly** — DXVK, DirectX June 2010, configs, and Wine plugins live in `~/.local/share/spice2tux/` and are symlinked into isolated per-game Wine prefixes, keeping your game folders 100% Windows-clean.
 
@@ -45,30 +46,45 @@ In the **Spice2Tux** launcher:
 3. Install **DXVK** and **DirectX June 2010** if prompted. 64-bit IIDX, SDVX and NOSTALGIA need both, 64-bit pop'n, Chase Chase Jokers and DANCERUSH need DXVK, and 64-bit DDR needs DirectX if its `com` folder still has the 32-bit sound engine.
 4. Click **Configure** to open spicecfg, then hit **Play**.
 
-Or from the CLI:
+Or do it all in a terminal:
 ```bash
-# Add official spice2x to the game folder (skip this if it's already there)
-spice2tux --game /path/to/game --install-spice2x
+# Finds the game, installs what it needs, and helps with settings, controls and shortcuts
+spice2tux setup /path/to/game
 
-# One-time DXVK / DirectX June 2010 install (skip this if Steam/Proton already has them)
-spice2tux --install-dxvk
-spice2tux --install-directx
-
-# Check that Wine, Vulkan, DXVK, GStreamer, PipeWire, and your card reader are detected
-spice2tux --game /path/to/game --check
-
-# Open spicecfg to bind your controller
-spice2tux --game /path/to/game -- -cfg
-
-# Launch (pass any normal spice2x flags after your Linux options)
-spice2tux --game /path/to/game [your spice2x flags]
+# Play (you can add any spice2x flags)
+spice2tux play iidx
 ```
+
+---
+
+## Terminal Commands
+
+You can do everything without the launcher window. Run `spice2tux help` for the full list and `spice2tux help COMMAND` for details.
+
+| Command | What it does |
+| --- | --- |
+| `spice2tux setup [GAME]` | Adds a game and sets it up step by step. Run it again any time. `--yes` accepts the defaults without asking, for scripts. |
+| `spice2tux play [GAME]` | Starts a game. Extra options and spice2x flags apply to this launch only. |
+| `spice2tux configure [GAME]` | Opens spicecfg for controls, card readers and patches. |
+| `spice2tux settings [GAME] [NAME=VALUE...]` | Shows or changes a game's settings, such as `fps=on`, `audio-preset=low` or `flags="-scard -ea"`. `NAME=default` undoes a change. |
+| `spice2tux list` / `add` / `remove` | Manages your library. Removing a game keeps its files and settings. |
+| `spice2tux check [GAME]` | Checks that a game has everything it needs, and shows how to fix what's missing. |
+| `spice2tux install COMPONENT...` | Downloads `spice2x` (into a game folder), `dxvk`, `directx` or `nvidia-stubs`. |
+| `spice2tux wine` | Shows the Wine and Proton versions you can use. |
+| `spice2tux shortcut [GAME]` | Adds a game to your applications menu, or to Steam with `--steam`. |
+| `spice2tux log [GAME]` / `report [GAME]` | Prints the last launch's log, or a report to share when asking for help. |
+| `spice2tux fix-card-reader` | Fixes card reader drivers. |
+| `spice2tux uninstall` | Removes Spice2Tux. See [Uninstalling](#uninstalling). |
+
+`GAME` is the folder name, library name or code of a saved game, or part of its name. A path works too. You can leave it out inside a game folder, or if you only have one game.
 
 ---
 
 ## Useful Options
 
-These are `spice2tux`'s own Linux options (any standard spice2x flags like `-scard`, `-url`, `-p`, `-ea`, `-iidxtdj`, `-autoorientation`, etc. pass straight through to `spice64.exe`):
+These flags work without a command, as in `spice2tux --game /path/to/game --check`. Shortcuts and Steam entries use them. The ones that change how a game runs, such as `--fps`, also work with `spice2tux play`. `spice2tux help flags` lists them all.
+
+Any standard spice2x flags like `-scard`, `-url`, `-p`, `-ea`, `-iidxtdj` and `-autoorientation` pass straight through to `spice64.exe`.
 
 - `--gui` — Opens the desktop launcher (also the default when running `spice2tux` with no arguments on a desktop).
 - `--save-config` / `--add-game` / `--list-games` — Persist per-game options & spice2x flags or manage your saved game library.
@@ -103,12 +119,27 @@ These are `spice2tux`'s own Linux options (any standard spice2x flags like `-sca
 1. Install `pcsclite` and `ccid` (plus `acsccid` on Arch / `libacsccid1` on Debian & Ubuntu / `pcsc-lite-acsccid` on Fedora for ACS ACR122U/ACR1252U readers), and turn on the card reader option in spicecfg (**Configure**).
 2. If the launcher shows a card reader problem under **Details**, click **Fix Card Reader** or run:
    ```bash
-   spice2tux --fix-card-reader
+   spice2tux fix-card-reader
    ```
    *(Or manually enable `pcscd.socket` and, for ACR122U readers, blacklist `pn533`, `pn533_usb`, and `nfc` in `/etc/modprobe.d/blacklist-pn533.conf`.)*
-3. Confirm your reader shows up under `PC/SC readers` with `spice2tux --game /path/to/game --check`.
+3. Confirm your reader shows up under `PC/SC readers` with `spice2tux report GAME`.
 
-Games launched by `spice2tux` automatically ignore YubiKey readers so your card reader gets slot 1. Other applications can still use your YubiKey. Run `--check` to see which readers are ignored, or set `SPICE2TUX_ALLOW_YUBIKEY=1` to show them in the game too.
+Games launched by `spice2tux` automatically ignore YubiKey readers so your card reader gets slot 1. Other applications can still use your YubiKey. Run `spice2tux report GAME` to see which readers are ignored, or set `SPICE2TUX_ALLOW_YUBIKEY=1` to show them in the game too.
+
+---
+
+## Uninstalling
+
+```bash
+spice2tux uninstall
+```
+
+This removes the program, your game shortcuts and your Steam entries. It shows you the list and asks first. Exit Steam before you start if you've added games to it.
+
+- Your settings, key bindings, downloads and Wine prefixes stay in `~/.local/share/spice2tux`, so you can reinstall later. Add `--purge` to delete them too.
+- Your game folders are never touched, and neither is a Wine prefix you chose yourself, apart from putting back the DLLs that Spice2Tux replaced.
+- **Installed from the tarball?** `./install.sh --uninstall` in the extracted folder does the same, and also takes `--purge`.
+- **Installed from the AUR?** Run `spice2tux uninstall` first, then remove the `spice2tux-bin` package with pacman.
 
 ---
 
