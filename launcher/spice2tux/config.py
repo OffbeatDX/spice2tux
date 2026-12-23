@@ -25,14 +25,12 @@ AUDIO_PRESETS = {
     "safe": ("128", "128"),
 }
 MAIN_REFRESH = ("auto", "60", "120")
-WINDOW_MODES = ("auto", "windowed", "fullscreen")
 SUB_REFRESH = ("keep", "60", "120")
 _CHOICES = {
     "audio": ("auto", "pipewire", "wineasio", "wasapi"),
     "audio_preset": ("", *AUDIO_PRESETS),
     "gpu_profile": ("auto", "standard", "peak"),
     "main_refresh": MAIN_REFRESH,
-    "window_mode": WINDOW_MODES,
     "sub_refresh": SUB_REFRESH,
     "controller_mode": ("", "raw", "mapped"),
 }
@@ -117,7 +115,6 @@ class GameConfig:
     audio_preset: str = ""
     gpu_profile: str = "auto"
     main_refresh: str = "auto"
-    window_mode: str = "auto"
     sub_refresh: str = "keep"
     keep_refresh: bool = False
     software_recorder: bool = False
