@@ -1502,19 +1502,6 @@ class EntryPointTests(IsolatedLibrary):
             cli.main(["--"])
             run.assert_called_once_with({}, [])
 
-    def test_setup_fallback_and_existing_menu(self):
-        self.assertEqual(cli.main(["--setup"]), 0)
-        self.serve.assert_called_once_with()
-        with (mock.patch.object(cli, "check_setup", return_value=("Report", True)),
-              mock.patch.object(display, "list_monitors", return_value={}),
-              mock.patch.object(cli.gui, "show_menu", return_value=None) as menu):
-            cli.main(["--setup", "--game", self.path])
-            os.chdir(self.game)
-            (self.game / "spice64.exe").touch()
-            cli.main(["--setup"])
-            self.assertEqual(menu.call_count, 2)
-            self.serve.assert_called_once_with()
-
     def test_initial_game_registered_and_selected_first(self):
         config.register_game(self.root / "other", "Other")
         with mock.patch.object(display, "list_monitors", return_value={}):

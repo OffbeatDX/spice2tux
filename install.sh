@@ -96,11 +96,11 @@ if [[ -f "$src_dir/assets/spice2tux.svg" ]]; then
 fi
 
 # Use the same Exec escaping as per-game shortcuts, including for custom bin paths.
-setup_exec=$(python3 -IB - "$install_root/launcher" "$bin_dir/spice2tux" <<'PY'
+launcher_exec=$(python3 -IB - "$install_root/launcher" "$bin_dir/spice2tux" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 from spice2tux.shortcuts import desktop_exec_quote
-print(desktop_exec_quote([sys.argv[2], "--setup"]))
+print(desktop_exec_quote([sys.argv[2]]))
 PY
 )
 install -Dm644 /dev/stdin "$data_home/applications/spice2tux.desktop" <<EOF
@@ -108,7 +108,7 @@ install -Dm644 /dev/stdin "$data_home/applications/spice2tux.desktop" <<EOF
 Type=Application
 Name=Spice2Tux
 Comment=Run spice2x arcade games on Linux
-Exec=$setup_exec
+Exec=$launcher_exec
 Icon=spice2tux
 Categories=Game;Utility;
 Terminal=false

@@ -82,15 +82,11 @@ Icon=spice2tux
 Categories=Game;
 Terminal=false
 StartupNotify=true
-Actions=Configure;Setup;
+Actions=Configure;
 
 [Desktop Action Configure]
 Name=Configure
 Exec={desktop_exec_quote(base + ["--", "-cfg"])}
-
-[Desktop Action Setup]
-Name=Setup
-Exec={desktop_exec_quote(base + ["--setup"])}
 """.encode("utf-8")
     _check_destination(path, game_dir)
     _atomic_write(path, entry, 0o644)
