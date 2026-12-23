@@ -258,6 +258,30 @@ class ServerTests(IsolatedLibrary):
                         capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    @unittest.skipUnless(NODE, "Node.js is needed to draw the library")
+    def test_every_game_looks_the_same_in_the_library(self):
+        _, page = self.request("/")
+        draw = page[page.index("function icon(name)"):page.index("function canFix(")]
+        result = sp.run([NODE, "--input-type=module"], input="""
+            import assert from "node:assert/strict";
+            const element = tag => ({tag, items: [], append(...items) { this.items.push(...items); }, setAttribute() {},
+                                     replaceChildren(...items) { this.items = items; }, classList: {toggle() {}}});
+            const document = {createElement: element, createElementNS: (_, tag) => element(tag)};
+            const library = element("nav");
+            Object.assign(library, {querySelector: () => null, children: library.items});
+            const $ = id => id === "library" ? library : {}, running = new Set();
+            const selected = null;
+            const games = [["SOUND VOLTEX", "KFC", "/a/sdvx"], ["Polaris Chord", "XIF", "/a/pchord"], ["Mine", "", "/a/x"],
+                           ["jubeat", "L44", "/a/one"], ["jubeat", "L44", "/b/two"]].map(([name, model, path]) => ({name, model, path}));
+        """ + draw + """
+            renderLibrary();
+            const rows = library.items.map(({items: [tile, text]}) => [tile.className, tile.items[0].tag, ...text.items.map(i => i.textContent)]);
+            assert.deepEqual(rows, [["tile", "svg", "SOUND VOLTEX", "KFC"], ["tile", "svg", "Polaris Chord", "XIF"],
+                                    ["tile", "svg", "Mine", "No game code"],
+                                    ["tile", "svg", "jubeat", "L44 · a/one"], ["tile", "svg", "jubeat", "L44 · b/two"]]);
+        """, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     @unittest.skipUnless(NODE, "Node.js is needed to exercise auto-save")
     def test_auto_save_debounce_flags_and_serialized_flush(self):
         self.run_gui_script("""
@@ -664,7 +688,6 @@ class ServerTests(IsolatedLibrary):
             "extra_spice_args": """-scard   -k 'Driver file.dll' -windowpos -1920,0""",
         }
         updated = self.post_game("config", config=settings)
-        self.assertEqual(updated["title"], "SOUND VOLTEX")
         settings["extra_spice_args"] = ["-scard", "-k", "Driver file.dll", "-windowpos", "-1920,0"]
         self.assertEqual(shlex.split(updated["flags"]), settings["extra_spice_args"])
         self.assertEqual(updated["config"], settings | {"wine": "/opt/Wine runner", "wine_prefix": "", "exe": ""})

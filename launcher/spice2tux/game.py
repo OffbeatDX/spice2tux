@@ -222,6 +222,14 @@ def default_exe(game_dir: Path) -> str:
     return detected.spice_exe if detected else "spice64.exe"
 
 
+def default_name(game_dir: Path, model: str) -> str:
+    """The game's title, or its folder's name if the game isn't recognized."""
+    if model in GAMES:
+        return GAMES[model].display_name
+    detected = detect_game_data(game_dir)
+    return detected.title if detected and detected.title else game_dir.name
+
+
 # Canonicalize known spice2x option aliases so host checks never miss user config.
 ALIASES = {
     "sp2x-iidxtdjw": "iidxtdjw",

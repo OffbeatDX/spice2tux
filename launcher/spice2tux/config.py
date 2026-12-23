@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import tempfile
 
-from .game import GAMES
+from .game import default_name
 
 ASIO_SIZES = ("32", "64", "128", "256", "512", "1024")
 PW_SIZES = ("16", *ASIO_SIZES)
@@ -206,10 +206,26 @@ def register_game(game_dir: Path, name: str, model: str = "", profile: str | Non
             entries[i] = updated
             break
     else:
-        title = GAMES.get(model)
-        label = name or (title.display_name if title else resolved.name)
-        entries.append(GameEntry(str(resolved), label, model, profile or ""))
+        entries.append(GameEntry(str(resolved), name or default_name(resolved, model), model, profile or ""))
     _save_registry(entries, path)
+    return entries
+
+
+def name_games(*, path: Path | None = None) -> list[GameEntry]:
+    """The library, with games that were named after their folder renamed to their title.
+
+    A name the player chose is saved in the game's settings, and stays.
+    """
+    entries = load_registry(path)
+    changed = False
+    for entry in entries:
+        folder = Path(entry.path)
+        if entry.name == folder.name and not load_game_config(game_state_dir(folder)).name:
+            name = default_name(folder, entry.model)
+            changed |= name != entry.name
+            entry.name = name
+    if changed:
+        _save_registry(entries, path)
     return entries
 
 

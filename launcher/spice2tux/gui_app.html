@@ -62,17 +62,8 @@ nav small { font-size: 12px; font-weight: 450; margin-top: 2px }
 nav svg, h2 svg { color: var(--accent) }
 nav svg { width: 23px; height: 23px }
 .tile { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px;
-        border: 1px solid #ffffff1c; background: #2b2024; color: #fff; font-size: 11px; font-weight: 780; letter-spacing: -.02em }
+        border: 1px solid #ffffff1c; background: #2b2024 }
 .tile svg { width: 21px; height: 21px }
-.tile.LDJ { background: linear-gradient(145deg, #1f9bc9, #123a6e) }
-.tile.KFC { background: linear-gradient(145deg, #c23b9d, #3a2a86) }
-.tile.M39 { background: linear-gradient(145deg, #d9721f, #a62a4e) }
-.tile.MDX { background: linear-gradient(145deg, #c98a00, #b3202a) }
-.tile.UJK { background: linear-gradient(145deg, #7a3fd1, #b0203f) }
-.tile.L44 { background: linear-gradient(145deg, #0f8f94, #23703a); font-size: 10px }
-.tile.XIF { background: linear-gradient(145deg, #3d8fd6, #3b34a0) }
-.tile.PAN { background: linear-gradient(145deg, #a8812f, #55321f) }
-.tile.REC { background: linear-gradient(145deg, #e0407f, #6226a8) }
 #quit { justify-content: start; margin-top: 12px }
 main { margin-left: 250px; padding: clamp(20px, 2.8vw, 40px) clamp(20px, 3.5vw, 48px) }
 #game { max-width: 1100px; margin: auto }
@@ -565,7 +556,6 @@ const fixes = {
 };
 const runtimeActions = ["install-dxvk", "install-directx"];
 const launchModes = new Map();
-const tiles = {LDJ: "IIDX", KFC: "SDVX", M39: "pop’n", MDX: "DDR", UJK: "CCJ", L44: "jubeat", XIF: "PC", PAN: "NOST", REC: "DRS"};
 const flagsUnsaved = "Flags not saved. Check Advanced.";
 
 async function api(route, body, options) {
@@ -652,15 +642,13 @@ function renderLibrary() {
     title.textContent = game.name;
     text.append(title);
     const duplicate = games.some(other => other !== game && other.name === game.name);
-    if (duplicate || (game.title && game.title !== game.name)) {
-      const subtitle = document.createElement("small");
-      subtitle.textContent = duplicate ? game.path.split("/").slice(-2).join("/") : game.title;
-      text.append(subtitle);
-    }
+    const subtitle = document.createElement("small");
+    subtitle.textContent = [game.model || "No game code", ...(duplicate ? [game.path.split("/").slice(-2).join("/")] : [])].join(" · ");
+    text.append(subtitle);
     const tile = document.createElement("div");
-    tile.className = "tile " + (tiles[game.model] ? game.model : "");
+    tile.className = "tile";
     tile.setAttribute("aria-hidden", "true");
-    tile.append(tiles[game.model] || icon("pad"));
+    tile.append(icon("pad"));
     button.replaceChildren(tile, text);
     button.title = game.path;
     button.classList.toggle("running", running.has(game.path));
@@ -839,7 +827,7 @@ function updateStatus() {
 }
 
 function showTitle(game) {
-  $("profile").textContent = game.title !== game.name ? game.title : "";
+  $("profile").textContent = game.model;
   $("profile").hidden = !$("profile").textContent;
   $("title").textContent = game.name;
 }

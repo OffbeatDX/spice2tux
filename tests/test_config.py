@@ -9,7 +9,7 @@ import unittest
 from unittest import mock
 
 from spice2tux import __main__ as cli
-from spice2tux import config
+from spice2tux import config, game
 
 
 class GameTestCase(unittest.TestCase):
@@ -145,6 +145,24 @@ class RegistryTests(GameTestCase):
             {"path": str(self.game), "name": "Valid", "profile": None, "future": True},
         ]))
         self.assertEqual(config.load_registry(path), [config.GameEntry(str(self.game), "Valid")])
+
+
+    def test_games_are_named_by_title_unless_the_player_chose_a_name(self):
+        def titles(folder):
+            return mock.Mock(title={"ddr": "DanceDanceRevolution", "pchord": "Polaris Chord"}[folder.name]
+                             ) if folder.name in ("ddr", "pchord") else None
+
+        with mock.patch.object(game, "detect_game_data", side_effect=titles):
+            self.assertEqual(config.register_game(self.root / "ddr", "", "MDX")[-1].name, "DanceDanceRevolution")
+            self.assertEqual(config.register_game(self.root / "unknown", "", "")[-1].name, "unknown")
+            # Older versions named these after their folder. A chosen name stays, even if it matches the folder.
+            config.register_game(self.root / "pchord", "pchord", "XIF")
+            config.register_game(self.root / "own/ddr", "ddr", "MDX")
+            config.save_game_config(config.game_state_dir(self.root / "own/ddr"), config.GameConfig(name="ddr"))
+            config.register_game(self.root / "mine/pchord", "My Cabinet", "XIF")
+            names = [entry.name for entry in config.name_games()]
+        self.assertEqual(names, ["DanceDanceRevolution", "unknown", "Polaris Chord", "ddr", "My Cabinet"])
+        self.assertEqual([entry.name for entry in config.load_registry()], names)
 
 
 class CliTests(GameTestCase):
