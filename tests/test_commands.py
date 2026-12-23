@@ -211,18 +211,18 @@ class CommandTests(unittest.TestCase):
               mock.patch.object(commands, "ask_folder", side_effect=["", "/nope", str(self.iidx)]),
               mock.patch.object(commands, "run_fix", return_value=True) as fix):
             self.invoke("setup", answers=[
-                "Cab", "", "y", "2", "4", "3", "2",  # Name, install DXVK, change settings
+                "Cab", "", "y", "2", "4", "2",  # Name, install DXVK, change settings
                 "", "n", "y", "y"])  # spicecfg, card reader, menu entry, play
         self.assertEqual([call.args[0] for call in fix.call_args_list], ["install-dxvk"])
         saved = self.saved()
-        self.assertEqual((saved.name, saved.controller_mode, saved.audio_preset, saved.window_mode, saved.main_refresh),
-                         ("Cab", "mapped", "safe", "fullscreen", "60"))
+        self.assertEqual((saved.name, saved.controller_mode, saved.audio_preset, saved.main_refresh),
+                         ("Cab", "mapped", "safe", "60"))
         self.assertEqual([call.args[1] for call in self.run_game.call_args_list], [["-cfg"], []])
         self.assertEqual(len(list((self.root / "data/applications").glob("*.desktop"))), 1)
 
     def test_setup_can_switch_back_to_an_arcade_controller(self):
         self.invoke("add", str(self.iidx))
-        for answers, mode in ((["2", "", "", ""], "mapped"), (["1", "", "", ""], "raw"), (["", "", "", ""], "raw")):
+        for answers, mode in ((["2", "", ""], "mapped"), (["1", "", ""], "raw"), (["", "", ""], "raw")):
             with redirect_stdout(io.StringIO()), mock.patch("builtins.input", side_effect=answers):
                 commands._ask_settings(self.iidx)
             self.assertEqual(self.saved().controller_mode, mode)

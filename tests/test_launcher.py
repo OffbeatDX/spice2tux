@@ -101,7 +101,7 @@ class LauncherTests(unittest.TestCase):
             (root / "prop/ea3-config.xml").write_text(
                 "<ea3><soft><model>M39</model><spec>D</spec></soft></ea3>"
             )
-            info = game.resolve_game(root, root / "prefix", [])
+            info = game.resolve_game(root, root / "prefix", ["-w"])
             monitors = {
                 "DP-1": display.Monitor(1920, 1080, 0, 0, 120.0),
                 "HDMI-1": display.Monitor(1280, 720, 1920, 0, 60.0),
@@ -113,41 +113,40 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("-popnwsubborderless", args)
             self.assertNotIn("-sdvxwsubsize", args)
 
-    def test_window_mode(self):
+    def test_windowed_mode_comes_from_spice2x_options(self):
         def info(model, profile=None, **options):
             return game.GameInfo(model, "A", profile, Path("/m"), options, "")
 
-        tdj = info("LDJ", "LDJ", iidxtdj="")
-        for target, auto in ((tdj, True), (info("KFC", "KFC"), True), (info("MDX"), True), (info("REC"), True),
-                             (info("PAN"), False), (info("XIF"), False)):
-            for mode, expected in (("auto", auto), ("windowed", True), ("fullscreen", False)):
-                self.assertEqual(cli.runs_windowed({"window-mode": mode}, target), expected, (target.model, mode))
-            self.assertEqual(cli.runs_windowed({}, target), auto)
-        # spicecfg's windowed option wins, and spicecfg itself is left alone.
-        self.assertTrue(cli.runs_windowed({"window-mode": "fullscreen"}, info("LDJ", "LDJ", w="")))
-        self.assertFalse(cli.runs_windowed({"window-mode": "windowed"}, info("LDJ", "LDJ", cfg="")))
-        with self.assertRaises(ValueError):
-            cli.parse_cli(["--window-mode=full"])
-
         monitors = {"A": display.Monitor(2560, 1440, 0, 0, 120.0), "B": display.Monitor(1920, 1080, 2560, 0, 60.0)}
-        args = cli.build_spice_args([], tdj, monitors, windowed=False, asio_driver="Spice2x PipeWire")
+        tdj = info("LDJ", "LDJ", iidxtdj="")
+        for target in (tdj, info("LDJ", "LDJ"), info("KFC", "KFC"), info("M39", "M39"), info("MDX"), info("REC"), info("PAN")):
+            args = cli.build_spice_args([], target, monitors)
+            self.assertFalse([arg for arg in args if arg == "-w" or "window" in arg or "wsub" in arg], target.model)
+            # The option is already in spicecfg or the player's flags, so it isn't added again.
+            target.options["w"] = ""
+            args = cli.build_spice_args([], target, monitors)
+            self.assertNotIn("-w", args)
+            self.assertEqual("-windowsize" in args, target.model != "PAN", target.model)
+        # The player's own window settings win.
+        args = cli.build_spice_args([], info("LDJ", "LDJ", w="", windowborder="0", windowsize="1280,720"), monitors)
+        self.assertNotIn("-windowborder", args)
+        self.assertNotIn("-windowsize", args)
+
+        args = cli.build_spice_args([], info("LDJ", "LDJ", iidxtdj=""), monitors, asio_driver="Spice2x PipeWire")
         self.assertEqual(args, ["-runas", "user", "-iidxasio", "Spice2x PipeWire", "-asiodownmix", "front"])
         # A landscape screen has no portrait mode for KFC.
         portrait = {"A": display.Monitor(1440, 2560, 0, 0, 120.0)}
-        for screens, options, expected in ((monitors, {}, True), (portrait, {}, False),
+        for screens, options, expected in ((monitors, {}, True), (portrait, {}, False), (monitors, {"w": ""}, False),
                                            (monitors, {"autoorientation": "1"}, False)):
-            args = cli.build_spice_args([], info("KFC", "KFC", **options), screens, windowed=False)
+            args = cli.build_spice_args([], info("KFC", "KFC", **options), screens)
             self.assertEqual("-sdvxlandscape" in args, expected, (screens, options))
-        self.assertNotIn("-sdvxlandscape", cli.build_spice_args([], info("KFC", "KFC"), monitors))
-        self.assertEqual(cli.build_spice_args([], info("PAN"), monitors, windowed=True)[2:],
-                         ["-w", "-windowborder", "1", "-windowsize", "2560,1440", "-windowpos", "0,0"])
 
     def test_one_monitor_uses_the_subscreen_overlay(self):
         one = {"A": display.Monitor(2560, 1440, 0, 0, 120.0)}
         two = one | {"B": display.Monitor(1920, 1080, 2560, 0, 60.0)}
 
         def nosub(model, monitors, **options):
-            info = game.GameInfo(model, "A", model, Path("/m"), options, "")
+            info = game.GameInfo(model, "A", model, Path("/m"), options | {"w": ""}, "")
             return [arg for arg in cli.build_spice_args([], info, monitors) if arg.endswith("nosub")]
 
         self.assertEqual(nosub("LDJ", one, iidxtdj=""), ["-iidxnosub"])
@@ -164,7 +163,7 @@ class LauncherTests(unittest.TestCase):
 
     def test_one_monitor_puts_the_kfc_subscreen_beside_the_game(self):
         def args(monitors, **options):
-            info = game.GameInfo("KFC", "G", "KFC", Path("/m"), options, "")
+            info = game.GameInfo("KFC", "G", "KFC", Path("/m"), options | {"w": ""}, "")
             with mock.patch.object(display, "fit_workarea", side_effect=lambda mon: mon):
                 return " ".join(cli.build_spice_args([], info, monitors))
 
@@ -292,7 +291,7 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(hooks("XIF", ["-cfg"], inject_xif_fixes=True), [])
         self.assertEqual(hooks("UJK", inject_xif_fixes=True), [])
 
-    def test_iidx_without_tdj_gets_window_and_bridge_at_60_hz(self):
+    def test_iidx_without_tdj_gets_bridge_at_60_hz_and_no_subscreen(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.assertIsNone(game.detect_profile(root, root, "LDJ", "A", {}))
@@ -301,10 +300,9 @@ class LauncherTests(unittest.TestCase):
             for options, hz in (({}, 60), ({"iidxtdj": ""}, 120), ({"iidxtdjw": ""}, 120)):
                 with self.subTest(options=options):
                     profile = game.detect_profile(root, root, "LDJ", "A", options)
-                    info = game.GameInfo("LDJ", "A", profile, root, options, "")
+                    info = game.GameInfo("LDJ", "A", profile, root, options | {"w": ""}, "")
                     self.assertEqual((profile, info.refresh_hz), ("LDJ", hz))
                     args = cli.build_spice_args([], info, monitors, asio_driver="Spice2x PipeWire")
-                    self.assertIn("-w", args)
                     self.assertIn("-iidxasio", args)
                     self.assertEqual("-iidxwsubsize" in args, hz == 120)
             self.assertIn("maxFrameRate = 60;", display.dxvk_config(False, 60))
@@ -356,14 +354,12 @@ class LauncherTests(unittest.TestCase):
                 self.assertNotIn("-audiohookdisable", args(model, **{flag: ""}))
         self.assertNotIn("-audiohookdisable", args("J44"))
 
-    def test_rec_gets_shared_audio_a_window_and_its_plugin(self):
-        monitors = {"A": display.Monitor(2560, 1440, 10, 20, 165.0)}
-
+    def test_rec_gets_shared_audio_and_its_plugin(self):
         def args(model="REC", plugin=True, **options):
             info = game.GameInfo(model, "A", None, Path("/m"), options, "")
-            return " ".join(cli.build_spice_args([], info, monitors, inject_rec_fixes=plugin))
+            return " ".join(cli.build_spice_args([], info, {}, inject_rec_fixes=plugin))
 
-        self.assertIn("-k SpiceREC.dll -wasapishared -w -windowborder 1 -windowsize 2560,1440 -windowpos 10,20", args())
+        self.assertIn("-k SpiceREC.dll -wasapishared", args())
         for flag in ("wasapishared", "audiobackend", "asioconvert", "cfg"):
             self.assertNotIn("-wasapishared", args(**{flag: ""}))
         self.assertNotIn("SpiceREC.dll", args(plugin=False) + args(cfg="") + args("MDX"))
@@ -378,17 +374,19 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0], ["wine", "regsvr32", "/s", r"Z:\runtime\directx\xactengine2_10.dll"])
             self.assertEqual("couldn't register" in log.getvalue(), logged)
 
-    def test_mdx_fills_the_screen_with_a_window(self):
+    def test_windowed_mdx_and_rec_fill_the_screen(self):
         monitors = {"A": display.Monitor(2560, 1440, 10, 20, 165.0)}
 
-        def args(**options):
-            return " ".join(cli.build_spice_args([], game.GameInfo("MDX", "A", None, Path("/m"), options, ""), monitors))
+        def args(model="MDX", **options):
+            info = game.GameInfo(model, "A", None, Path("/m"), options | {"w": ""}, "")
+            return " ".join(cli.build_spice_args([], info, monitors))
 
-        self.assertIn("-w -windowborder 1 -windowsize 2560,1440 -windowpos 10,20", args())
+        for model in ("MDX", "REC"):
+            self.assertIn("-windowborder 1 -windowsize 2560,1440 -windowpos 10,20", args(model))
         for flag in ("ddrsd", "o"):
-            self.assertIn("-w", args(**{flag: ""}))
+            self.assertIn("-windowborder 1", args(**{flag: ""}))
             self.assertNotIn("-windowsize", args(**{flag: ""}))
-        self.assertNotIn("-w", args(cfg=""))
+        self.assertNotIn("-window", args(cfg=""))
 
     def test_games_without_a_profile_never_ask_wine_to_rotate_the_screen(self):
         monitors = {"A": display.Monitor(1920, 1080, 0, 0, 60.0)}

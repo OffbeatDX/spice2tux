@@ -155,7 +155,6 @@ SETTINGS = {
     "pw-quantum": Setting("PipeWire buffer in frames", config.PW_SIZES),
     "asio-buffer": Setting("ASIO buffer in frames", config.ASIO_SIZES),
     "panel": Setting("Monitor for the touch panel, such as DP-2"),
-    "window-mode": Setting("Full screen, or a window that fills the screen", config.WINDOW_MODES),
     "main-refresh": Setting("Use 60 with a 60 Hz patch", config.MAIN_REFRESH),
     "sub-refresh": Setting("Second monitor's rate while you play", config.SUB_REFRESH),
     "keep-refresh": Setting("Leave monitors at their desktop refresh rate", ("on", "off")),
@@ -440,8 +439,6 @@ def _ask_settings(folder: Path) -> None:
         "audio-preset": pick("Audio buffer? Lower has less delay. Raise it if you hear crackling.", [
             ("default", "Default for this game"), ("low", "Low, 32 frames"),
             ("balanced", "Balanced, 64 frames"), ("safe", "Safe, 128 frames")], saved.audio_preset or "default"),
-        "window-mode": pick("How should the game fill your screen?", [
-            ("auto", "Automatic"), ("windowed", "Borderless window"), ("fullscreen", "Full screen")], saved.window_mode),
         "main-refresh": pick("Refresh rate the game expects?", [
             ("auto", "Automatic"), ("60", "60 Hz, if you use a 60 Hz patch"), ("120", "120 Hz")], saved.main_refresh),
     }
