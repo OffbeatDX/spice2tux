@@ -393,6 +393,12 @@ def _pcsc_filter_path(runtime: Path) -> str | None:
     return path
 
 
+# Wine picks fonts by language, and LDJ's boot screen gets the wrong ones in Spanish or Korean, for example.
+# Japanese looks the same as English, but if that locale isn't installed, Wine can't open some folders with
+# accents or Japanese characters in their name. This one is English, and comes with glibc.
+GAME_LOCALE = "C.UTF-8"
+
+
 def build_environment(
     opts: dict,
     prefix: Path,
@@ -407,7 +413,7 @@ def build_environment(
     host_rotated: bool,
     asio_ring_path: str | None = None,
 ) -> dict[str, str]:
-    env = os.environ.copy()
+    env = os.environ | {"LC_ALL": GAME_LOCALE}
     env["WINEPREFIX"] = str(prefix)
     env["DXVK_LOG_PATH"] = str(log_dir)
     env.setdefault("WINEDEBUG", "-all")
@@ -720,6 +726,16 @@ def inspect_setup(
                        f"Upgrade Wine {version[0]}.{version[1]} to 10.1 or later for DXVK 3.")
         else:
             checks.add("wine", "Wine", "ok", f"Version {version[0]}.{version[1]}" if version else wine_exe)
+
+    if diagnostics.has_locale(GAME_LOCALE):
+        lines.append(f"Locale            {GAME_LOCALE}")
+        checks.add("locale", "English locale", "ok", f"{GAME_LOCALE} keeps fonts right in every language")
+    else:
+        notes.append(f"The {GAME_LOCALE} locale is missing. Without it, Wine can't open some folders with accents or "
+                     "Japanese characters in their name." + hint("locale"))
+        checks.add("locale", "English locale", "recommended",
+                   f"Reinstall {GAME_LOCALE}. Without it, Wine can’t open some folders with accents or Japanese "
+                   "characters in their name.", package="locale")
 
     dxvk, source = runtime_setup.find_dxvk(game_dir, runtime, dxvk_name, arch=arch)
     if not dxvk and not (game_dir / dxvk_name).exists():
@@ -1175,7 +1191,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
         print(f"Wine prefix: {prefix}", file=log, flush=True)
 
         # Prepare prefix first so system32 exists for non-destructive DLL symlinking.
-        boot_env = os.environ.copy()
+        boot_env = os.environ | {"LC_ALL": GAME_LOCALE}
         boot_env["WINEPREFIX"] = str(prefix)
         boot_env.setdefault("WINEDEBUG", "-all")
         boot_env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d;mscoree,mshtml="

@@ -274,10 +274,10 @@ class CliTests(GameTestCase):
         own, other, shell = (self.root / name for name in ("own", "other", "shell"))
         config.save_game_config(self.state, config.GameConfig(wine_prefix=str(own)))
         with (
-            mock.patch.dict(os.environ, {"SPICE2X_WINE": "my-wine", "WINEPREFIX": str(shell)}),
+            mock.patch.dict(os.environ, {"SPICE2X_WINE": "my-wine", "WINEPREFIX": str(shell), "LC_ALL": "es_ES.UTF-8"}),
             mock.patch.object(cli.display, "list_monitors", return_value={}),
             mock.patch.object(cli.shutil, "which", return_value="/opt/my-wine"),
-            mock.patch.object(cli, "prepare_prefix"),
+            mock.patch.object(cli, "prepare_prefix") as prepare,
             mock.patch.object(cli, "emulate_display_modes"),
             mock.patch.object(cli.sp, "Popen") as popen,
         ):
@@ -285,6 +285,9 @@ class CliTests(GameTestCase):
             for args, expected in (((), own), (("--wine-prefix", str(other)), other), (("--wine-prefix", "auto"), shell)):
                 self.invoke("--game", str(self.game), *args)
                 self.assertEqual(popen.call_args.kwargs["env"]["WINEPREFIX"], str(expected))
+                # Setting up the prefix and playing use the same language, whatever the desktop's is.
+                for env in (popen.call_args.kwargs["env"], prepare.call_args.args[1]):
+                    self.assertEqual(env["LC_ALL"], "C.UTF-8")
         self.assertEqual(config.load_game_config(self.state).wine_prefix, str(own))
 
     @mock.patch.object(cli.display, "list_monitors", return_value={})
