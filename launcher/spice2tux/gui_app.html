@@ -444,6 +444,10 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
             </select>
             <small>Automatic uses PipeWire ASIO when supported.</small>
           </label>
+          <label data-cap="can_choose_wine">Wine version
+            <select id="wine" name="wine"></select>
+            <small>Try another Wine or Proton if this game has problems. Your settings stay.</small>
+          </label>
           <label>AMD GPU clock speed
             <select name="gpu_profile">
               <option value="auto">System default</option>
@@ -893,11 +897,38 @@ function updateAdvancedBadge() {
   const hasExtraFlags = !args || args.some(arg => !arg.key || (
     arg.key === "autoorientation" && !["0", "1", "2", "3"].includes(arg.rotation)
   ));
-  $("customized").hidden = controls.audio.value === "auto" && controls.gpu_profile.value === "auto" &&
+  $("customized").hidden = controls.audio.value === "auto" && !controls.wine.value && controls.gpu_profile.value === "auto" &&
     !$("advanced-settings").querySelector("input:checked") && !hasExtraFlags;
 }
 
+const wineLabel = ({name, version}) => name + (version ? " · " + version : "");
+
+function showWine(game, choice) {
+  const list = game.wineVersions, select = $("wine");
+  select.replaceChildren(new Option(list ? "Automatic (" + wineLabel(list.automatic) + ")" : "Automatic", ""));
+  for (const version of list?.versions || []) {
+    const duplicate = list.versions.some(other => other !== version && other.name === version.name);
+    const source = version.missing ? " (missing)" : duplicate && version.source ? " (" + version.source + ")" : "";
+    const option = new Option(wineLabel(version) + source, version.path);
+    option.title = version.path;
+    select.add(option);
+  }
+  if (!Array.from(select.options).some(option => option.value === choice)) select.add(new Option(choice, choice));
+  select.value = choice;
+}
+
+async function loadWine(game) {
+  if (!capabilities.can_choose_wine) return;
+  try {
+    game.wineVersions = await api("wine/versions?path=" + encodeURIComponent(game.path));
+  } catch {
+    return;  // Keep the saved choice, and try again the next time Advanced opens.
+  }
+  if (game === selected) showWine(game, $("wine").value);
+}
+
 function showSettings(game) {
+  showWine(game, game.config.wine);
   const panel = $("panel");
   panel.replaceChildren(new Option("Automatic", ""));
   // The CLI uses the first monitor as the main display.
@@ -959,6 +990,10 @@ function selectGame(game) {
   syncSetup();
   window.scrollTo(0, 0);
 }
+
+$("advanced-settings").addEventListener("toggle", () => {
+  if ($("advanced-settings").open && selected) loadWine(selected);
+});
 
 async function start() {
   const state = await api("state");

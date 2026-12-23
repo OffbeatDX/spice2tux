@@ -417,7 +417,7 @@ class ServerTests(IsolatedLibrary):
         ])
         self.assertCountEqual(re.findall(r'name="(\w+)"', advanced), [
             "audio", "gpu_profile", "keep_refresh", "software_recorder", "guest", "fps",
-            "wine_effects", "wine_keysounds", "extra_spice_args",
+            "wine_effects", "wine_keysounds", "extra_spice_args", "wine",
         ])
         self.assertIn('<small id="save-status" role="status">', common)
         self.assertIn("save automatically", actions)
@@ -676,6 +676,65 @@ class ServerTests(IsolatedLibrary):
                     self.assertIn("Extra spice2x flags", response["error"])
                     self.assertIn("quotes", response["error"])
         self.assertEqual(self.request("/api/state")["games"], [original])
+
+    def test_wine_choice_is_limited_to_found_versions(self):
+        route = "/api/wine/versions?" + urlencode({"path": self.path})
+        self.request(route, status=501)
+        found = self.root / "GE-Proton10-4/files/bin/wine"
+        broken = self.root / "broken/bin/wine"
+        runners = [runtime_setup.WineRunner(found, "wine-10.4", (10, 4), "Heroic"),
+                   runtime_setup.WineRunner(broken, "", None, "Lutris")]
+        entry = {"path": str(found), "name": "GE-Proton10-4", "version": "10.4", "source": "Heroic", "missing": False}
+        with (mock.patch.object(web_gui, "runtime_setup", runtime_setup),
+              mock.patch.object(runtime_setup, "discover_wine_runners", return_value=runners)):
+            self.request(route, auth=False, status=403)
+            self.request(route, status=404)
+            self.post_game("add")
+            self.assertEqual(self.request(route), {"versions": [entry], "automatic": entry})
+            for path in (str(broken), "/bin/false", "GE-Proton10-4", 1, []):
+                self.post_game("config", status=400, config={"wine": path})
+            self.assertEqual(self.post_game("config", config={"wine": str(found)})["config"]["wine"], str(found))
+            runners.pop(0)  # Uninstalled since it was chosen
+            result = self.request(route)
+            self.assertEqual(result["versions"], [
+                {"path": str(found), "name": str(found), "version": "", "source": "", "missing": True}])
+            self.assertEqual(self.post_game("config", config={"wine": str(found), "fps": True})["config"]["wine"],
+                             str(found))
+            self.assertEqual(self.post_game("config", config={"wine": ""})["config"]["wine"], "")
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the Wine list")
+    def test_wine_list_keeps_the_saved_choice(self):
+        self.run_gui_script("""
+            globalThis.Option = class { constructor(text, value) { Object.assign(this, {text, value}); } };
+            const select = $("wine");
+            Object.assign(select, {value: "", options: [], add(option) { this.options.push(option); },
+                                   replaceChildren(...options) { this.options = options; }});
+            const labels = () => select.options.map(option => option.text);
+            const version = (path, source, missing = false) =>
+                ({path, name: path === "/gone" ? path : "GE", version: missing ? "" : "10.4", source, missing});
+            const game = selected;
+            game.config = {wine: "/b"};
+            showWine(game, game.config.wine);
+            assert.deepEqual(labels(), ["Automatic", "/b"]);
+            assert.equal(select.value, "/b");
+            capabilities.can_choose_wine = true;
+            const automatic = {name: "System Wine", version: "11.0"};
+            api = async () => ({versions: [version("/a", "Lutris"), version("/b", "Heroic")], automatic});
+            await loadWine(game);
+            assert.deepEqual(labels(), ["Automatic (System Wine · 11.0)", "GE · 10.4 (Lutris)", "GE · 10.4 (Heroic)"]);
+            assert.equal(select.value, "/b");
+            select.value = "";  // Chosen while the list was loading again
+            await loadWine(game);
+            assert.equal(select.value, "");
+            game.config = {wine: "/gone"};
+            select.value = "/gone";
+            api = async () => ({versions: [version("/gone", "", true)], automatic});
+            await loadWine(game);
+            assert.equal(labels()[1], "/gone (missing)");
+            api = async () => { throw new Error("offline"); };
+            await loadWine(game);
+            assert.equal(select.value, "/gone");
+        """)
 
     def test_fingerprint_requires_auth_and_current_registration(self):
         endpoint = "/api/games/fingerprint"
@@ -1234,7 +1293,7 @@ class ServerTests(IsolatedLibrary):
     def test_capabilities_and_all_actions_when_absent_and_present(self):
         actions = ["install-dxvk", "install-directx", "fix-card-reader", "create-shortcut", "add-to-steam"]
         caps = ["can_install_dxvk", "can_install_directx", "can_install_spice2x", "can_install_nvidia_stubs",
-                "can_fix_card_reader", "can_diagnostics", "can_shortcuts"]
+                "can_fix_card_reader", "can_diagnostics", "can_shortcuts", "can_choose_wine"]
         self.assertEqual(self.request("/api/state")["capabilities"],
                          dict.fromkeys(caps, False))
         for action in actions + ["install-spice2x", "install-nvidia-stubs"]:
