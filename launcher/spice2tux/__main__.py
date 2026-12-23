@@ -219,6 +219,12 @@ def subscreen_monitor(monitors: dict[str, display.Monitor], panel: str | None) -
     return panel or next(iter(list(monitors)[1:]), None)
 
 
+def touch_monitors(monitors: dict[str, display.Monitor]) -> str:
+    """The real monitors, from the main one's corner, for the subscreen touch plugin."""
+    main = next(iter(monitors.values()), None)
+    return ";".join(f"{m.x - main.x},{m.y - main.y},{m.width},{m.height}" for m in monitors.values())
+
+
 def strip_orientation_args(args: list[str]) -> list[str]:
     """Remove orientation flags once the host has already rotated the desktop."""
     out: list[str] = []
@@ -252,6 +258,7 @@ def build_spice_args(
     inject_wma_hook: bool = False,
     inject_xif_fixes: bool = False,
     inject_rec_fixes: bool = False,
+    inject_sub_touch: bool = False,
 ) -> list[str]:
     """Compose spice2x arguments without clobbering user settings or ea3-config.xml servers."""
     given = info.options.keys()
@@ -275,6 +282,9 @@ def build_spice_args(
         defaults.extend(("-k", "SpiceXIF.dll"))
     if "cfg" not in given and inject_rec_fixes and info.model == "REC":
         defaults.extend(("-k", "SpiceREC.dll"))
+    if ("cfg" not in given and inject_sub_touch and len(monitors) > 1 and info.has_subscreen
+            and (info.profile == "M39" or not windowed)):
+        defaults.extend(("-k", "SpiceTouch.dll"))
 
     if info.model in ("MDX", "L44") and "cfg" not in given and audio.use_bridge("auto", info.options):
         # Wine finds the default sound device by comparing pointers, but spice2x wraps each device
@@ -1326,7 +1336,9 @@ def run(opts: dict, spice_args: list[str]) -> int:
             inject_wma_hook=inject_wma,
             inject_xif_fixes=config.runtime_file(runtime, "plugins", "SpiceXIF.dll") is not None,
             inject_rec_fixes=config.runtime_file(runtime, "plugins", "SpiceREC.dll") is not None,
+            inject_sub_touch=config.runtime_file(runtime, "plugins", "SpiceTouch.dll") is not None,
         )
+        env["SPICE_TOUCH_MONITORS"] = "" if windowed else touch_monitors(monitors)
         cmd = [wine, exe_name, *final_args]
         print("Launching:", " ".join(cmd), file=log, flush=True)
 

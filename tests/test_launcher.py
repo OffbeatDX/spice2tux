@@ -132,6 +132,19 @@ class LauncherTests(unittest.TestCase):
         monitors = {"A": display.Monitor(2560, 1440, 0, 0, 120.0), "B": display.Monitor(1920, 1080, 2560, 0, 60.0)}
         args = cli.build_spice_args([], tdj, monitors, windowed=False, asio_driver="Spice2x PipeWire")
         self.assertEqual(args, ["-runas", "user", "-iidxasio", "Spice2x PipeWire", "-asiodownmix", "front"])
+        # Full screen games need help with touches on a second monitor.
+        one = {"A": monitors["A"]}
+        for target, screens, windowed, expected in ((tdj, monitors, False, True), (info("KFC", "KFC"), monitors, False, True),
+                                                    (tdj, monitors, True, False), (tdj, one, False, False),
+                                                    (info("M39", "M39"), monitors, False, True),
+                                                    (info("M39", "M39"), monitors, True, True),
+                                                    (info("M39", "M39"), one, True, False),
+                                                    (info("LDJ", "LDJ"), monitors, False, False)):
+            args = cli.build_spice_args([], target, screens, windowed=windowed, inject_sub_touch=True)
+            self.assertEqual("SpiceTouch.dll" in args, expected, (target.model, windowed, len(screens)))
+        moved = {"A": display.Monitor(1920, 1080, 1920, 0, 60.0), "B": display.Monitor(1920, 1080, 0, 200, 60.0)}
+        self.assertEqual(cli.touch_monitors(moved), "0,0,1920,1080;-1920,200,1920,1080")
+        self.assertEqual(cli.touch_monitors({}), "")
         # A landscape screen has no portrait mode for KFC.
         portrait = {"A": display.Monitor(1440, 2560, 0, 0, 120.0)}
         for screens, options, expected in ((monitors, {}, True), (portrait, {}, False),

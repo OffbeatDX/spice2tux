@@ -11,7 +11,7 @@ PW_LIBS := $(shell pkg-config --libs libpipewire-0.3 2>/dev/null)
 OUT := out
 PCSC_FILTER := $(OUT)/libspice2tux-pcsc-filter.so
 
-.PHONY: all pipewire pcsc-filter asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll wma-dll play-video-dll plugins install test clean
+.PHONY: all pipewire pcsc-filter asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll subscreen-touch-dll wma-dll play-video-dll plugins install test clean
 
 all: pipewire pcsc-filter
 
@@ -62,13 +62,20 @@ $(OUT)/plugins/SpiceREC.dll: plugins/dancerush/dancerush.cpp
 	$(MINGW_CXX) -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s \
 		plugins/dancerush/dancerush.cpp -o $@ -luser32
 
+subscreen-touch-dll: $(OUT)/plugins/SpiceTouch.dll
+
+$(OUT)/plugins/SpiceTouch.dll: plugins/subscreen_touch/subscreen_touch.cpp
+	mkdir -p $(OUT)/plugins
+	$(MINGW_CXX) -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s \
+		plugins/subscreen_touch/subscreen_touch.cpp -o $@ -luser32
+
 wma-dll:
 	bash plugins/wma_keysounds/build.sh
 
 play-video-dll:
 	bash plugins/play_video/build.sh
 
-plugins: asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll wma-dll play-video-dll
+plugins: asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll subscreen-touch-dll wma-dll play-video-dll
 
 install:
 	bash install.sh

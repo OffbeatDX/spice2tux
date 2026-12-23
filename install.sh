@@ -76,7 +76,7 @@ if copy_if_present "$src_dir/runtime/alsa.conf" "$runtime_dir/alsa.conf" 644 || 
     installed+=("alsa.conf")
 fi
 
-for dll in SpicePipeWireASIO.dll dsdmo.dll d3d10warp.dll SpiceWMA.dll SpiceXIF.dll SpiceREC.dll; do
+for dll in SpicePipeWireASIO.dll dsdmo.dll d3d10warp.dll SpiceWMA.dll SpiceXIF.dll SpiceREC.dll SpiceTouch.dll; do
     if copy_if_present "$src_dir/runtime/plugins/$dll" "$runtime_dir/plugins/$dll" 755 || \
        copy_if_present "$src_dir/out/plugins/$dll" "$runtime_dir/plugins/$dll" 755; then
         installed+=("$dll")
