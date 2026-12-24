@@ -1,8 +1,10 @@
-// Standalone software NVENC shim for IIDX Play Video under Wine.
+// Standalone NVENC shim for IIDX Play Video under Wine.
 // Adapted from Offbeat's nvencoder-amf shim (MIT).
-// Encodes D3D9 ARGB surfaces with x264 and installs generic Media Foundation
+// Encodes D3D9 ARGB surfaces on the graphics card through spice2tux-encoder, or
+// with x264 if that isn't possible. Also installs generic Media Foundation
 // IAT hooks (AAC-LC MFT + MP4 sink) without requiring a forked spice64.exe or
 // hardcoded per-build game offsets.
+#include "gpu_video.h"
 #include "video.h"
 #include "external/nvenc/nvEncodeAPI.h"
 
@@ -39,6 +41,8 @@ namespace {
     struct Session {
         IDirect3DDevice9 *device = nullptr;
         Video video;
+        GpuVideo gpu_video;
+        bool gpu = false;
         std::mutex lock;
         unsigned submitted = 0;
         unsigned failed = 0;
@@ -69,11 +73,28 @@ namespace {
     NVENCSTATUS NVENCAPI destroy(void *s) {
         auto *session = static_cast<Session *>(s);
         if (session) {
-            std::fprintf(stderr, "Play Video: x264 submitted %u frames, %u failed\n",
-                    session->submitted, session->failed);
+            std::fprintf(stderr, "Play Video: %s submitted %u frames, %u failed\n",
+                    session->gpu ? session->gpu_video.name() : "x264", session->submitted, session->failed);
         }
         delete session;
         return NV_ENC_SUCCESS;
+    }
+
+    Settings requested(const NV_ENC_CONFIG *c, unsigned num, unsigned den) {
+        Settings s;
+        // Add keyframes when the game asks for none, so players can seek.
+        s.gop = c && c->gopLength && c->gopLength < 100000 ? c->gopLength : std::max(1u, 2 * num / den);
+        if (c && c->rcParams.rateControlMode == NV_ENC_PARAMS_RC_CONSTQP) {
+            // Zero means lossless, which not every encoder has. One looks the same.
+            s.qp_p = std::clamp<unsigned>(c->rcParams.constQP.qpInterP, 1, 51);
+            s.qp_i = std::clamp<unsigned>(c->rcParams.constQP.qpIntra, 1, 51);
+        }
+        if (c && c->profileGUID == NV_ENC_H264_PROFILE_BASELINE_GUID) {
+            s.profile = 66;
+        } else if (c && c->profileGUID == NV_ENC_H264_PROFILE_MAIN_GUID) {
+            s.profile = 77;
+        }
+        return s;
     }
 
     NVENCSTATUS NVENCAPI init(void *session, NV_ENC_INITIALIZE_PARAMS *p) {
@@ -81,16 +102,16 @@ namespace {
             return NV_ENC_ERR_INVALID_PARAM;
         }
         const auto *c = p->encodeConfig;
-        const unsigned qp = c && c->rcParams.rateControlMode == NV_ENC_PARAMS_RC_CONSTQP
-            ? c->rcParams.constQP.qpInterP : 0;
+        const unsigned num = p->frameRateNum ? p->frameRateNum : 30;
+        const unsigned den = p->frameRateDen ? p->frameRateDen : 1;
+        const Settings settings = requested(c, num, den);
+        auto &s = *static_cast<Session *>(session);
         try {
-            if (static_cast<Session *>(session)->video.init(
-                    p->encodeWidth, p->encodeHeight,
-                    p->frameRateNum ? p->frameRateNum : 30,
-                    p->frameRateDen ? p->frameRateDen : 1,
-                    qp, c ? c->gopLength : 0)) {
-                std::fprintf(stderr, "Play Video: x264 ready %ux%u %u/%u\n",
-                        p->encodeWidth, p->encodeHeight, p->frameRateNum, p->frameRateDen);
+            s.gpu = s.gpu_video.init(s.device, p->encodeWidth, p->encodeHeight, num, den, settings);
+            if (s.gpu || s.video.init(p->encodeWidth, p->encodeHeight, num, den, settings)) {
+                std::fprintf(stderr, "Play Video: %s ready, %ux%u at %u/%u FPS, QP P=%u I=%u, profile %u\n",
+                        s.gpu ? s.gpu_video.name() : "x264",
+                        p->encodeWidth, p->encodeHeight, num, den, settings.qp_p, settings.qp_i, settings.profile);
                 return NV_ENC_SUCCESS;
             }
         } catch (const std::bad_alloc &) {
@@ -118,7 +139,8 @@ namespace {
         if (!session || !p || !p->spsppsBuffer || !p->outSPSPPSPayloadSize) {
             return NV_ENC_ERR_INVALID_PTR;
         }
-        const auto &data = static_cast<Session *>(session)->video.sequence();
+        const auto &s = *static_cast<Session *>(session);
+        const auto &data = s.gpu ? s.gpu_video.sequence() : s.video.sequence();
         if (data.empty() || data.size() > p->inBufferSize) {
             return NV_ENC_ERR_NOT_ENOUGH_BUFFER;
         }
@@ -152,6 +174,14 @@ namespace {
         return NV_ENC_SUCCESS;
     }
 
+    // The game can ask for a frame that's still being encoded.
+    void wait_for(void *session, const Frame *frame) {
+        auto *s = static_cast<Session *>(session);
+        if (s && s->gpu && frame) {
+            s->gpu_video.wait(*frame);
+        }
+    }
+
     NVENCSTATUS NVENCAPI create(void *, NV_ENC_CREATE_BITSTREAM_BUFFER *p) {
         if (!p) {
             return NV_ENC_ERR_INVALID_PTR;
@@ -160,7 +190,8 @@ namespace {
         return p->bitstreamBuffer ? NV_ENC_SUCCESS : NV_ENC_ERR_OUT_OF_MEMORY;
     }
 
-    NVENCSTATUS NVENCAPI release(void *, NV_ENC_OUTPUT_PTR buffer) {
+    NVENCSTATUS NVENCAPI release(void *session, NV_ENC_OUTPUT_PTR buffer) {
+        wait_for(session, static_cast<Frame *>(buffer));
         delete static_cast<Frame *>(buffer);
         return NV_ENC_SUCCESS;
     }
@@ -173,6 +204,7 @@ namespace {
         std::lock_guard<std::mutex> guard(s.lock);
         auto *out = static_cast<Frame *>(p->outputBitstream);
         if (out) {
+            wait_for(session, out);
             out->bytes.clear();
         }
         if (!(p->encodePicFlags & NV_ENC_PIC_FLAG_EOS)) {
@@ -182,6 +214,17 @@ namespace {
             const bool idr = (p->encodePicFlags & (NV_ENC_PIC_FLAG_FORCEIDR | NV_ENC_PIC_FLAG_FORCEINTRA)) != 0;
             try {
                 auto *surface = static_cast<IDirect3DSurface9 *>(p->inputBuffer);
+                if (s.gpu) {
+                    if (!s.gpu_video.submit(s.device, surface, *out, p->inputTimeStamp, idr, p->completionEvent)) {
+                        ++s.failed;
+                        return NV_ENC_ERR_GENERIC;
+                    }
+                    ++s.submitted;
+                    if (!p->completionEvent) {
+                        s.gpu_video.wait(*out);
+                    }
+                    return NV_ENC_SUCCESS;
+                }
                 const bool read = s.video.read(s.device, surface);
                 if (!read || !s.video.encode(*out, p->inputTimeStamp, idr)) {
                     if (!s.failed++) {
@@ -198,6 +241,8 @@ namespace {
             } catch (const std::bad_alloc &) {
                 return NV_ENC_ERR_OUT_OF_MEMORY;
             }
+        } else if (s.gpu) {
+            s.gpu_video.drain();
         }
         if (p->completionEvent) {
             SetEvent(p->completionEvent);
@@ -205,11 +250,12 @@ namespace {
         return NV_ENC_SUCCESS;
     }
 
-    NVENCSTATUS NVENCAPI lock(void *, NV_ENC_LOCK_BITSTREAM *p) {
+    NVENCSTATUS NVENCAPI lock(void *session, NV_ENC_LOCK_BITSTREAM *p) {
         if (!p || !p->outputBitstream) {
             return NV_ENC_ERR_INVALID_PARAM;
         }
         auto &frame = *static_cast<Frame *>(p->outputBitstream);
+        wait_for(session, &frame);
         p->bitstreamBufferPtr = frame.bytes.data();
         p->bitstreamSizeInBytes = static_cast<uint32_t>(frame.bytes.size());
         p->outputTimeStamp = frame.pts;
@@ -263,7 +309,7 @@ namespace {
         return NV_ENC_SUCCESS;
     }
 
-    const char *NVENCAPI error(void *) { return "spice2x software H.264 encoder"; }
+    const char *NVENCAPI error(void *) { return "Spice2Tux H.264 encoder"; }
 }
 
 extern "C" __declspec(dllexport) void WINAPI SpiceEnableRecorder() {

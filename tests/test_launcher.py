@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from spice2tux import __main__ as cli
-from spice2tux import audio, config, directx, display, game, pcsc
+from spice2tux import audio, config, directx, display, game, pcsc, recorder
 
 
 class LauncherTests(unittest.TestCase):
@@ -568,6 +568,43 @@ class LauncherTests(unittest.TestCase):
             cfg_info = game.GameInfo("LDJ", "D", None, root / "m", {"cfg": ""}, "")
             cfg_args = cli.build_spice_args(["-cfg"], cfg_info, {}, inject_wma_hook=True)
             self.assertNotIn("-k", cfg_args)
+
+    def test_gpu_encoder_only_runs_with_the_recorder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            info = game.GameInfo("LDJ", "D", None, root / "m", {}, "")
+
+            def env(on, frames):
+                return cli.build_environment(
+                    {}, root / "pfx", root / "logs", root / "rt", info, linked_dlls=[], software_recorder=on,
+                    synced_refresh=False, refresh_hz=120, host_rotated=False, record_frames=frames)
+
+            with mock.patch.dict(os.environ, {"SPICE_RECORD_FRAMES": "stale"}):
+                self.assertEqual(env(True, "Z:/run/frames")["SPICE_RECORD_FRAMES"], "Z:/run/frames")
+                self.assertNotIn("SPICE_RECORD_FRAMES", env(True, None))
+                self.assertNotIn("SPICE_RECORD_FRAMES", env(False, "Z:/run/frames"))
+
+    def test_gpu_encoder_lifecycle(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp}):
+            root = Path(tmp)
+            encoder = root / "bin/spice2tux-encoder"
+            encoder.parent.mkdir()
+            with (mock.patch.object(config, "bundled_runtime_dir", return_value=root / "none"),
+                  mock.patch.object(config, "install_root", return_value=root / "none")):
+                self.assertIsNone(recorder.find_encoder(root))
+                encoder.write_text("#!/bin/sh\necho ready\nexec sleep 60\n")
+                self.assertIsNone(recorder.find_encoder(root))
+                encoder.chmod(0o755)
+                self.assertEqual(recorder.find_encoder(root), encoder)
+            with recorder.run_encoder(encoder, None) as path:
+                self.assertTrue(path.startswith("Z:/"))
+                self.assertTrue(Path(path[2:]).is_file())
+            self.assertFalse(Path(path[2:]).parent.exists())
+            # Without libva, for example, the helper exits before it's ready.
+            encoder.write_text("#!/bin/sh\nexit 127\n")
+            with self.assertRaisesRegex(RuntimeError, "didn't start"), recorder.run_encoder(encoder, None):
+                pass
+            self.assertEqual(list(root.glob("spice2x-video-*")), [])
 
     def test_bundled_runtime_fallback_and_user_override(self):
         with tempfile.TemporaryDirectory() as tmp:

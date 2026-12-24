@@ -18,7 +18,7 @@
     <ul>
       <li>Desktop launcher for managing saved games, settings, spicecfg, and shortcuts</li>
       <li>Built-in low-latency PipeWire ASIO bridge for ASIO and exclusive-WASAPI games</li>
-      <li>Drop-in DirectSound FX (dsdmo.dll), WMAv2 keysound decoding, and optional software recording</li>
+      <li>Drop-in DirectSound FX (dsdmo.dll), WMAv2 keysound decoding, and optional Play Video recording</li>
       <li>Automatic 120 Hz display sync and portrait rotation across KDE, Hyprland, wlroots, GNOME, and X11</li>
       <li>Per-game desktop menu entries and Steam shortcut integration</li>
     </ul>

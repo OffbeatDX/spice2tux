@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from . import amdgpu, audio, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts
+from . import amdgpu, audio, config, diagnostics, directx, display, game, pcsc, recorder, runtime_setup, shortcuts
 
 LAUNCH_OPTIONS = """
 Launch options:
@@ -36,7 +36,7 @@ Launch options:
   --dx-redist DIR         Local directory containing DirectX June 2010 .cab files
   --wine-effects          Use Wine's built-in dsdmo.dll instead of spice2tux's dsdmo.dll
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
-  --software-recorder     Enable optional standalone x264/FFmpeg nvEncodeAPI64.dll for IIDX
+  --software-recorder     Record IIDX Play Video on the graphics card, or on the CPU if it can't
   --gpu-profile MODE      AMDGPU clock policy during play (`auto`, `standard`, or `peak`)
   --guest                 Enable spice2x's local guest server (`-ea`) even without `-url`
   --fps                   Show DXVK FPS HUD
@@ -412,6 +412,7 @@ def build_environment(
     refresh_hz: int | None,
     host_rotated: bool,
     asio_ring_path: str | None = None,
+    record_frames: str | None = None,
 ) -> dict[str, str]:
     env = os.environ | {"LC_ALL": GAME_LOCALE}
     env["WINEPREFIX"] = str(prefix)
@@ -465,6 +466,11 @@ def build_environment(
         env["SPICE_ASIO_RING"] = asio_ring_path
     else:
         env.pop("SPICE_ASIO_RING", None)
+
+    if software_recorder and record_frames:
+        env["SPICE_RECORD_FRAMES"] = record_frames
+    else:
+        env.pop("SPICE_RECORD_FRAMES", None)
 
     if host_rotated:
         env["SPICE2X_HOST_ORIENTATION"] = "1"
@@ -1305,6 +1311,12 @@ def run(opts: dict, spice_args: list[str]) -> int:
                              and "iidxnorec" not in info.options)
         if software_recorder and any(p.name.casefold() == "nvencodeapi64.dll" for p in game_dir.iterdir() if p.is_file()):
             software_recorder = False
+        record_frames: str | None = None
+        if software_recorder and (encoder := recorder.find_encoder(runtime)):
+            try:
+                record_frames = stack.enter_context(recorder.run_encoder(encoder, log))
+            except (OSError, RuntimeError) as err:
+                print(f"Play Video: {err}; recording with the CPU.", file=log, flush=True)
 
         inject_wma = (
             "cfg" not in info.options
@@ -1324,6 +1336,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             refresh_hz=refresh_hz,
             host_rotated=host_rotated,
             asio_ring_path=asio_ring_path,
+            record_frames=record_frames,
         )
         final_args = build_spice_args(
             spice_args, info, monitors,

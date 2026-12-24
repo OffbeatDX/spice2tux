@@ -65,6 +65,11 @@ if copy_if_present "$src_dir/runtime/bin/spice2tux-pipewire" "$runtime_dir/bin/s
     installed+=("spice2tux-pipewire")
 fi
 
+if copy_if_present "$src_dir/runtime/bin/spice2tux-encoder" "$runtime_dir/bin/spice2tux-encoder" 755 || \
+   copy_if_present "$src_dir/out/spice2tux-encoder" "$runtime_dir/bin/spice2tux-encoder" 755; then
+    installed+=("spice2tux-encoder")
+fi
+
 filter=libspice2tux-pcsc-filter.so
 if copy_if_present "$src_dir/runtime/lib/$filter" "$runtime_dir/lib/$filter" 755 || \
    copy_if_present "$src_dir/out/$filter" "$runtime_dir/lib/$filter" 755; then

@@ -164,7 +164,7 @@ SETTINGS = {
     "exe": Setting("spice2x program in the game folder"),
     "guest": Setting("Play as a guest without a server", ("on", "off")),
     "fps": Setting("Show DXVK's FPS counter", ("on", "off")),
-    "software-recorder": Setting("Record IIDX videos with the CPU", ("on", "off")),
+    "software-recorder": Setting("Record IIDX videos, on the graphics card if possible", ("on", "off")),
     "wine-effects": Setting("Wine's own DirectSound effects, if sounds are wrong", ("on", "off")),
     "wine-keysounds": Setting("Wine's own WMA decoder, if IIDX notes are silent", ("on", "off")),
     "flags": Setting("spice2x flags to always use, in quotes"),

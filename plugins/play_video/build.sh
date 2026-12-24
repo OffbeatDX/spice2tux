@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build standalone drop-in nvEncodeAPI64.dll (x264 + FFmpeg AAC/MP4 + generic MF IAT hooks)
+# Build standalone drop-in nvEncodeAPI64.dll (GPU encoder client + x264 + FFmpeg AAC/MP4 + generic MF IAT hooks)
 # using a standard x86_64-w64-mingw32 toolchain on PATH and verified upstream tarballs.
 set -euo pipefail
 
@@ -80,10 +80,10 @@ x264="$build_dir/x264-$x264_ver"
 
 "${cross}g++" -std=c++20 -D_WIN32_WINNT=0x0602 -O2 -Wall -Wextra -Werror -shared -static -s \
     -I"$nvenc_root" -I"$x264" -I"$ff" \
-    "$script_dir/nvenc.cpp" "$script_dir/aac.cpp" "$script_dir/mp4.cpp" "$script_dir/mf_hooks.cpp" \
+    "$script_dir/nvenc.cpp" "$script_dir/gpu_video.cpp" "$script_dir/aac.cpp" "$script_dir/mp4.cpp" "$script_dir/mf_hooks.cpp" \
     -o "$out_dir/nvEncodeAPI64.dll" \
     "$x264/libx264.a" "$ff/libswscale/libswscale.a" "$ff/libavformat/libavformat.a" \
     "$ff/libavcodec/libavcodec.a" "$ff/libswresample/libswresample.a" "$ff/libavutil/libavutil.a" \
-    -lmfplat -lmf -lmfuuid -lole32 -luuid -lbcrypt -latomic
+    -lmfplat -lmf -lmfuuid -lole32 -luuid -lbcrypt -lws2_32 -latomic
 
 echo "Built $out_dir/nvEncodeAPI64.dll"
