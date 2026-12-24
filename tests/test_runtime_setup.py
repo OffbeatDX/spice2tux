@@ -145,6 +145,62 @@ class NvidiaDllTests(RuntimeTest):
             self.assertEqual((self.sys32 / "nvcuda.dll").resolve(), (self.runtime / "stubs64/nvcuda.dll").resolve())
             self.assertFalse((self.sys32 / "nvcuvid.dll").exists())
 
+    def test_play_links_the_recorder_unless_it_is_off(self):
+        write(self.game / "spice64.exe", pe())
+        write(self.game / "prop/ea3-config.xml", b"<ea3><soft><model>LDJ</model></soft></ea3>")
+        write(self.game / "modules/bm2dx.dll", pe_importing("nvEncodeAPI64.dll"))
+        stub = write(self.runtime / "stubs64/nvEncodeAPI64.dll", pe())
+        record = write(self.runtime / "plugins/record/nvEncodeAPI64.dll", pe())
+        registry = self.prefix / "user.reg"
+
+        def launch(*args):
+            self.assertEqual(cli.run({"game": str(self.game), "runtime": str(self.runtime)}, list(args)), 0)
+
+        def dlls():
+            return [path.name for path in self.sys32.glob("*.dll")]
+
+        with (
+            mock.patch.dict(os.environ, {"HOME": str(self.home), "WINEPREFIX": str(self.prefix)}, clear=True),
+            mock.patch.object(setup, "select_wine", return_value=("wine", "system PATH")),
+            mock.patch.object(cli, "prepare_prefix"),
+            mock.patch.object(cli, "emulate_display_modes"),
+            mock.patch.object(cli.display, "list_monitors", return_value={}),
+            mock.patch.object(cli.audio, "find_pipewire_daemon", return_value=None),
+            mock.patch.object(cli.recorder, "find_encoder", return_value=None),
+            mock.patch.object(directx, "prepare", return_value={}),
+            mock.patch("shutil.which", return_value="/usr/bin/wine"),
+            mock.patch.object(sp, "Popen") as popen,
+        ):
+            popen.return_value.wait.return_value = 0
+            for name in ("nvencodeapi64.dll", "nvEncodeAPI64.dll"):
+                with self.subTest(name=name):
+                    link = write(self.sys32 / name, b"Wine builtin DLL")
+                    registry.write_text('[Software\\\\Wine\\\\DllOverrides] 1\n"nvencodeapi64"="disabled"\n')
+                    launch()
+                    self.assertEqual(link.resolve(), record.resolve())
+                    self.assertEqual((self.sys32 / f"{name}.wine-orig").read_bytes(), b"Wine builtin DLL")
+                    # Our own links are replaced even if Wine doesn't turn the DLL off.
+                    registry.unlink()
+                    launch("-iidxnorec")
+                    self.assertEqual(link.resolve(), stub.resolve())
+                    launch()
+                    self.assertEqual(link.resolve(), record.resolve())
+                    self.assertEqual(dlls(), [name])
+                    link.unlink()
+            self.assertEqual(popen.call_args.kwargs["env"].get("SPICE_IIDX_RECORD"), "1")
+            write(self.game / "modules/bm2dx.dll", pe_importing("d3d9.dll"))
+            cli.recorder.find_encoder.reset_mock()
+            launch()
+            self.assertNotIn("SPICE_IIDX_RECORD", popen.call_args.kwargs["env"])
+            cli.recorder.find_encoder.assert_not_called()
+            write(self.game / "modules/bm2dx.dll", pe_importing("nvEncodeAPI64.dll"))
+            real = write(self.sys32 / "nvEncodeAPI64.dll", b"real")
+            for args in ((), ("-iidxnorec",)):
+                launch(*args)
+                self.assertFalse(real.is_symlink())
+                self.assertEqual(real.read_bytes(), b"real")
+                self.assertEqual(dlls(), [real.name])
+
 
 class GameDataTests(RuntimeTest):
     def test_single_dll_priority_matches_spice2x(self):
@@ -1099,8 +1155,7 @@ class CliTests(RuntimeTest):
         write(self.runtime / "dxvk/d3d9.dll", pe())
         dxvk = write(self.runtime / "dxvk/x32/d3d9.dll", pe(0x014C))
         info = game.GameInfo("LDJ", "A", None, self.game, {}, "")
-        opts = {"game": str(self.game), "runtime": str(self.runtime), "wine-prefix": str(prefix), "wine": "wine",
-                "software-recorder": True}
+        opts = {"game": str(self.game), "runtime": str(self.runtime), "wine-prefix": str(prefix), "wine": "wine"}
         with (
             mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_DATA_HOME": str(self.home / "data")}, clear=True),
             mock.patch.object(cli.game, "resolve_game", return_value=info),
@@ -1125,8 +1180,7 @@ class CliTests(RuntimeTest):
         write(prefix / "user.reg", b'"EmulateModeset"="Y"')
         write(self.game / "spice64.exe")
         dlls = {name: write(self.runtime / f"directx/{name}.dll", pe()) for name in directx.LIBS}
-        opts = {"game": str(self.game), "runtime": str(self.runtime), "wine-prefix": str(prefix), "wine": "wine",
-                "software-recorder": True}
+        opts = {"game": str(self.game), "runtime": str(self.runtime), "wine-prefix": str(prefix), "wine": "wine"}
         with (
             mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_DATA_HOME": str(self.home / "data")}, clear=True),
             mock.patch.object(cli.game, "resolve_game",

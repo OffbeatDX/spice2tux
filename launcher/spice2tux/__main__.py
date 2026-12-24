@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from . import amdgpu, audio, config, diagnostics, directx, display, game, lights, pcsc, runtime_setup, shortcuts
+from . import amdgpu, audio, config, diagnostics, directx, display, game, lights, pcsc, recorder, runtime_setup, shortcuts
 
 LAUNCH_OPTIONS = """
 Launch options:
@@ -36,7 +36,7 @@ Launch options:
   --dx-redist DIR         Local directory containing DirectX June 2010 .cab files
   --wine-effects          Use Wine's built-in dsdmo.dll instead of spice2tux's dsdmo.dll
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
-  --software-recorder     Enable optional standalone x264/FFmpeg nvEncodeAPI64.dll for IIDX
+  --software-recorder     Not needed anymore: IIDX Play Video records unless `-iidxnorec` is on
   --gpu-profile MODE      AMDGPU clock policy during play (`auto`, `standard`, or `peak`)
   --guest                 Enable spice2x's local guest server (`-ea`) even without `-url`
   --fps                   Show DXVK FPS HUD
@@ -412,6 +412,7 @@ def build_environment(
     refresh_hz: int | None,
     host_rotated: bool,
     asio_ring_path: str | None = None,
+    record_frames: str | None = None,
 ) -> dict[str, str]:
     env = os.environ | {"LC_ALL": GAME_LOCALE}
     env["WINEPREFIX"] = str(prefix)
@@ -465,6 +466,11 @@ def build_environment(
         env["SPICE_ASIO_RING"] = asio_ring_path
     else:
         env.pop("SPICE_ASIO_RING", None)
+
+    if software_recorder and record_frames:
+        env["SPICE_RECORD_FRAMES"] = record_frames
+    else:
+        env.pop("SPICE_RECORD_FRAMES", None)
 
     if host_rotated:
         env["SPICE2X_HOST_ORIENTATION"] = "1"
@@ -677,7 +683,7 @@ def inspect_setup(
     notes: list[str] = []
     stubs, _ = runtime_setup.find_nvidia_stubs(runtime)
     needed_stubs = runtime_setup.missing_nvidia_dlls(info, game_dir, prefix)
-    if (opts.get("software-recorder") and info.model == "LDJ" and "iidxnorec" not in info.options
+    if (info.model == "LDJ" and "iidxnorec" not in info.options
             and config.runtime_file(runtime, "plugins", "record", "nvEncodeAPI64.dll")):
         # The IIDX recorder supplies its own copy. It stays off with -iidxnorec.
         needed_stubs = [name for name in needed_stubs if name != "nvEncodeAPI64.dll"]
@@ -1264,11 +1270,24 @@ def run(opts: dict, spice_args: list[str]) -> int:
         if directx.needs_xact(info, game_dir, arch) and not runtime_setup.native_dll(prefix, "xactengine2_10.dll"):
             for dll_path in directx.prepare(game_dir, runtime / "directx", opts.get("dx-redist"), log, xact=True).values():
                 directx.register_xact(wine, boot_env, dll_path, log)
-        # Proton-based Wine has a disabled nvcuda.dll in system32 that hides the stub on WINEPATH.
+        # Only the TDJ DLL can record. The LDJ one doesn't load the encoder, even with a patch that forces TDJ mode.
+        software_recorder = (info.model == "LDJ" and arch == "x64"
+                             and not {"cfg", "iidxnorec"} & info.options.keys()
+                             and "nvencodeapi64.dll" in game.imported_dlls(info.modules_dir / game.GAMES["LDJ"].dll))
+        if software_recorder and any(p.name.casefold() == "nvencodeapi64.dll" for p in game_dir.iterdir() if p.is_file()):
+            software_recorder = False
+        rec_dll = config.runtime_file(runtime, "plugins", "record", "nvEncodeAPI64.dll")
+        # Proton-based Wine has disabled NVIDIA DLLs in system32 that hide ours on WINEPATH.
+        # Their names can be lowercase, so replace the file that's there instead of adding another.
         stubs, _ = runtime_setup.find_nvidia_stubs(runtime)
+        sys32 = prefix / "drive_c/windows/system32"
+        existing = {p.name.casefold(): p for p in sys32.iterdir()} if sys32.is_dir() else {}
         for name in runtime_setup.missing_nvidia_dlls(info, game_dir, prefix):
-            if name in stubs and os.path.lexists(prefix / "drive_c/windows/system32" / name):
-                prefix_dlls[name.removesuffix(".dll")] = stubs[name]
+            use_recorder = name == "nvEncodeAPI64.dll" and software_recorder and rec_dll
+            source = rec_dll if use_recorder else stubs.get(name)
+            entry = existing.get(name.casefold())
+            if source and entry:
+                prefix_dlls[entry.stem] = source
         linked = _link_prefix_dlls(prefix, prefix_dlls, log, arch)
 
         tuned = bool(info.profile) and "cfg" not in info.options
@@ -1340,10 +1359,12 @@ def run(opts: dict, spice_args: list[str]) -> int:
                 if asio_driver is None:
                     use_wasapi_shared = True
 
-        software_recorder = (bool(opts.get("software-recorder")) and info.model == "LDJ" and arch == "x64"
-                             and "iidxnorec" not in info.options)
-        if software_recorder and any(p.name.casefold() == "nvencodeapi64.dll" for p in game_dir.iterdir() if p.is_file()):
-            software_recorder = False
+        record_frames: str | None = None
+        if software_recorder and (encoder := recorder.find_encoder(runtime)):
+            try:
+                record_frames = stack.enter_context(recorder.run_encoder(encoder, log))
+            except (OSError, RuntimeError) as err:
+                print(f"Play Video: {err}; recording with the CPU.", file=log, flush=True)
 
         inject_wma = (
             "cfg" not in info.options
@@ -1363,6 +1384,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             refresh_hz=refresh_hz,
             host_rotated=host_rotated,
             asio_ring_path=asio_ring_path,
+            record_frames=record_frames,
         )
         final_args = build_spice_args(
             spice_args, info, monitors,

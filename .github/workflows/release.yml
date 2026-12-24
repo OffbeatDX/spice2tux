@@ -80,7 +80,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc g++ make pkg-config libpipewire-0.3-dev \
+            gcc g++ make pkg-config libpipewire-0.3-dev libva-dev \
             g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix \
             nasm curl ca-certificates tar xz-utils python3
           sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
@@ -90,7 +90,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/spice2tux-plugins
-          key: plugins-ubuntu24-${{ hashFiles('plugins/wma_keysounds/build.sh', 'plugins/play_video/build.sh') }}
+          key: plugins-ubuntu24-${{ hashFiles('plugins/wma_keysounds/build.sh', 'plugins/play_video/build.sh', 'encoder/build.sh') }}
 
       - name: Build binaries, Wine DLLs, and run tests
         run: make all plugins test
@@ -121,6 +121,7 @@ jobs:
           install -Dm644 assets/spice2tux.svg "$stage/share/icons/hicolor/scalable/apps/$id.svg"
 
           install -m 755 out/spice2tux-pipewire "$stage/runtime/bin/spice2tux-pipewire"
+          install -m 755 out/spice2tux-encoder "$stage/runtime/bin/spice2tux-encoder"
           install -Dm755 out/libspice2tux-pcsc-filter.so "$stage/runtime/lib/libspice2tux-pcsc-filter.so"
           install -m 644 audio/alsa.conf "$stage/runtime/alsa.conf"
           install -m 755 out/plugins/SpicePipeWireASIO.dll "$stage/runtime/plugins/SpicePipeWireASIO.dll"
@@ -218,7 +219,7 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --latest=false \
               --title "Third-Party Corresponding Sources (FFmpeg / x264)" \
-              --notes "Upstream corresponding source archives for the static FFmpeg (LGPL-2.1+) and x264 (GPL-2.0+) libraries linked into \`SpiceWMA.dll\` and \`record/nvEncodeAPI64.dll\`. See \`THIRD_PARTY_NOTICES.md\` for exact SHA-256 checksums."
+              --notes "Upstream corresponding source archives for the static FFmpeg (LGPL-2.1+) and x264 (GPL-2.0+) libraries linked into \`SpiceWMA.dll\`, \`record/nvEncodeAPI64.dll\` and \`spice2tux-encoder\`. See \`THIRD_PARTY_NOTICES.md\` for exact SHA-256 checksums."
           fi
 
       - name: Draft release

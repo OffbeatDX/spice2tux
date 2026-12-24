@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <d3d9.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -18,12 +19,58 @@ namespace play_video {
         bool idr = false;
     };
 
-    // Zero-latency x264 encoder reading back D3D9 ARGB surfaces.
+    // What the game asked for, after spice2x applied -iidxreccqp. Every encoder has to follow it.
+    struct Settings {
+        unsigned qp_p = 30, qp_i = 27, gop = 0;
+        unsigned profile = 100; // profile_idc
+    };
+
+    // Reads back D3D9 ARGB surfaces.
+    class SurfaceReader {
+        IDirect3DSurface9 *staging = nullptr;
+
+    public:
+        SurfaceReader() = default;
+        SurfaceReader(const SurfaceReader &) = delete;
+        SurfaceReader &operator=(const SurfaceReader &) = delete;
+
+        ~SurfaceReader() {
+            if (staging) {
+                staging->Release();
+            }
+        }
+
+        // Calls use(const uint8_t *bgra, int stride), and returns what it returns.
+        template<typename Use>
+        bool read(IDirect3DDevice9 *device, IDirect3DSurface9 *source, unsigned width, unsigned height, Use use) {
+            D3DSURFACE_DESC d {};
+            if (!device || !source || FAILED(source->GetDesc(&d)) || d.Width != width || d.Height != height ||
+                    (d.Format != D3DFMT_A8R8G8B8 && d.Format != D3DFMT_X8R8G8B8)) {
+                return false;
+            }
+            if (!staging && FAILED(device->CreateOffscreenPlainSurface(
+                    width, height, d.Format, D3DPOOL_SYSTEMMEM, &staging, nullptr))) {
+                return false;
+            }
+            if (FAILED(device->GetRenderTargetData(source, staging))) {
+                return false;
+            }
+            D3DLOCKED_RECT map {};
+            if (FAILED(staging->LockRect(&map, nullptr, D3DLOCK_READONLY))) {
+                return false;
+            }
+            const bool ok = use(static_cast<const uint8_t *>(map.pBits), static_cast<int>(map.Pitch));
+            staging->UnlockRect();
+            return ok;
+        }
+    };
+
+    // Zero-latency x264 encoder.
     class Video {
         x264_t *codec = nullptr;
         x264_picture_t picture {};
         SwsContext *scale = nullptr;
-        IDirect3DSurface9 *staging = nullptr;
+        SurfaceReader reader;
         unsigned width = 0, height = 0;
         int64_t frame = 0;
         std::vector<uint8_t> headers;
@@ -34,9 +81,6 @@ namespace play_video {
         Video &operator=(const Video &) = delete;
 
         ~Video() {
-            if (staging) {
-                staging->Release();
-            }
             if (codec) {
                 x264_encoder_close(codec);
             }
@@ -46,7 +90,7 @@ namespace play_video {
             sws_freeContext(scale);
         }
 
-        bool init(unsigned w, unsigned h, unsigned num, unsigned den, unsigned qp, unsigned gop) {
+        bool init(unsigned w, unsigned h, unsigned num, unsigned den, const Settings &settings) {
             if (codec || picture.img.plane[0] || !w || !h || ((w | h) & 1) ||
                     w > 4096 || h > 4096 || !num || !den || num / den > 240) {
                 return false;
@@ -66,11 +110,14 @@ namespace play_video {
             p.analyse.b_transform_8x8 = 1;
             p.b_repeat_headers = 1;
             p.b_annexb = 1;
-            p.i_keyint_max = static_cast<int>(gop && gop < 100000 ? gop : std::max(1u, 2 * num / den));
+            p.i_keyint_max = static_cast<int>(settings.gop);
             p.rc.i_rc_method = X264_RC_CQP;
-            p.rc.i_qp_constant = static_cast<int>(qp && qp <= 51 ? qp : 30);
+            p.rc.i_qp_constant = static_cast<int>(settings.qp_p);
+            // x264 takes the I frame level as a ratio.
+            p.rc.f_ip_factor = std::exp2((static_cast<float>(settings.qp_p) - static_cast<float>(settings.qp_i)) / 6);
             p.i_log_level = X264_LOG_ERROR;
-            if (x264_param_apply_profile(&p, "high") < 0 ||
+            if (x264_param_apply_profile(&p,
+                    settings.profile == 66 ? "baseline" : settings.profile == 77 ? "main" : "high") < 0 ||
                     x264_picture_alloc(&picture, X264_CSP_I420, static_cast<int>(w), static_cast<int>(h)) < 0) {
                 return false;
             }
@@ -107,25 +154,8 @@ namespace play_video {
         }
 
         bool read(IDirect3DDevice9 *device, IDirect3DSurface9 *source) {
-            D3DSURFACE_DESC d {};
-            if (!device || !source || FAILED(source->GetDesc(&d)) || d.Width != width || d.Height != height ||
-                    (d.Format != D3DFMT_A8R8G8B8 && d.Format != D3DFMT_X8R8G8B8)) {
-                return false;
-            }
-            if (!staging && FAILED(device->CreateOffscreenPlainSurface(
-                    width, height, d.Format, D3DPOOL_SYSTEMMEM, &staging, nullptr))) {
-                return false;
-            }
-            if (FAILED(device->GetRenderTargetData(source, staging))) {
-                return false;
-            }
-            D3DLOCKED_RECT map {};
-            if (FAILED(staging->LockRect(&map, nullptr, D3DLOCK_READONLY))) {
-                return false;
-            }
-            const bool ok = convert(static_cast<const uint8_t *>(map.pBits), map.Pitch);
-            staging->UnlockRect();
-            return ok;
+            return reader.read(device, source, width, height,
+                    [this](const uint8_t *bgra, int stride) { return convert(bgra, stride); });
         }
 
         bool encode(Frame &out, uint64_t pts, bool force) {

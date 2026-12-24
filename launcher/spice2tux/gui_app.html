@@ -468,9 +468,6 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
           <label><input type="checkbox" name="keep_refresh"><span>Keep desktop refresh rate
             <small>Limit the game’s frame rate without changing your monitors.</small>
           </span></label>
-          <label><input type="checkbox" name="software_recorder"><span>Record IIDX video with the CPU
-            <small>Use this with AMD or Intel graphics.</small>
-          </span></label>
         </div>
         <fieldset id="audio-fallbacks">
           <legend>Audio Compatibility Fallbacks</legend>
@@ -975,7 +972,6 @@ function updateSettings(game) {
   // spicecfg covers these. Older saved choices still need a way to turn them off.
   for (const name of ["guest", "fps"]) controls[name].closest("label").hidden = !controls[name].checked;
   controls.gpu_profile.closest("label").hidden = !hasAmdgpu && controls.gpu_profile.value === "auto";
-  controls.software_recorder.closest("label").hidden = !iidx && !controls.software_recorder.checked;
   controls.wine_effects.closest("label").hidden = !iidx && game.model !== "KFC" && !controls.wine_effects.checked;
   controls.wine_keysounds.closest("label").hidden = !iidx && !controls.wine_keysounds.checked;
   $("audio-fallbacks").hidden = !$("audio-fallbacks").querySelector("label:not([hidden])");

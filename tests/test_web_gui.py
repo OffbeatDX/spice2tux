@@ -462,7 +462,7 @@ class ServerTests(IsolatedLibrary):
             "name", "controller_mode", "audio_preset", "panel", "main_refresh", "sub_refresh",
         ])
         self.assertCountEqual(re.findall(r'name="(\w+)"', advanced), [
-            "audio", "gpu_profile", "keep_refresh", "software_recorder", "guest", "fps",
+            "audio", "gpu_profile", "keep_refresh", "guest", "fps",
             "wine_effects", "wine_keysounds", "extra_spice_args", "wine",
         ])
         self.assertIn('<small id="save-status" role="status">', common)
@@ -702,7 +702,7 @@ class ServerTests(IsolatedLibrary):
             "controller_mode": "raw", "panel": "HDMI-1", "gpu_profile": "standard",
             "main_refresh": "60", "sub_refresh": "120",
             "keep_refresh": True, "fps": True, "guest": True, "wine_effects": True,
-            "wine_keysounds": True, "software_recorder": True,
+            "wine_keysounds": True,
             "extra_spice_args": """-scard   -k 'Driver file.dll' -windowpos -1920,0""",
         }
         updated = self.post_game("config", config=settings)

@@ -14,7 +14,8 @@ from . import config, lights, shortcuts
 # What install.sh copies. The program shares its folder with settings and downloads, so never remove it whole.
 PROGRAM_FILES = (
     "bin/spice2tux", "launcher/spice2tux", "assets/spice2tux.svg", "VERSION",
-    "runtime/alsa.conf", "runtime/bin/spice2tux-pipewire", "runtime/lib/libspice2tux-pcsc-filter.so",
+    "runtime/alsa.conf", "runtime/bin/spice2tux-pipewire", "runtime/bin/spice2tux-encoder",
+    "runtime/lib/libspice2tux-pcsc-filter.so",
     *(f"runtime/plugins/{name}" for name in (
         "SpicePipeWireASIO.dll", "dsdmo.dll", "d3d10warp.dll", "SpiceWMA.dll", "SpiceXIF.dll", "SpiceREC.dll",
         "SpiceTouch.dll",

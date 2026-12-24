@@ -11,7 +11,7 @@ PW_LIBS := $(shell pkg-config --libs libpipewire-0.3 2>/dev/null)
 OUT := out
 PCSC_FILTER := $(OUT)/libspice2tux-pcsc-filter.so
 
-.PHONY: all pipewire pcsc-filter asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll subscreen-touch-dll wma-dll play-video-dll plugins install test clean
+.PHONY: all pipewire pcsc-filter asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll subscreen-touch-dll wma-dll play-video-dll encoder plugins install test clean
 
 all: pipewire pcsc-filter
 
@@ -75,7 +75,10 @@ wma-dll:
 play-video-dll:
 	bash plugins/play_video/build.sh
 
-plugins: asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll subscreen-touch-dll wma-dll play-video-dll
+encoder:
+	bash encoder/build.sh
+
+plugins: asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll subscreen-touch-dll wma-dll play-video-dll encoder
 
 install:
 	bash install.sh

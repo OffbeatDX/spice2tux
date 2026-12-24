@@ -117,7 +117,6 @@ class GameConfig:
     main_refresh: str = "auto"
     sub_refresh: str = "keep"
     keep_refresh: bool = False
-    software_recorder: bool = False
     fps: bool = False
     guest: bool = False
     panel: str = ""

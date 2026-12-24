@@ -38,7 +38,7 @@ class ConfigTests(GameTestCase):
     def test_round_trip_private_and_per_game(self):
         cfg = config.GameConfig(
             audio="wineasio", audio_preset="low", gpu_profile="peak", keep_refresh=True,
-            software_recorder=True, fps=True, guest=True, panel="DP-2", controller_mode="mapped",
+            fps=True, guest=True, panel="DP-2", controller_mode="mapped",
             wine="/opt/wine", wine_prefix="/games/pfx", wine_effects=True, wine_keysounds=True, exe="spice.exe",
             extra_spice_args=["-windowpos", "-1920,0", "-scard"], name="ゲーム",
         )
