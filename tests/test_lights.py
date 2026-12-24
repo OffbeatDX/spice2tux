@@ -52,8 +52,8 @@ class LightsTests(unittest.TestCase):
             '[Other]\n"EnableHidraw"=str(7):"AAAA:AAAA\\0"\n\n' + WINEBUS + "\n#time=1\n" + '"EnableHidraw"=str(7):"'
             + value + '"\n\n' + WINEBUS.replace("]", r"\\Devices]") + "\n")
 
-    def wanted(self, mode=""):
-        return lights.wanted_ids(lights.find(), mode, self.prefix, self.settings)
+    def wanted(self, *asked):
+        return lights.wanted_ids(lights.find(), set(asked), self.prefix, self.settings)
 
     def test_finds_only_controllers_with_lights(self):
         self.plug_in(KEYBOARD, vid=1, pid=1)
@@ -84,18 +84,17 @@ class LightsTests(unittest.TestCase):
         self.assertEqual(self.wanted(), ["1CCF:1018"])
         self.bind()
         self.assertEqual(self.wanted(), [])
-        self.assertEqual(self.wanted("on"), ["1CCF:1018"])
+        self.assertEqual(self.wanted("1CCF:1018"), ["1CCF:1018"])
         # Once it's on, the controls belong to the new name.
         self.enable("054C:0268", "1CCF:1018")
         self.assertEqual(self.wanted(), ["054C:0268", "1CCF:1018"])
-        self.assertEqual(self.wanted("off"), ["054C:0268"])
 
     @unittest.skipIf(os.geteuid() == 0, "root can open everything")
     def test_blocked_controller_never_uses_hidraw(self):
         self.plug_in(LIGHTS)
         self.plug_in(BUTTONS, blocked=True)
         self.enable("1CCF:1018")
-        self.assertEqual(self.wanted("on"), [])
+        self.assertEqual(self.wanted("1CCF:1018"), [])
 
     def test_unplugged_controller_stays_enabled(self):
         self.enable("1CCF:1018")
@@ -121,24 +120,31 @@ class LightsTests(unittest.TestCase):
         self.plug_in(LIGHTS, BUTTONS)
         self.enable("054C:0268")
 
-        def launch(mode=""):
-            with mock.patch("subprocess.run") as run, open(os.devnull, "w") as log:
-                cli.set_controller_lights("/opt/wine/bin/wine", {}, self.prefix, self.settings, mode, self.root, log)
+        def launch(status=0):
+            with mock.patch("subprocess.run", return_value=mock.Mock(returncode=status)) as run, open(os.devnull, "w") as log:
+                cli.set_controller_lights("/opt/wine/bin/wine", {}, self.prefix, self.settings, self.root, self.root, log)
             return [call.args[0] for call in run.call_args_list]
 
         add, wait = launch()
         self.assertEqual(add[1:3], ["reg", "add"])
         self.assertIn(r"054C:0268\0" + "1CCF:1018", add)
         self.assertEqual(wait, ["/opt/wine/bin/wineserver", "-w"])
-        self.assertEqual(launch("off"), [])
+        # Controls from before the lights stay until someone asks, and then it only happens once.
+        self.bind()
+        self.assertEqual(launch(), [])
+        lights.request(self.root, {"1CCF:1018"})
+        for status, left in ((1, {"1CCF:1018"}), (0, set())):
+            self.assertEqual(launch(status)[0][1:3], ["reg", "add"])
+            self.assertEqual(lights.requested(self.root), left)
         self.enable("1CCF:1018")
         self.assertEqual(launch(), [])
-        self.assertEqual(launch("off")[0][1:3], ["reg", "delete"])
+        with mock.patch("os.access", return_value=False):
+            self.assertEqual(launch()[0][1:3], ["reg", "delete"])
 
     def test_checklist(self):
-        def items(mode=""):
+        def items(*asked):
             checks = diagnostics.SetupChecklist("arch")
-            checks.controller_lights(lights.find(), mode, self.prefix, self.settings)
+            checks.controller_lights(lights.find(), set(asked), self.prefix, self.settings)
             return [(item["status"], item.get("action"), "again" in item["detail"]) for item in checks.items]
 
         self.assertEqual(items(), [])
@@ -146,10 +152,9 @@ class LightsTests(unittest.TestCase):
         self.assertEqual(items(), [("ok", None, False)])
         self.bind()
         self.assertEqual(items(), [("recommended", "fix-lights", True)])
-        self.assertEqual(items("on"), [("ok", None, False)])
-        self.assertEqual(items("off"), [])
+        self.assertEqual(items("1CCF:1018"), [("ok", None, False)])
         with mock.patch("os.access", return_value=False):
-            self.assertEqual(items("on"), [("recommended", "fix-lights", False)])
+            self.assertEqual(items("1CCF:1018"), [("recommended", "fix-lights", False)])
 
     def test_only_runs_what_was_shown_as_root(self):
         self.plug_in(LIGHTS, BUTTONS)
@@ -199,14 +204,13 @@ class LightsTests(unittest.TestCase):
                     diagnostics, "_run_as_root", side_effect=["Cancelled", ""]):
                 self.assertEqual(web_gui.turn_on_lights(folder), (False, "Cancelled", None))
                 self.assertIn("plug it back in", web_gui.turn_on_lights(folder)[1])
-            self.assertEqual(config.load_game_config(state).controller_lights, "")
-            ok, message, entry = web_gui.turn_on_lights(folder)
+            ok, message, _ = web_gui.turn_on_lights(folder)
             self.assertTrue(ok)
             self.assertNotIn("again", message)
-            self.assertEqual(entry["config"]["controller_lights"], "on")
-            self.assertEqual(config.load_game_config(state).controller_lights, "on")
+            self.assertEqual(lights.requested(state), set())
             with mock.patch.object(lights, "loses_controls", return_value=True):
                 self.assertIn("again", web_gui.turn_on_lights(folder)[1])
+            self.assertEqual(lights.requested(state), {"1CCF:1018"})
 
 
 if __name__ == "__main__":

@@ -258,7 +258,7 @@ def _fingerprint(folder: Path) -> str:
     directories = (folder, folder / "modules", folder / "prop", runtime / "directx", runtime / "stubs64")
     files = [
         folder / "spice64.exe", folder / "spice.exe", folder / "d3d9.dll",
-        prefix / "user.reg", game.spicecfg_path(folder, prefix, cfgpath),
+        prefix / "user.reg", game.spicecfg_path(folder, prefix, cfgpath), state_dir / lights.REQUEST,
         runtime / "dxvk/d3d9.dll", runtime / "dxvk/d3d11.dll",
     ]
     if saved.exe:
@@ -294,9 +294,10 @@ def turn_on_lights(folder: Path, approved: list[str] | None = None) -> tuple[boo
     saved = config.load_game_config(state_dir)
     prefix = _prefix(state_dir, saved)
     settings = game.spicecfg_path(folder, prefix, game.parse_spice_args(saved.extra_spice_args).get("cfgpath"))
-    if any(lights.loses_controls(c, prefix, settings) for c in controllers):
+    if reset := {c.id for c in controllers if lights.loses_controls(c, prefix, settings)}:
+        lights.request(state_dir, lights.requested(state_dir) | reset)
         message = "Lights are on. Now set up your controls again in spicecfg, and choose what lights up under Lights."
-    return True, message, _register(folder, {"controller_lights": "on"})
+    return True, message, _register(folder)
 
 
 def _register(folder: Path, changes: dict | None = None, *, refresh: bool = False) -> dict:

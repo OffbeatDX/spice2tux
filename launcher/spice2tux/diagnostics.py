@@ -322,11 +322,10 @@ class SetupChecklist:
         else:
             self.add("card_reader", label, "ok", "Your reader is connected.")
 
-    def controller_lights(self, controllers: list[lights.Controller], mode: str, prefix: Path, settings: Path) -> None:
-        if mode == "off":
-            return
+    def controller_lights(self, controllers: list[lights.Controller], asked: set[str], prefix: Path,
+                          settings: Path) -> None:
         for controller in controllers:
-            resets = mode != "on" and lights.loses_controls(controller, prefix, settings)
+            resets = controller.id not in asked and lights.loses_controls(controller, prefix, settings)
             if controller.accessible and not resets:
                 self.add("controller_lights", "Controller lights", "ok",
                          f"Choose what lights up on your {controller.name} in spicecfg, under Lights.")

@@ -462,7 +462,7 @@ class ServerTests(IsolatedLibrary):
             "name", "controller_mode", "audio_preset", "panel", "main_refresh", "sub_refresh",
         ])
         self.assertCountEqual(re.findall(r'name="(\w+)"', advanced), [
-            "audio", "gpu_profile", "controller_lights", "keep_refresh", "software_recorder", "guest", "fps",
+            "audio", "gpu_profile", "keep_refresh", "software_recorder", "guest", "fps",
             "wine_effects", "wine_keysounds", "extra_spice_args", "wine",
         ])
         self.assertIn('<small id="save-status" role="status">', common)
@@ -708,7 +708,7 @@ class ServerTests(IsolatedLibrary):
         updated = self.post_game("config", config=settings)
         settings["extra_spice_args"] = ["-scard", "-k", "Driver file.dll", "-windowpos", "-1920,0"]
         self.assertEqual(shlex.split(updated["flags"]), settings["extra_spice_args"])
-        self.assertEqual(updated["config"], settings | {"controller_lights": "", "wine": "/opt/Wine runner", "wine_prefix": "", "exe": ""})
+        self.assertEqual(updated["config"], settings | {"wine": "/opt/Wine runner", "wine_prefix": "", "exe": ""})
         self.assertEqual(json.loads((self.state / "config.json").read_text()), updated["config"])
         self.assertEqual(config.load_registry()[0].name, settings["name"])
         self.assertEqual(self.request("/api/state")["games"], [updated])

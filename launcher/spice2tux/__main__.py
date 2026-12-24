@@ -513,18 +513,21 @@ def finish_previous_wine(wine: str, env: dict[str, str], prefix: Path, log) -> N
     (prefix / LAST_WINE).write_text(wine, encoding="utf-8")
 
 
-def set_controller_lights(wine: str, env: dict[str, str], prefix: Path, settings: Path, mode: str,
+def set_controller_lights(wine: str, env: dict[str, str], prefix: Path, settings: Path, state_dir: Path,
                           game_dir: Path, log) -> None:
     """Have Wine read controllers with lights through hidraw. See lights.py."""
     current = lights.enabled_ids(prefix)
-    wanted = lights.wanted_ids(lights.find(), mode, prefix, settings)
+    asked = lights.requested(state_dir)
+    wanted = lights.wanted_ids(lights.find(), asked, prefix, settings)
     if sorted(wanted) == sorted(current):
         return
     key = r"HKLM\System\CurrentControlSet\Services\winebus"
     command = (["add", key, "/v", "EnableHidraw", "/t", "REG_MULTI_SZ", "/d", r"\0".join(wanted), "/f"] if wanted
                else ["delete", key, "/v", "EnableHidraw", "/f"])
     print(f"Controller lights: {', '.join(wanted) or 'off'}", file=log, flush=True)
-    sp.run([wine, "reg", *command], cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT, check=False)
+    result = sp.run([wine, "reg", *command], cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT, check=False)
+    if asked and result.returncode == 0:
+        lights.request(state_dir, asked - set(wanted))
     # Wine only reads this when it starts.
     server = env.get("WINESERVER") or str(Path(wine).with_name("wineserver"))
     with contextlib.suppress(OSError, sp.SubprocessError):
@@ -1008,13 +1011,13 @@ def inspect_setup(
             notes.append("Run spice2tux --fix-card-reader to configure PC/SC for -scard.")
 
     controllers = lights.find()
-    lights_mode = opts.get("controller-lights", "")
+    asked = lights.requested(state_dir)
     settings = game.spicecfg_path(game_dir, prefix, info.options.get("cfgpath"))
-    checks.controller_lights(controllers, lights_mode, prefix, settings)
+    checks.controller_lights(controllers, asked, prefix, settings)
     for controller in controllers:
-        state = ("turned off" if lights_mode == "off" else "blocked by Linux permissions" if not controller.accessible
+        state = ("blocked by Linux permissions" if not controller.accessible
                  else "off until its controls are set up again"
-                 if lights_mode != "on" and lights.loses_controls(controller, prefix, settings) else "ready")
+                 if controller.id not in asked and lights.loses_controls(controller, prefix, settings) else "ready")
         lines.append(f"Controller lights {controller.name} ({controller.id}): {state}")
     if any(item["id"] == "controller_lights" and item["status"] != "ok" for item in checks.items):
         notes.append("Run `spice2tux fix-lights` to use your controller's lights.")
@@ -1235,7 +1238,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
                        info.profile or (info.model if info.model in game.GAMES else None),
                        game_dir, opts.get("controller-mode"), log)
         set_controller_lights(wine, boot_env, prefix, game.spicecfg_path(game_dir, prefix, info.options.get("cfgpath")),
-                              opts.get("controller-lights", ""), game_dir, log)
+                              state_dir, game_dir, log)
         windowed = "w" in info.options
         if not windowed and "cfg" not in info.options:
             emulate_display_modes(wine, boot_env, prefix, game_dir, log)

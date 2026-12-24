@@ -150,7 +150,6 @@ class Setting(NamedTuple):
 SETTINGS = {
     "name": Setting("The name in your library"),
     "controller-mode": Setting("Use mapped for Xbox and PlayStation controllers", ("raw", "mapped")),
-    "controller-lights": Setting("Use the lights on an arcade controller", ("on", "off")),
     "audio": Setting("How the game plays sound", config._CHOICES["audio"]),
     "audio-preset": Setting("Lower for less delay, higher if you hear crackling", tuple(config.AUDIO_PRESETS)),
     "pw-quantum": Setting("PipeWire buffer in frames", config.PW_SIZES),

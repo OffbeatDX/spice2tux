@@ -447,12 +447,6 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
             <select id="wine" name="wine"></select>
             <small>Try another Wine or Proton if this game has problems. Your settings stay.</small>
           </label>
-          <label>Controller lights
-            <select name="controller_lights">
-              <option value="">Automatic</option><option value="on">On</option><option value="off">Off</option>
-            </select>
-            <small>For arcade controllers. After changing this, set up your controls again.</small>
-          </label>
           <label>AMD GPU clock speed
             <select name="gpu_profile">
               <option value="auto">System default</option>
@@ -916,7 +910,6 @@ function updateAdvancedBadge() {
     arg.key === "autoorientation" && !["0", "1", "2", "3"].includes(arg.rotation)
   ));
   $("customized").hidden = controls.audio.value === "auto" && !controls.wine.value && controls.gpu_profile.value === "auto" &&
-    !controls.controller_lights.value &&
     $("own-prefix").hidden &&
     !$("advanced-settings").querySelector("input:checked") && !hasExtraFlags;
 }

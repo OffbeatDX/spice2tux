@@ -13,6 +13,7 @@ SYS_HIDRAW = Path("/sys/class/hidraw")
 DEV = Path("/dev")
 # uaccess rules only work in files that sort before systemd's 73-seat-late.rules.
 UDEV_RULE = Path("/etc/udev/rules.d/70-spice2tux-lights.rules")
+REQUEST = "turn-on-lights"
 
 _JOYSTICK, _GAMEPAD, _LED, _ORDINAL = 0x00010004, 0x00010005, 0x08, 0x0A
 # Rumble and force feedback. Vendor pages (0xFF00 and up) are left out too: they're PlayStation-style data.
@@ -151,14 +152,31 @@ def loses_controls(controller: Controller, prefix: Path, settings: Path) -> bool
     return controller.needs_hidraw and controller.id not in enabled_ids(prefix) and is_bound(controller, settings)
 
 
-def wanted_ids(controllers: list[Controller], mode: str, prefix: Path, settings: Path) -> list[str]:
+def requested(state_dir: Path) -> set[str]:
+    """Controllers whose lights were asked for in this game, even though their controls need a new setup."""
+    try:
+        return set((state_dir / REQUEST).read_text(encoding="utf-8").split())
+    except (OSError, UnicodeError):
+        return set()
+
+
+def request(state_dir: Path, ids: set[str]) -> None:
+    """Remember this until the next launch, which is when Wine's setting changes."""
+    if ids:
+        state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+        (state_dir / REQUEST).write_text("\n".join(sorted(ids)) + "\n", encoding="utf-8")
+    else:
+        (state_dir / REQUEST).unlink(missing_ok=True)
+
+
+def wanted_ids(controllers: list[Controller], asked: set[str], prefix: Path, settings: Path) -> list[str]:
     """What EnableHidraw should be. Other controllers that someone added themselves stay."""
     controllers = [c for c in controllers if c.needs_hidraw]
     ids = [i for i in enabled_ids(prefix) if i not in {c.id for c in controllers}]
     for controller in controllers:
         # Without access, Wine would hide the whole controller and not just its lights.
-        if mode != "off" and controller.accessible and (
-                mode == "on" or not loses_controls(controller, prefix, settings)):
+        if controller.accessible and (
+                controller.id in asked or not loses_controls(controller, prefix, settings)):
             ids.append(controller.id)
     return ids
 
