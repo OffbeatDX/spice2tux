@@ -180,6 +180,13 @@ class NvidiaDllTests(RuntimeTest):
                     self.assertEqual(link.resolve(), record.resolve())
                     self.assertEqual(dlls(), [name])
                     link.unlink()
+            self.assertEqual(popen.call_args.kwargs["env"].get("SPICE_IIDX_RECORD"), "1")
+            write(self.game / "modules/bm2dx.dll", pe_importing("d3d9.dll"))
+            cli.recorder.find_encoder.reset_mock()
+            launch()
+            self.assertNotIn("SPICE_IIDX_RECORD", popen.call_args.kwargs["env"])
+            cli.recorder.find_encoder.assert_not_called()
+            write(self.game / "modules/bm2dx.dll", pe_importing("nvEncodeAPI64.dll"))
             real = write(self.sys32 / "nvEncodeAPI64.dll", b"real")
             for args in ((), ("-iidxnorec",)):
                 launch(*args)

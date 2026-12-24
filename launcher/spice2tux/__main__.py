@@ -1231,8 +1231,10 @@ def run(opts: dict, spice_args: list[str]) -> int:
         if directx.needs_xact(info, game_dir, arch) and not runtime_setup.native_dll(prefix, "xactengine2_10.dll"):
             for dll_path in directx.prepare(game_dir, runtime / "directx", opts.get("dx-redist"), log, xact=True).values():
                 directx.register_xact(wine, boot_env, dll_path, log)
+        # Only the TDJ DLL can record. The LDJ one doesn't load the encoder, even with a patch that forces TDJ mode.
         software_recorder = (info.model == "LDJ" and arch == "x64"
-                             and not {"cfg", "iidxnorec"} & info.options.keys())
+                             and not {"cfg", "iidxnorec"} & info.options.keys()
+                             and "nvencodeapi64.dll" in game.imported_dlls(info.modules_dir / game.GAMES["LDJ"].dll))
         if software_recorder and any(p.name.casefold() == "nvencodeapi64.dll" for p in game_dir.iterdir() if p.is_file()):
             software_recorder = False
         rec_dll = config.runtime_file(runtime, "plugins", "record", "nvEncodeAPI64.dll")
