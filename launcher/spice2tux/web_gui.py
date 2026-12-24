@@ -284,10 +284,10 @@ def _hidraw_devices() -> list[tuple[str, int]]:
         return []
 
 
-def turn_on_lights(folder: Path) -> tuple[bool, str, dict | None]:
+def turn_on_lights(folder: Path, approved: list[str] | None = None) -> tuple[bool, str, dict | None]:
     """Get access to the controller, then use its lights in this game even if its controls need a new setup."""
     controllers = lights.find()
-    ok, message = diagnostics.apply_lights_fix(controllers)
+    ok, message = diagnostics.apply_lights_fix(controllers, approved)
     if not ok:
         return False, message, None
     state_dir = config.game_state_dir(folder)
@@ -361,7 +361,7 @@ def _action(action: str, data: dict) -> dict:
     if action == "fix-card-reader":
         if diagnostics is None:
             raise RequestError(501, "This version of Spice2Tux can’t set up card readers.")
-        ok, message = diagnostics.apply_card_reader_fix(pcsc.inspect())
+        ok, message = diagnostics.apply_card_reader_fix(pcsc.inspect(), data.get("approved") or [])
         if ok:
             message = "Card reader setup complete. Reconnect your reader if needed."
         return {"ok": ok, "message": message}
@@ -370,7 +370,7 @@ def _action(action: str, data: dict) -> dict:
             raise RequestError(501, "This version of Spice2Tux can’t set up controller lights.")
         folder = _path(data.get("path"))
         _require_registered_game(folder)
-        ok, message, entry = turn_on_lights(folder)
+        ok, message, entry = turn_on_lights(folder, data.get("approved") or [])
         return {"ok": ok, "message": message} | ({"game": entry} if entry else {})
     if action in ("create-shortcut", "add-to-steam"):
         if shortcuts is None:

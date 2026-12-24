@@ -844,7 +844,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             ):
                 self.assertEqual(cli.run(*cli.parse_cli(["--fix-card-reader"])), expected)
                 self.assertEqual(out.getvalue(), "result\n")
-                apply.assert_called_once_with(self.reader)
+                apply.assert_called_once_with(self.reader, [])
                 resolve.assert_not_called()
 
     def test_nonzero_exit_reports_status_and_log_without_changing_exit_code(self):

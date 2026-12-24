@@ -1411,7 +1411,7 @@ class ServerTests(IsolatedLibrary):
                 self.assertNotIn("--check", result["message"])
             runtime.install_dxvk.assert_called_once_with(config.runtime_dir())
             runtime.install_directx.assert_called_once_with(config.runtime_dir())
-            diagnostics.apply_card_reader_fix.assert_called_once_with(inspect.return_value)
+            diagnostics.apply_card_reader_fix.assert_called_once_with(inspect.return_value, [])
             shortcuts.create_desktop_shortcut.assert_called_once_with(
                 self.game, "My Cabinet", web_gui.LAUNCHER_BIN, desktop_copy=True)
             shortcuts.is_steam_running.assert_called_once_with()

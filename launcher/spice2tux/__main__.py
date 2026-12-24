@@ -1072,7 +1072,11 @@ def run(opts: dict, spice_args: list[str]) -> int:
             print(f"{r.name}\t{r.version_text}\t{r.source}\t{r.path}{mark}")
         return 0
     if opts.get("fix-card-reader"):
-        ok, message = diagnostics.apply_card_reader_fix(pcsc.inspect())
+        from . import commands
+        reader = pcsc.inspect()
+        if request := diagnostics.card_reader_admin(reader):
+            commands.show_admin(request)
+        ok, message = diagnostics.apply_card_reader_fix(reader, request["commands"] if request else [])
         print(message)
         return 0 if ok else 1
 

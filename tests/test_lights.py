@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from spice2tux import __main__ as cli
-from spice2tux import config, diagnostics, lights, web_gui
+from spice2tux import commands, config, diagnostics, lights, pcsc, web_gui
 
 # From a real IIDX controller: the lights and the buttons are on separate interfaces.
 LIGHTS = bytes.fromhex("05010905a10195087508150026ff00050a190129089102190129018103c0")
@@ -148,6 +148,43 @@ class LightsTests(unittest.TestCase):
         self.assertEqual(items("off"), [])
         with mock.patch("os.access", return_value=False):
             self.assertEqual(items("on"), [("recommended", "fix-lights", False)])
+
+    def test_only_runs_what_was_shown_as_root(self):
+        self.plug_in(LIGHTS, BUTTONS)
+        controllers = lights.find()
+        self.assertIsNone(diagnostics.lights_admin(controllers))
+        reader = pcsc.PcscStatus(Path("/run/pcscd/pcscd.comm"), False, [], True)
+        with (mock.patch("os.access", return_value=False),
+              mock.patch.object(diagnostics, "_run_as_root", return_value="") as run):
+            for request, apply in (
+                (diagnostics.lights_admin(controllers), lambda ok: diagnostics.apply_lights_fix(controllers, ok)),
+                (diagnostics.card_reader_admin(reader), lambda ok: diagnostics.apply_card_reader_fix(reader, ok)),
+            ):
+                self.assertEqual([step["command"] for step in request["steps"]], request["commands"])
+                self.assertTrue(all(step["text"] for step in request["steps"]))
+                for other in ([], request["commands"][:1], "text"):
+                    self.assertFalse(apply(other)[0])
+                run.assert_not_called()
+                apply(request["commands"])
+                self.assertEqual(run.call_args.args[0], request["commands"])
+                run.reset_mock()
+
+    def test_terminal_shows_commands_and_can_decline(self):
+        self.plug_in(LIGHTS)
+        with mock.patch("os.access", return_value=False), mock.patch("builtins.print") as out:
+            request = diagnostics.lights_admin(lights.find())
+            with (mock.patch("sys.stdin") as stdin, mock.patch("sys.stdout") as stdout,
+                  mock.patch.object(commands, "confirm", side_effect=[False, True]) as confirm):
+                for seen in ((True, False), (False, True)):
+                    stdin.isatty.return_value, stdout.isatty.return_value = seen
+                    self.assertIsNone(commands._approve(request))
+                confirm.assert_not_called()
+                stdin.isatty.return_value = stdout.isatty.return_value = True
+                self.assertIsNone(commands._approve(request))
+                self.assertEqual(commands._approve(request), request["commands"])
+        text = "\n".join(str(call.args[0]) for call in out.call_args_list)
+        for expected in (*request["commands"], request["undo"], "YuanCon (1CCF:1018)"):
+            self.assertIn(expected, text)
 
     def test_turning_on_lights(self):
         folder = self.root / "game"

@@ -195,6 +195,11 @@ input[type=checkbox], input[type=radio] { margin: 2px 0 0; width: 16px; height: 
 #exit { margin-left: auto }
 dialog { background: var(--card); border: 1px solid #4d353c; border-radius: 16px; padding: 23px;
          color: inherit; width: min(600px, 95vw); box-shadow: 0 20px 70px #000a }
+#admin { max-height: 92vh; overflow: auto }
+#admin p { margin: 10px 0 }
+#admin li { margin-bottom: 10px }
+#admin .spread { margin-top: 16px }
+#admin pre { margin: 5px 0; overflow-wrap: anywhere }
 dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
 #browse { margin: 15px auto 10px; flex-wrap: nowrap; gap: 6px }
 #browse input { flex: 1; margin: 0 }
@@ -536,6 +541,16 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
     <div id="version-list" role="radiogroup" aria-labelledby="versions-title"></div>
     <div class="spread"><button type="button" class="quiet" id="version-cancel">Cancel</button><button id="version-install" class="primary">Install</button></div>
   </form>
+</dialog>
+<dialog id="admin" aria-labelledby="admin-title">
+  <h2 id="admin-title"></h2>
+  <p id="admin-summary"></p>
+  <p>These commands need administrator permission. Nothing else runs with it:</p>
+  <ol id="admin-steps"></ol>
+  <p>To undo it later:</p>
+  <pre id="admin-undo"></pre>
+  <p class="muted">Your system asks for your password next. Spice2Tux never sees it. You can also copy the commands and run them yourself.</p>
+  <div class="spread"><button class="quiet" id="admin-cancel">Cancel</button><div class="row"><button id="admin-copy">Copy Commands</button><button id="admin-continue" class="primary">Continue</button></div></div>
 </dialog>
 <dialog id="notice" aria-labelledby="notice-title">
   <h2 id="notice-title"></h2><p id="message"></p><button id="dismiss">Close</button>
@@ -1428,12 +1443,37 @@ function chooseVersion() {
 }
 $("version-cancel").onclick = () => $("versions").close();
 
+// Show exactly what will run as root. Resolves to those commands, or null.
+function approveAdmin(title, request) {
+  const dialog = $("admin");
+  $("admin-title").textContent = title;
+  $("admin-summary").textContent = request.summary;
+  $("admin-steps").replaceChildren(...request.steps.map(step => {
+    const row = document.createElement("li");
+    const command = document.createElement("pre");
+    command.textContent = step.command;
+    row.append(step.text + ":", command);
+    return row;
+  }));
+  $("admin-undo").textContent = request.undo;
+  $("admin-cancel").onclick = () => dialog.close();
+  $("admin-continue").onclick = () => dialog.close("continue");
+  $("admin-copy").onclick = () => {
+    dialog.close();
+    perform($("admin-copy"), () => copyText(request.manual, "Commands copied. Run them in a terminal, then come back here."));
+  };
+  dialog.returnValue = "";
+  dialog.showModal();
+  return new Promise(resolve => {
+    dialog.onclose = () => resolve(dialog.returnValue === "continue" ? request.commands : null);
+  });
+}
+
 async function runFixes(actions) {
   const game = selected;
-  if (actions.includes("fix-card-reader") &&
-      !confirm("Update the system’s card reader settings? You may need administrator permission.")) return;
-  if (actions.includes("fix-lights") &&
-      !confirm("Turn on your controller’s lights for this game? You may need administrator permission.")) return;
+  const item = reports.get(game.path)?.result?.items.find(item => item.admin && actions.includes(item.action));
+  const approved = item ? await approveAdmin(item.action_label, item.admin) : undefined;
+  if (approved === null) return;
   if (!await flushSettings()) return;
   const channel = actions.includes("install-spice2x") ? await chooseVersion() : undefined;
   if (channel === null) return;
@@ -1449,7 +1489,7 @@ async function runFixes(actions) {
         showHealth();
         updateStatus();
       }
-      const result = await api("actions/" + action, {path: game.path, channel});
+      const result = await api("actions/" + action, {path: game.path, channel, approved});
       if (!result.ok) throw new Error(result.message);
       if (result.game) {
         Object.assign(game, result.game);
