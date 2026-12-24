@@ -22,7 +22,7 @@ def find_encoder(runtime: Path) -> Path | None:
 def run_encoder(encoder: Path, log):
     """Run spice2tux-encoder and yield the Wine path of the file it shares with nvEncodeAPI64.dll."""
     # Frames go through this file, so it has to be in memory. It only grows while the game records.
-    with tempfile.TemporaryDirectory(prefix="spice2x-video-", dir=os.getenv("XDG_RUNTIME_DIR")) as folder:
+    with tempfile.TemporaryDirectory(prefix="spice2x-video-", dir=os.getenv("XDG_RUNTIME_DIR") or None) as folder:
         path = Path(folder) / "frames"
         with path.open("w+b") as frames:
             proc = sp.Popen([str(encoder), "--fd", str(frames.fileno())],

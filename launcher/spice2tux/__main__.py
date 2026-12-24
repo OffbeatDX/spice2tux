@@ -1231,11 +1231,22 @@ def run(opts: dict, spice_args: list[str]) -> int:
         if directx.needs_xact(info, game_dir, arch) and not runtime_setup.native_dll(prefix, "xactengine2_10.dll"):
             for dll_path in directx.prepare(game_dir, runtime / "directx", opts.get("dx-redist"), log, xact=True).values():
                 directx.register_xact(wine, boot_env, dll_path, log)
-        # Proton-based Wine has a disabled nvcuda.dll in system32 that hides the stub on WINEPATH.
+        software_recorder = (info.model == "LDJ" and arch == "x64"
+                             and not {"cfg", "iidxnorec"} & info.options.keys())
+        if software_recorder and any(p.name.casefold() == "nvencodeapi64.dll" for p in game_dir.iterdir() if p.is_file()):
+            software_recorder = False
+        rec_dll = config.runtime_file(runtime, "plugins", "record", "nvEncodeAPI64.dll")
+        # Proton-based Wine has disabled NVIDIA DLLs in system32 that hide ours on WINEPATH.
+        # Their names can be lowercase, so replace the file that's there instead of adding another.
         stubs, _ = runtime_setup.find_nvidia_stubs(runtime)
+        sys32 = prefix / "drive_c/windows/system32"
+        existing = {p.name.casefold(): p for p in sys32.iterdir()} if sys32.is_dir() else {}
         for name in runtime_setup.missing_nvidia_dlls(info, game_dir, prefix):
-            if name in stubs and os.path.lexists(prefix / "drive_c/windows/system32" / name):
-                prefix_dlls[name.removesuffix(".dll")] = stubs[name]
+            use_recorder = name == "nvEncodeAPI64.dll" and software_recorder and rec_dll
+            source = rec_dll if use_recorder else stubs.get(name)
+            entry = existing.get(name.casefold())
+            if source and entry:
+                prefix_dlls[entry.stem] = source
         linked = _link_prefix_dlls(prefix, prefix_dlls, log, arch)
 
         tuned = bool(info.profile) and "cfg" not in info.options
@@ -1307,10 +1318,6 @@ def run(opts: dict, spice_args: list[str]) -> int:
                 if asio_driver is None:
                     use_wasapi_shared = True
 
-        software_recorder = (info.model == "LDJ" and arch == "x64"
-                             and not {"cfg", "iidxnorec"} & info.options.keys())
-        if software_recorder and any(p.name.casefold() == "nvencodeapi64.dll" for p in game_dir.iterdir() if p.is_file()):
-            software_recorder = False
         record_frames: str | None = None
         if software_recorder and (encoder := recorder.find_encoder(runtime)):
             try:

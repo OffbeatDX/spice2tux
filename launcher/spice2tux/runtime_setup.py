@@ -392,7 +392,7 @@ def missing_nvidia_dlls(info: game.GameInfo, game_dir: Path, prefix: Path) -> li
     with suppress(OSError):
         for path in (prefix / "drive_c/windows/system32").iterdir():
             name = path.name.casefold()
-            ours = path.is_symlink() and path.resolve().parent.name == "stubs64"
+            ours = path.is_symlink() and path.resolve().parent.name in ("stubs64", "record")
             if not ours and name.removesuffix(".dll") not in disabled:
                 provided.add(name)
     return [name for name in names if name.casefold() not in provided]

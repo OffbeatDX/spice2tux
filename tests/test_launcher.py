@@ -600,6 +600,8 @@ class LauncherTests(unittest.TestCase):
                 self.assertTrue(path.startswith("Z:/"))
                 self.assertTrue(Path(path[2:]).is_file())
             self.assertFalse(Path(path[2:]).parent.exists())
+            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": ""}), recorder.run_encoder(encoder, None):
+                self.assertEqual(list(Path.cwd().glob("spice2x-video-*")), [])
             # Without libva, for example, the helper exits before it's ready.
             encoder.write_text("#!/bin/sh\nexit 127\n")
             with self.assertRaisesRegex(RuntimeError, "didn't start"), recorder.run_encoder(encoder, None):

@@ -100,7 +100,7 @@ Your settings stay in case you reinstall. Add `--purge` to delete them too. Your
 
 ## Build from source
 
-You need `gcc`, `g++`, `make`, `pkg-config` and the PipeWire development files. The Windows plugins also need `x86_64-w64-mingw32-g++` with POSIX threads, `nasm`, `curl` and `xz`.
+You need `gcc`, `g++`, `make`, `pkg-config` and the PipeWire and `libva` development files. The Windows plugins also need `x86_64-w64-mingw32-g++` with POSIX threads, `nasm`, `curl` and `xz`.
 
 ```bash
 make all plugins test
