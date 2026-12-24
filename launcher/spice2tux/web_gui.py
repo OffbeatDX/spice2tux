@@ -19,7 +19,7 @@ import webbrowser
 import xml.etree.ElementTree as ET
 
 from . import __main__ as cli
-from . import amdgpu, config, display, game, pcsc
+from . import amdgpu, config, display, game, lights, pcsc
 
 try:
     from . import runtime_setup
@@ -60,6 +60,7 @@ def capabilities() -> dict:
         "can_install_dxvk": runtime_setup is not None,
         "can_install_directx": runtime_setup is not None,
         "can_fix_card_reader": diagnostics is not None,
+        "can_fix_lights": diagnostics is not None,
         "can_diagnostics": diagnostics is not None,
         "can_choose_wine": runtime_setup is not None,
         "can_shortcuts": shortcuts is not None,
@@ -257,7 +258,8 @@ def _fingerprint(folder: Path) -> str:
     directories = (folder, folder / "modules", folder / "prop", runtime / "directx", runtime / "stubs64")
     files = [
         folder / "spice64.exe", folder / "spice.exe", folder / "d3d9.dll",
-        prefix / "user.reg", game.spicecfg_path(folder, prefix, cfgpath),
+        prefix / "user.reg", prefix / "system.reg", game.spicecfg_path(folder, prefix, cfgpath),
+        state_dir / lights.REQUEST,
         runtime / "dxvk/d3d9.dll", runtime / "dxvk/d3d11.dll",
     ]
     if saved.exe:
@@ -271,8 +273,32 @@ def _fingerprint(folder: Path) -> str:
         return stat.st_mtime_ns if directory else (stat.st_mtime_ns, stat.st_size)
 
     markers = ([stamp(path, directory=True) for path in directories],
-               [stamp(path) for path in files], pcsc.default_socket().is_socket())
+               [stamp(path) for path in files], pcsc.default_socket().is_socket(), _hidraw_devices())
     return hashlib.blake2s(repr(markers).encode()).hexdigest()
+
+
+def _hidraw_devices() -> list[tuple[str, int]]:
+    """Change when a controller is plugged in, or when its permissions do."""
+    try:
+        return sorted((node.name, node.stat().st_ctime_ns) for node in lights.DEV.glob("hidraw*"))
+    except OSError:
+        return []
+
+
+def turn_on_lights(folder: Path, approved: list[str] | None = None) -> tuple[bool, str, dict | None]:
+    """Get access to the controller, then use its lights in this game even if its controls need a new setup."""
+    controllers = lights.find()
+    ok, message = diagnostics.apply_lights_fix(controllers, approved)
+    if not ok:
+        return False, message, None
+    state_dir = config.game_state_dir(folder)
+    saved = config.load_game_config(state_dir)
+    prefix = _prefix(state_dir, saved)
+    settings = game.spicecfg_path(folder, prefix, game.parse_spice_args(saved.extra_spice_args).get("cfgpath"))
+    if reset := {c.id for c in controllers if lights.loses_controls(c, prefix, settings)}:
+        lights.request(state_dir, lights.requested(state_dir) | reset)
+        message = "Your lights are ready. Now set up your controls again in spicecfg, and choose what lights up under Lights."
+    return True, message, _register(folder)
 
 
 def _register(folder: Path, changes: dict | None = None, *, refresh: bool = False) -> dict:
@@ -337,10 +363,17 @@ def _action(action: str, data: dict) -> dict:
     if action == "fix-card-reader":
         if diagnostics is None:
             raise RequestError(501, "This version of Spice2Tux can’t set up card readers.")
-        ok, message = diagnostics.apply_card_reader_fix(pcsc.inspect())
+        ok, message = diagnostics.apply_card_reader_fix(pcsc.inspect(), data.get("approved") or [])
         if ok:
             message = "Card reader setup complete. Reconnect your reader if needed."
         return {"ok": ok, "message": message}
+    if action == "fix-lights":
+        if diagnostics is None:
+            raise RequestError(501, "This version of Spice2Tux can’t set up controller lights.")
+        folder = _path(data.get("path"))
+        _require_registered_game(folder)
+        ok, message, entry = turn_on_lights(folder, data.get("approved") or [])
+        return {"ok": ok, "message": message} | ({"game": entry} if entry else {})
     if action in ("create-shortcut", "add-to-steam"):
         if shortcuts is None:
             raise RequestError(501, "This version of Spice2Tux can’t create shortcuts.")

@@ -24,6 +24,13 @@ import zipfile
 from spice2tux import __main__ as cli
 from spice2tux import amdgpu, commands, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts, web_gui
 
+def setUpModule():
+    # Don't depend on what's plugged into this computer.
+    patch = mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent"))
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 NODE = shutil.which("node")
 # Minimal PE headers with the signature at offset 64 and a COFF machine field.
 PE_HEADER = b"MZ" + bytes(58) + b"\x40\0\0\0PE\0\0"
@@ -1383,10 +1390,10 @@ class ServerTests(IsolatedLibrary):
     def test_capabilities_and_all_actions_when_absent_and_present(self):
         actions = ["install-dxvk", "install-directx", "fix-card-reader", "create-shortcut", "add-to-steam"]
         caps = ["can_install_dxvk", "can_install_directx", "can_install_spice2x", "can_install_nvidia_stubs",
-                "can_fix_card_reader", "can_diagnostics", "can_shortcuts", "can_choose_wine"]
+                "can_fix_card_reader", "can_fix_lights", "can_diagnostics", "can_shortcuts", "can_choose_wine"]
         self.assertEqual(self.request("/api/state")["capabilities"],
                          dict.fromkeys(caps, False))
-        for action in actions + ["install-spice2x", "install-nvidia-stubs"]:
+        for action in actions + ["install-spice2x", "install-nvidia-stubs", "fix-lights"]:
             self.request("/api/actions/" + action, {}, status=501)
         self.post_game("config", config={"name": "My Cabinet"})
         with (mock.patch.object(web_gui, "runtime_setup", mock.Mock()) as runtime,
@@ -1404,7 +1411,7 @@ class ServerTests(IsolatedLibrary):
                 self.assertNotIn("--check", result["message"])
             runtime.install_dxvk.assert_called_once_with(config.runtime_dir())
             runtime.install_directx.assert_called_once_with(config.runtime_dir())
-            diagnostics.apply_card_reader_fix.assert_called_once_with(inspect.return_value)
+            diagnostics.apply_card_reader_fix.assert_called_once_with(inspect.return_value, [])
             shortcuts.create_desktop_shortcut.assert_called_once_with(
                 self.game, "My Cabinet", web_gui.LAUNCHER_BIN, desktop_copy=True)
             shortcuts.is_steam_running.assert_called_once_with()
