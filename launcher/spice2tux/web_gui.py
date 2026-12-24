@@ -258,7 +258,8 @@ def _fingerprint(folder: Path) -> str:
     directories = (folder, folder / "modules", folder / "prop", runtime / "directx", runtime / "stubs64")
     files = [
         folder / "spice64.exe", folder / "spice.exe", folder / "d3d9.dll",
-        prefix / "user.reg", game.spicecfg_path(folder, prefix, cfgpath), state_dir / lights.REQUEST,
+        prefix / "user.reg", prefix / "system.reg", game.spicecfg_path(folder, prefix, cfgpath),
+        state_dir / lights.REQUEST,
         runtime / "dxvk/d3d9.dll", runtime / "dxvk/d3d11.dll",
     ]
     if saved.exe:

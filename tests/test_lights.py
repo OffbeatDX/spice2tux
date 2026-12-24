@@ -212,6 +212,18 @@ class LightsTests(unittest.TestCase):
                 self.assertIn("again", web_gui.turn_on_lights(folder)[1])
             self.assertEqual(lights.requested(state), {"1CCF:1018"})
 
+    def test_fingerprint_tracks_wine_light_settings(self):
+        folder = self.root / "game"
+        folder.mkdir()
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "data"), "WINEPREFIX": str(self.prefix)}):
+            config.register_game(folder, "", "", None)
+            before = web_gui._fingerprint(folder)
+            self.enable("1CCF:1018")
+            enabled = web_gui._fingerprint(folder)
+            self.assertNotEqual(enabled, before)
+            self.enable("1CCF:1018", "1CCF:8048")
+            self.assertNotEqual(web_gui._fingerprint(folder), enabled)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1487,7 +1487,7 @@ async function runFixes(actions) {
       if (result.game) {
         Object.assign(game, result.game);
         invalidateHealth(game.path);
-        if (result.stubs_installed) sharedChanged = true;
+        if (result.stubs_installed || action === "fix-lights") sharedChanged = true;
         if (game === selected) {
           showTitle(game);
           showSettings(game);
