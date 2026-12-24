@@ -683,12 +683,12 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.assertIsNone(check(144.0, 144.0)[2])
         self.assertIn("--main-refresh 60", check(60.0, 75.0, gui=False)[0])
 
-    def nvidia_check(self, needed, stubs, opts=None):
+    def nvidia_check(self, needed, stubs):
         with (
             mock.patch.object(cli.runtime_setup, "missing_nvidia_dlls", return_value=needed),
             mock.patch.object(cli.runtime_setup, "find_nvidia_stubs", return_value=(stubs, [])),
         ):
-            report, ok, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True, opts=opts)
+            report, ok, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True)
         self.assertNotIn("--install-nvidia-stubs", report)
         return ok, {item["id"]: item for item in checks.items}
 
@@ -705,18 +705,15 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertNotIn("nvidia_stubs", items)
 
-    def test_software_recorder_supplies_its_own_encoder_dll(self):
-        opts = {"software-recorder": True}
+    def test_recorder_supplies_its_own_encoder_dll(self):
         plugin = mock.patch.object(cli.config, "runtime_file", side_effect=lambda _, *parts: (
             Path(*parts) if "record" in parts else None))
         with plugin:
-            ok, items = self.nvidia_check(["nvEncodeAPI64.dll"], {}, opts)
-            self.assertTrue(ok)
-            self.assertFalse(self.nvidia_check(["nvEncodeAPI64.dll"], {})[0])
+            self.assertTrue(self.nvidia_check(["nvEncodeAPI64.dll"], {})[0])
             # The launch turns the recorder off for -iidxnorec, so the game needs the stub again.
             with mock.patch.object(self, "info", self.info._replace(options={"iidxnorec": None})):
-                self.assertFalse(self.nvidia_check(["nvEncodeAPI64.dll"], {}, opts)[0])
-        self.assertFalse(self.nvidia_check(["nvEncodeAPI64.dll"], {}, opts)[0])
+                self.assertFalse(self.nvidia_check(["nvEncodeAPI64.dll"], {})[0])
+        self.assertFalse(self.nvidia_check(["nvEncodeAPI64.dll"], {})[0])
 
     def test_old_wine_and_local_dxvk_conflict_have_no_install_action(self):
         (self.folder / "d3d9.dll").write_bytes(b"broken")

@@ -36,7 +36,7 @@ Launch options:
   --dx-redist DIR         Local directory containing DirectX June 2010 .cab files
   --wine-effects          Use Wine's built-in dsdmo.dll instead of spice2tux's dsdmo.dll
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
-  --software-recorder     Record IIDX Play Video on the graphics card, or on the CPU if it can't
+  --software-recorder     Not needed anymore: IIDX Play Video records unless `-iidxnorec` is on
   --gpu-profile MODE      AMDGPU clock policy during play (`auto`, `standard`, or `peak`)
   --guest                 Enable spice2x's local guest server (`-ea`) even without `-url`
   --fps                   Show DXVK FPS HUD
@@ -662,7 +662,7 @@ def inspect_setup(
     notes: list[str] = []
     stubs, _ = runtime_setup.find_nvidia_stubs(runtime)
     needed_stubs = runtime_setup.missing_nvidia_dlls(info, game_dir, prefix)
-    if (opts.get("software-recorder") and info.model == "LDJ" and "iidxnorec" not in info.options
+    if (info.model == "LDJ" and "iidxnorec" not in info.options
             and config.runtime_file(runtime, "plugins", "record", "nvEncodeAPI64.dll")):
         # The IIDX recorder supplies its own copy. It stays off with -iidxnorec.
         needed_stubs = [name for name in needed_stubs if name != "nvEncodeAPI64.dll"]
@@ -1307,8 +1307,8 @@ def run(opts: dict, spice_args: list[str]) -> int:
                 if asio_driver is None:
                     use_wasapi_shared = True
 
-        software_recorder = (bool(opts.get("software-recorder")) and info.model == "LDJ" and arch == "x64"
-                             and "iidxnorec" not in info.options)
+        software_recorder = (info.model == "LDJ" and arch == "x64"
+                             and not {"cfg", "iidxnorec"} & info.options.keys())
         if software_recorder and any(p.name.casefold() == "nvencodeapi64.dll" for p in game_dir.iterdir() if p.is_file()):
             software_recorder = False
         record_frames: str | None = None

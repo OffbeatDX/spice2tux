@@ -1092,8 +1092,7 @@ class CliTests(RuntimeTest):
         write(self.runtime / "dxvk/d3d9.dll", pe())
         dxvk = write(self.runtime / "dxvk/x32/d3d9.dll", pe(0x014C))
         info = game.GameInfo("LDJ", "A", None, self.game, {}, "")
-        opts = {"game": str(self.game), "runtime": str(self.runtime), "wine-prefix": str(prefix), "wine": "wine",
-                "software-recorder": True}
+        opts = {"game": str(self.game), "runtime": str(self.runtime), "wine-prefix": str(prefix), "wine": "wine"}
         with (
             mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_DATA_HOME": str(self.home / "data")}, clear=True),
             mock.patch.object(cli.game, "resolve_game", return_value=info),
@@ -1118,8 +1117,7 @@ class CliTests(RuntimeTest):
         write(prefix / "user.reg", b'"EmulateModeset"="Y"')
         write(self.game / "spice64.exe")
         dlls = {name: write(self.runtime / f"directx/{name}.dll", pe()) for name in directx.LIBS}
-        opts = {"game": str(self.game), "runtime": str(self.runtime), "wine-prefix": str(prefix), "wine": "wine",
-                "software-recorder": True}
+        opts = {"game": str(self.game), "runtime": str(self.runtime), "wine-prefix": str(prefix), "wine": "wine"}
         with (
             mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_DATA_HOME": str(self.home / "data")}, clear=True),
             mock.patch.object(cli.game, "resolve_game",
