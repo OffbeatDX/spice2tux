@@ -127,7 +127,8 @@ def enabled_ids(prefix: Path) -> list[str]:
                         break
                     section = line.lower().startswith(r"[system\\controlset001\\services\\winebus]")
                 elif section and (match := re.match(r'"EnableHidraw"=str\(7\):"(.*)"', line, re.I)):
-                    return [value.upper() for value in match[1].split("\\0") if value]
+                    # Wine writes the separator as \0, or as \000 when a digit follows it.
+                    return [value.upper() for value in re.split(r"\\(?:000|0)", match[1]) if value]
     except OSError:
         pass
     return []

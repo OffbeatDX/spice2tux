@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import re
 import subprocess as sp
 import tempfile
 import unittest
@@ -46,9 +47,10 @@ class LightsTests(unittest.TestCase):
         self.settings.write_text(rf'<button devid="\\?\HID#VID_{vid}&amp;PID_{pid}&amp;IG_00#3&amp;0"/>')
 
     def enable(self, *ids):
+        value = re.sub(r"\\0(?=\d)", r"\\000", "".join(i + "\\0" for i in ids))  # as Wine writes it
         (self.prefix / "system.reg").write_text(
             '[Other]\n"EnableHidraw"=str(7):"AAAA:AAAA\\0"\n\n' + WINEBUS + "\n#time=1\n" + '"EnableHidraw"=str(7):"'
-            + "".join(i + "\\0" for i in ids) + '"\n\n' + WINEBUS.replace("]", r"\\Devices]") + "\n")
+            + value + '"\n\n' + WINEBUS.replace("]", r"\\Devices]") + "\n")
 
     def wanted(self, mode=""):
         return lights.wanted_ids(lights.find(), mode, self.prefix, self.settings)
