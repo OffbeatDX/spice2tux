@@ -19,7 +19,7 @@ import webbrowser
 import xml.etree.ElementTree as ET
 
 from . import __main__ as cli
-from . import amdgpu, config, display, game, pcsc
+from . import amdgpu, config, display, game, lights, pcsc
 
 try:
     from . import runtime_setup
@@ -60,6 +60,7 @@ def capabilities() -> dict:
         "can_install_dxvk": runtime_setup is not None,
         "can_install_directx": runtime_setup is not None,
         "can_fix_card_reader": diagnostics is not None,
+        "can_fix_lights": diagnostics is not None,
         "can_diagnostics": diagnostics is not None,
         "can_choose_wine": runtime_setup is not None,
         "can_shortcuts": shortcuts is not None,
@@ -271,8 +272,31 @@ def _fingerprint(folder: Path) -> str:
         return stat.st_mtime_ns if directory else (stat.st_mtime_ns, stat.st_size)
 
     markers = ([stamp(path, directory=True) for path in directories],
-               [stamp(path) for path in files], pcsc.default_socket().is_socket())
+               [stamp(path) for path in files], pcsc.default_socket().is_socket(), _hidraw_devices())
     return hashlib.blake2s(repr(markers).encode()).hexdigest()
+
+
+def _hidraw_devices() -> list[tuple[str, int]]:
+    """Change when a controller is plugged in, or when its permissions do."""
+    try:
+        return sorted((node.name, node.stat().st_ctime_ns) for node in lights.DEV.glob("hidraw*"))
+    except OSError:
+        return []
+
+
+def turn_on_lights(folder: Path) -> tuple[bool, str, dict | None]:
+    """Get access to the controller, then use its lights in this game even if its controls need a new setup."""
+    controllers = lights.find()
+    ok, message = diagnostics.apply_lights_fix(controllers)
+    if not ok:
+        return False, message, None
+    state_dir = config.game_state_dir(folder)
+    saved = config.load_game_config(state_dir)
+    prefix = _prefix(state_dir, saved)
+    settings = game.spicecfg_path(folder, prefix, game.parse_spice_args(saved.extra_spice_args).get("cfgpath"))
+    if any(lights.loses_controls(c, prefix, settings) for c in controllers):
+        message = "Lights are on. Now set up your controls again in spicecfg, and choose what lights up under Lights."
+    return True, message, _register(folder, {"controller_lights": "on"})
 
 
 def _register(folder: Path, changes: dict | None = None, *, refresh: bool = False) -> dict:
@@ -341,6 +365,13 @@ def _action(action: str, data: dict) -> dict:
         if ok:
             message = "Card reader setup complete. Reconnect your reader if needed."
         return {"ok": ok, "message": message}
+    if action == "fix-lights":
+        if diagnostics is None:
+            raise RequestError(501, "This version of Spice2Tux can’t set up controller lights.")
+        folder = _path(data.get("path"))
+        _require_registered_game(folder)
+        ok, message, entry = turn_on_lights(folder)
+        return {"ok": ok, "message": message} | ({"game": entry} if entry else {})
     if action in ("create-shortcut", "add-to-steam"):
         if shortcuts is None:
             raise RequestError(501, "This version of Spice2Tux can’t create shortcuts.")

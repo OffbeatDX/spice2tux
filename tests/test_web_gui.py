@@ -24,6 +24,13 @@ import zipfile
 from spice2tux import __main__ as cli
 from spice2tux import amdgpu, commands, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts, web_gui
 
+def setUpModule():
+    # Don't depend on what's plugged into this computer.
+    patch = mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent"))
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 NODE = shutil.which("node")
 # Minimal PE headers with the signature at offset 64 and a COFF machine field.
 PE_HEADER = b"MZ" + bytes(58) + b"\x40\0\0\0PE\0\0"
@@ -455,7 +462,7 @@ class ServerTests(IsolatedLibrary):
             "name", "controller_mode", "audio_preset", "panel", "main_refresh", "sub_refresh",
         ])
         self.assertCountEqual(re.findall(r'name="(\w+)"', advanced), [
-            "audio", "gpu_profile", "keep_refresh", "software_recorder", "guest", "fps",
+            "audio", "gpu_profile", "controller_lights", "keep_refresh", "software_recorder", "guest", "fps",
             "wine_effects", "wine_keysounds", "extra_spice_args", "wine",
         ])
         self.assertIn('<small id="save-status" role="status">', common)
@@ -701,7 +708,7 @@ class ServerTests(IsolatedLibrary):
         updated = self.post_game("config", config=settings)
         settings["extra_spice_args"] = ["-scard", "-k", "Driver file.dll", "-windowpos", "-1920,0"]
         self.assertEqual(shlex.split(updated["flags"]), settings["extra_spice_args"])
-        self.assertEqual(updated["config"], settings | {"wine": "/opt/Wine runner", "wine_prefix": "", "exe": ""})
+        self.assertEqual(updated["config"], settings | {"controller_lights": "", "wine": "/opt/Wine runner", "wine_prefix": "", "exe": ""})
         self.assertEqual(json.loads((self.state / "config.json").read_text()), updated["config"])
         self.assertEqual(config.load_registry()[0].name, settings["name"])
         self.assertEqual(self.request("/api/state")["games"], [updated])
@@ -1383,10 +1390,10 @@ class ServerTests(IsolatedLibrary):
     def test_capabilities_and_all_actions_when_absent_and_present(self):
         actions = ["install-dxvk", "install-directx", "fix-card-reader", "create-shortcut", "add-to-steam"]
         caps = ["can_install_dxvk", "can_install_directx", "can_install_spice2x", "can_install_nvidia_stubs",
-                "can_fix_card_reader", "can_diagnostics", "can_shortcuts", "can_choose_wine"]
+                "can_fix_card_reader", "can_fix_lights", "can_diagnostics", "can_shortcuts", "can_choose_wine"]
         self.assertEqual(self.request("/api/state")["capabilities"],
                          dict.fromkeys(caps, False))
-        for action in actions + ["install-spice2x", "install-nvidia-stubs"]:
+        for action in actions + ["install-spice2x", "install-nvidia-stubs", "fix-lights"]:
             self.request("/api/actions/" + action, {}, status=501)
         self.post_game("config", config={"name": "My Cabinet"})
         with (mock.patch.object(web_gui, "runtime_setup", mock.Mock()) as runtime,

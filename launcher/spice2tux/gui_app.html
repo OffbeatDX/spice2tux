@@ -442,6 +442,12 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
             <select id="wine" name="wine"></select>
             <small>Try another Wine or Proton if this game has problems. Your settings stay.</small>
           </label>
+          <label>Controller lights
+            <select name="controller_lights">
+              <option value="">Automatic</option><option value="on">On</option><option value="off">Off</option>
+            </select>
+            <small>For arcade controllers. After changing this, set up your controls again.</small>
+          </label>
           <label>AMD GPU clock speed
             <select name="gpu_profile">
               <option value="auto">System default</option>
@@ -552,7 +558,8 @@ const fixes = {
   "install-nvidia-stubs": {cap: "can_install_nvidia_stubs", progress: "Installing NVIDIA stubs"},
   "install-dxvk": {cap: "can_install_dxvk", progress: "Installing DXVK"},
   "install-directx": {cap: "can_install_directx", progress: "Installing DirectX June 2010"},
-  "fix-card-reader": {cap: "can_fix_card_reader", progress: "Setting up your card reader"}
+  "fix-card-reader": {cap: "can_fix_card_reader", progress: "Setting up your card reader"},
+  "fix-lights": {cap: "can_fix_lights", progress: "Turning on your controller’s lights"}
 };
 const installActions = ["install-spice2x", "install-nvidia-stubs", "install-dxvk", "install-directx"];
 const launchModes = new Map();
@@ -894,6 +901,7 @@ function updateAdvancedBadge() {
     arg.key === "autoorientation" && !["0", "1", "2", "3"].includes(arg.rotation)
   ));
   $("customized").hidden = controls.audio.value === "auto" && !controls.wine.value && controls.gpu_profile.value === "auto" &&
+    !controls.controller_lights.value &&
     $("own-prefix").hidden &&
     !$("advanced-settings").querySelector("input:checked") && !hasExtraFlags;
 }
@@ -1424,6 +1432,8 @@ async function runFixes(actions) {
   const game = selected;
   if (actions.includes("fix-card-reader") &&
       !confirm("Update the system’s card reader settings? You may need administrator permission.")) return;
+  if (actions.includes("fix-lights") &&
+      !confirm("Turn on your controller’s lights for this game? You may need administrator permission.")) return;
   if (!await flushSettings()) return;
   const channel = actions.includes("install-spice2x") ? await chooseVersion() : undefined;
   if (channel === null) return;

@@ -33,6 +33,7 @@ _CHOICES = {
     "main_refresh": MAIN_REFRESH,
     "sub_refresh": SUB_REFRESH,
     "controller_mode": ("", "raw", "mapped"),
+    "controller_lights": ("", "on", "off"),
 }
 
 
@@ -122,6 +123,7 @@ class GameConfig:
     guest: bool = False
     panel: str = ""
     controller_mode: str = ""
+    controller_lights: str = ""
     wine: str = ""
     wine_prefix: str = ""
     wine_effects: bool = False

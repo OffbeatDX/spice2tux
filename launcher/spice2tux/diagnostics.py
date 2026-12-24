@@ -8,7 +8,7 @@ import subprocess as sp
 import sys
 from typing import NamedTuple
 
-from . import pcsc
+from . import lights, pcsc
 
 
 class DistroInfo(NamedTuple):
@@ -232,6 +232,7 @@ _ACTION_LABELS = {
     "install-dxvk": "Install DXVK",
     "install-directx": "Install DirectX",
     "fix-card-reader": "Fix Card Reader",
+    "fix-lights": "Turn On Lights",
 }
 
 
@@ -277,6 +278,20 @@ class SetupChecklist:
         else:
             self.add("card_reader", label, "ok", "Your reader is connected.")
 
+    def controller_lights(self, controllers: list[lights.Controller], mode: str, prefix: Path, settings: Path) -> None:
+        if mode == "off":
+            return
+        for controller in controllers:
+            resets = mode != "on" and lights.loses_controls(controller, prefix, settings)
+            if controller.accessible and not resets:
+                self.add("controller_lights", "Controller lights", "ok",
+                         f"Choose what lights up on your {controller.name} in spicecfg, under Lights.")
+                continue
+            detail = f"Your {controller.name} has lights that games can use."
+            if resets:
+                detail += " If you turn them on, you’ll need to set up its controls again in spicecfg."
+            self.add("controller_lights", "Controller lights", "recommended", detail, action="fix-lights")
+
     @property
     def status(self) -> str:
         statuses = {item["status"] for item in self.items}
@@ -301,25 +316,42 @@ def _has_display() -> bool:
     return bool(os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"))
 
 
-def apply_card_reader_fix(sc: pcsc.PcscStatus) -> tuple[bool, str]:
-    commands = card_reader_fix_commands(sc)
-    if not commands:
-        return True, "PC/SC card reader setup already looks good."
-
+def _run_as_root(commands: list[str], repair: str, subject: str) -> str:
+    """Return what went wrong, or an empty string."""
     if _has_display() and shutil.which("pkexec"):
         try:
             result = sp.run(["pkexec", "sh", "-eu", "-c", "\n".join(commands)],
                             capture_output=True, text=True, errors="replace")
         except (OSError, sp.SubprocessError) as err:
-            return False, f"Could not run the PC/SC repair: {err}"
+            return f"Could not run the {repair}: {err}"
         if result.returncode:
             reason = (result.stderr or "").strip() or f"pkexec exited with status {result.returncode}"
-            return False, f"PC/SC repair failed: {reason}"
-        return True, "PC/SC setup updated. Reconnect the reader and run --check."
+            return f"{repair[0].upper()}{repair[1:]} failed: {reason}"
+        return ""
 
-    # The shell opening the blacklist file must also run as root.
+    # The shell opening a system file must also run as root.
     manual = [f"sudo sh -c {shlex.quote(cmd)}" if ">" in cmd else f"sudo {cmd}" for cmd in commands]
-    return False, "Run these commands to set up the PC/SC card reader:\n" + "\n".join(manual)
+    return f"Run these commands to set up {subject}:\n" + "\n".join(manual)
+
+
+def apply_card_reader_fix(sc: pcsc.PcscStatus) -> tuple[bool, str]:
+    commands = card_reader_fix_commands(sc)
+    if not commands:
+        return True, "PC/SC card reader setup already looks good."
+    if problem := _run_as_root(commands, "PC/SC repair", "the PC/SC card reader"):
+        return False, problem
+    return True, "PC/SC setup updated. Reconnect the reader and run --check."
+
+
+def apply_lights_fix(controllers: list[lights.Controller]) -> tuple[bool, str]:
+    if not controllers:
+        return False, "Plug in a controller with lights, then try again."
+    if commands := lights.access_commands(controllers):
+        if problem := _run_as_root(commands, "controller lights setup", "your controller’s lights"):
+            return False, problem
+        if not all(c.accessible for c in controllers):
+            return False, "Unplug your controller and plug it back in, then try again."
+    return True, "Lights are on. Choose what lights up in spicecfg, under Lights."
 
 
 def sanitize_text(text: str, home: Path | None = None) -> str:

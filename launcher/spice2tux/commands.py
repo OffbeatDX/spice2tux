@@ -150,6 +150,7 @@ class Setting(NamedTuple):
 SETTINGS = {
     "name": Setting("The name in your library"),
     "controller-mode": Setting("Use mapped for Xbox and PlayStation controllers", ("raw", "mapped")),
+    "controller-lights": Setting("Use the lights on an arcade controller", ("on", "off")),
     "audio": Setting("How the game plays sound", config._CHOICES["audio"]),
     "audio-preset": Setting("Lower for less delay, higher if you hear crackling", tuple(config.AUDIO_PRESETS)),
     "pw-quantum": Setting("PipeWire buffer in frames", config.PW_SIZES),
@@ -288,6 +289,8 @@ def _fix_command(item: dict, ref: str) -> str:
         return f"spice2tux install spice2x {ref}"
     if action == "fix-card-reader":
         return "spice2tux fix-card-reader"
+    if action == "fix-lights":
+        return f"spice2tux fix-lights {ref}"
     return "spice2tux install " + action.removeprefix("install-") if action else item.get("command", "")
 
 
@@ -340,6 +343,10 @@ def run_fix(action: str, folder: Path, yes: bool) -> bool:
     if action == "fix-card-reader":
         ok, message = diagnostics.apply_card_reader_fix(pcsc.inspect())
         print("Card reader setup complete. Reconnect your reader if needed." if ok else message)
+        return ok
+    if action == "fix-lights":
+        ok, message, _ = web_gui.turn_on_lights(folder)
+        print(message)
         return ok
     print("Downloading…", flush=True)
     print(web_gui._action(action, {})["message"])
@@ -402,8 +409,8 @@ def fix_problems(folder: Path, yes: bool, skipped: set[str]) -> dict:
                 continue
             skipped.add(item["id"])  # Don't ask again if it's declined or doesn't help.
             print(f"\n{MARKS[item['status']]} {item['label']}: {_advice(item, reference(folder))}")
-            # The card reader fix changes system files, so it always needs an answer.
-            automatic = yes and item["action"] != "fix-card-reader"
+            # These change system files, and lights can reset the controls, so they always need an answer.
+            automatic = yes and item["action"] not in ("fix-card-reader", "fix-lights")
             if not automatic and (yes or not confirm(item["action_label"] + "?")):
                 continue
             try:
@@ -721,6 +728,13 @@ def fix_card_reader(args: list[str]) -> int:
     return 0 if ok else 1
 
 
+def fix_lights(args: list[str]) -> int:
+    _switches(args)
+    ok, message, _ = web_gui.turn_on_lights(find_game(_one_game(args)))
+    print(message)
+    return 0 if ok else 1
+
+
 def open_gui(args: list[str]) -> int:
     _switches(args)
     return web_gui.serve_gui(initial_game=find_game(_one_game(args)) if args else None)
@@ -785,6 +799,7 @@ Components:
     "log": Command(log, "log [GAME]", "Print the log from the last launch", _GAME_HELP),
     "report": Command(report, "report [GAME]", "Print a report to share when asking for help", _GAME_HELP),
     "fix-card-reader": Command(fix_card_reader, "fix-card-reader", "Fix card reader drivers (asks for your password)"),
+    "fix-lights": Command(fix_lights, "fix-lights [GAME]", "Turn on your controller's lights (can ask for your password)", _GAME_HELP),
     "gui": Command(open_gui, "gui [GAME]", "Open the launcher window"),
     "uninstall": Command(uninstall.main, "uninstall [--purge] [--yes]", "Remove Spice2Tux, its shortcuts and Steam entries", """
 Shows what it will remove and asks first. Settings and Wine prefixes stay, so you can reinstall later.

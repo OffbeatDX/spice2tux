@@ -1,0 +1,181 @@
+"""Controllers with HID lights.
+
+Two things keep spice2x from seeing these lights. Linux only lets root open the controller's hidraw device,
+and Wine reads game controllers through SDL, which leaves the lights out, unless its EnableHidraw setting
+lists the controller.
+"""
+import os
+import re
+from pathlib import Path
+from typing import NamedTuple
+
+SYS_HIDRAW = Path("/sys/class/hidraw")
+DEV = Path("/dev")
+# uaccess rules only work in files that sort before systemd's 73-seat-late.rules.
+UDEV_RULE = Path("/etc/udev/rules.d/70-spice2tux-lights.rules")
+
+_JOYSTICK, _GAMEPAD, _LED, _ORDINAL = 0x00010004, 0x00010005, 0x08, 0x0A
+# Rumble and force feedback. Vendor pages (0xFF00 and up) are left out too: they're PlayStation-style data.
+_NOT_LIGHTS = (0x0E, 0x0F)
+# Light boards that spice2x knows by ID: Minimaid and PacDrive.
+_BOARDS = {(0xBEEF, 0x5730), *((0xD209, pid) for pid in range(0x1500, 0x1508))}
+
+
+class Controller(NamedTuple):
+    vid: int
+    pid: int
+    name: str
+    nodes: tuple[Path, ...]
+    # Wine already uses hidraw for anything that isn't a joystick or gamepad.
+    needs_hidraw: bool
+
+    @property
+    def id(self) -> str:
+        return f"{self.vid:04X}:{self.pid:04X}"
+
+    @property
+    def accessible(self) -> bool:
+        return all(os.access(node, os.R_OK | os.W_OK) for node in self.nodes)
+
+
+def parse_descriptor(data: bytes) -> tuple[set[int], bool]:
+    """Return the usages of the top-level collections, and whether any has outputs that look like lights."""
+    top: set[int] = set()
+    lights = False
+    page = depth = current = pos = 0
+    pages: list[int] = []
+    usages: list[int] = []
+    while pos < len(data):
+        prefix = data[pos]
+        if prefix == 0xFE:  # Long item
+            pos += 3 + (data[pos + 1] if pos + 1 < len(data) else 0)
+            continue
+        size = (0, 1, 2, 4)[prefix & 3]
+        value = int.from_bytes(data[pos + 1:pos + 1 + size], "little")
+        pos += 1 + size
+        tag = prefix & 0xFC
+        if tag == 0x04:  # Usage Page
+            page = value
+        elif tag == 0xA4:  # Push
+            pages.append(page)
+        elif tag == 0xB4 and pages:  # Pop
+            page = pages.pop()
+        elif tag in (0x08, 0x18):  # Usage, Usage Minimum
+            usages.append(value if size == 4 else page << 16 | value)
+        elif tag == 0xA0:  # Collection
+            if not depth:
+                current = usages[0] if usages else 0
+                top.add(current)
+            depth += 1
+        elif tag == 0xC0:  # End Collection
+            depth = max(0, depth - 1)
+        elif tag == 0x90 and not value & 1:  # Output that isn't padding
+            # A keyboard's Num Lock and a headset's mute light don't count.
+            if current in (_JOYSTICK, _GAMEPAD) or current >> 16 in (_LED, _ORDINAL):
+                lights |= any(u >> 16 not in _NOT_LIGHTS and u >> 16 < 0xFF00 for u in usages)
+        if prefix & 0x0C == 0:  # Main items end the current list of usages.
+            usages = []
+    return top, lights
+
+
+def _name(text: str) -> str:
+    """Drop a product name's repeated maker, as in "YuanCon YuanCon"."""
+    words = text.split()
+    half = len(words) // 2
+    return " ".join(words[half:] if half and words[:half] == words[half:] else words) or "controller"
+
+
+def find() -> list[Controller]:
+    """Connected controllers with lights that spice2x can use."""
+    devices: dict[tuple[int, int], list] = {}
+    try:
+        entries = sorted(SYS_HIDRAW.iterdir(), key=lambda entry: (len(entry.name), entry.name))
+    except OSError:
+        return []
+    for entry in entries:
+        try:
+            uevent = (entry / "device/uevent").read_text(errors="replace")
+            descriptor = (entry / "device/report_descriptor").read_bytes()
+        except OSError:
+            continue
+        if not (match := re.search(r"^HID_ID=\w+:(\w+):(\w+)$", uevent, re.M)):
+            continue
+        name = re.search(r"^HID_NAME=(.*)$", uevent, re.M)
+        key = int(match[1], 16), int(match[2], 16)
+        devices.setdefault(key, []).append(
+            (DEV / entry.name, name[1] if name else "", *parse_descriptor(descriptor)))
+    found = []
+    for (vid, pid), parts in devices.items():
+        if (vid, pid) not in _BOARDS and not any(lights for *_, lights in parts):
+            continue
+        # The buttons can be on another interface. Wine moves every joystick with this ID to hidraw.
+        joystick = [bool(top & {_JOYSTICK, _GAMEPAD}) for _, _, top, _ in parts]
+        nodes = [part[0] for part, is_joystick in zip(parts, joystick)
+                 if is_joystick or part[3] or (vid, pid) in _BOARDS]
+        found.append(Controller(vid, pid, _name(parts[0][1]), tuple(nodes), any(joystick)))
+    return found
+
+
+def enabled_ids(prefix: Path) -> list[str]:
+    """The controllers in Wine's EnableHidraw setting for this prefix."""
+    section = False
+    try:
+        with (prefix / "system.reg").open(encoding="utf-8", errors="replace") as reg:
+            for line in reg:
+                if line.startswith("["):
+                    if section:
+                        break
+                    section = line.lower().startswith(r"[system\\controlset001\\services\\winebus]")
+                elif section and (match := re.match(r'"EnableHidraw"=str\(7\):"(.*)"', line, re.I)):
+                    return [value.upper() for value in match[1].split("\\0") if value]
+    except OSError:
+        pass
+    return []
+
+
+def is_bound(controller: Controller, settings: Path) -> bool:
+    """Whether spicecfg has anything set up for this controller."""
+    try:
+        text = settings.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return re.search(rf"VID_{controller.vid:04X}&amp;PID_{controller.pid:04X}\b", text, re.I) is not None
+
+
+def loses_controls(controller: Controller, prefix: Path, settings: Path) -> bool:
+    """Whether turning on the lights means setting up the controls again.
+
+    The controller gets another name in spicecfg, and its buttons can be in a different order.
+    """
+    return controller.needs_hidraw and controller.id not in enabled_ids(prefix) and is_bound(controller, settings)
+
+
+def wanted_ids(controllers: list[Controller], mode: str, prefix: Path, settings: Path) -> list[str]:
+    """What EnableHidraw should be. Other controllers that someone added themselves stay."""
+    controllers = [c for c in controllers if c.needs_hidraw]
+    ids = [i for i in enabled_ids(prefix) if i not in {c.id for c in controllers}]
+    for controller in controllers:
+        # Without access, Wine would hide the whole controller and not just its lights.
+        if mode != "off" and controller.accessible and (
+                mode == "on" or not loses_controls(controller, prefix, settings)):
+            ids.append(controller.id)
+    return ids
+
+
+def access_commands(controllers: list[Controller]) -> list[str]:
+    """Build a root script that lets the logged-in user open these controllers. Only their IDs go in it."""
+    blocked = {c.id for c in controllers if not c.accessible}
+    if not blocked:
+        return []
+    try:
+        blocked |= set(re.findall(r'KERNELS=="\*:([0-9A-F]{4}:[0-9A-F]{4})\.\*"', UDEV_RULE.read_text()))
+    except (OSError, UnicodeError):
+        pass
+    lines = [f'KERNEL=="hidraw*", KERNELS=="*:{i}.*", TAG+="uaccess"' for i in sorted(blocked)]
+    return [
+        "printf '%s\\n' " + " ".join(f"'{line}'" for line in ["# Controller lights, added by Spice2Tux", *lines])
+        + f" > {UDEV_RULE}",
+        "udevadm control --reload",
+        "udevadm trigger --subsystem-match=hidraw",
+        "udevadm settle",
+    ]

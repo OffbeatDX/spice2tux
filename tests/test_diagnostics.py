@@ -11,6 +11,13 @@ from unittest import mock
 from spice2tux import __main__ as cli
 from spice2tux import diagnostics, directx, display, game, pcsc
 
+def setUpModule():
+    # Don't depend on what's plugged into this computer.
+    patch = mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent"))
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 
 class DistroTests(unittest.TestCase):
     def test_id_and_parent_families(self):

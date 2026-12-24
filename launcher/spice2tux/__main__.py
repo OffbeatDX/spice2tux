@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from . import amdgpu, audio, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts
+from . import amdgpu, audio, config, diagnostics, directx, display, game, lights, pcsc, runtime_setup, shortcuts
 
 LAUNCH_OPTIONS = """
 Launch options:
@@ -513,6 +513,24 @@ def finish_previous_wine(wine: str, env: dict[str, str], prefix: Path, log) -> N
     (prefix / LAST_WINE).write_text(wine, encoding="utf-8")
 
 
+def set_controller_lights(wine: str, env: dict[str, str], prefix: Path, settings: Path, mode: str,
+                          game_dir: Path, log) -> None:
+    """Have Wine read controllers with lights through hidraw. See lights.py."""
+    current = lights.enabled_ids(prefix)
+    wanted = lights.wanted_ids(lights.find(), mode, prefix, settings)
+    if sorted(wanted) == sorted(current):
+        return
+    key = r"HKLM\System\CurrentControlSet\Services\winebus"
+    command = (["add", key, "/v", "EnableHidraw", "/t", "REG_MULTI_SZ", "/d", r"\0".join(wanted), "/f"] if wanted
+               else ["delete", key, "/v", "EnableHidraw", "/f"])
+    print(f"Controller lights: {', '.join(wanted) or 'off'}", file=log, flush=True)
+    sp.run([wine, "reg", *command], cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT, check=False)
+    # Wine only reads this when it starts.
+    server = env.get("WINESERVER") or str(Path(wine).with_name("wineserver"))
+    with contextlib.suppress(OSError, sp.SubprocessError):
+        sp.run([server, "-w"], env=env, stdout=log, stderr=sp.STDOUT, timeout=30)
+
+
 def share_user_folder(prefix: Path, log) -> None:
     """Proton always runs as "steamuser", so give it the same settings folder that other Wine versions use."""
     users = prefix / "drive_c/users"
@@ -989,6 +1007,18 @@ def inspect_setup(
         else:
             notes.append("Run spice2tux --fix-card-reader to configure PC/SC for -scard.")
 
+    controllers = lights.find()
+    lights_mode = opts.get("controller-lights", "")
+    settings = game.spicecfg_path(game_dir, prefix, info.options.get("cfgpath"))
+    checks.controller_lights(controllers, lights_mode, prefix, settings)
+    for controller in controllers:
+        state = ("turned off" if lights_mode == "off" else "blocked by Linux permissions" if not controller.accessible
+                 else "off until its controls are set up again"
+                 if lights_mode != "on" and lights.loses_controls(controller, prefix, settings) else "ready")
+        lines.append(f"Controller lights {controller.name} ({controller.id}): {state}")
+    if any(item["id"] == "controller_lights" and item["status"] != "ok" for item in checks.items):
+        notes.append("Run `spice2tux fix-lights` to use your controller's lights.")
+
     if info.ea3_service_url:
         lines.append("EA3 service URL   configured in prop/" + ("" if gui else " (not overridden unless --guest or -url)"))
 
@@ -1200,6 +1230,8 @@ def run(opts: dict, spice_args: list[str]) -> int:
         prepare_prefix(wine, boot_env, prefix, default_prefix,
                        info.profile or (info.model if info.model in game.GAMES else None),
                        game_dir, opts.get("controller-mode"), log)
+        set_controller_lights(wine, boot_env, prefix, game.spicecfg_path(game_dir, prefix, info.options.get("cfgpath")),
+                              opts.get("controller-lights", ""), game_dir, log)
         windowed = "w" in info.options
         if not windowed and "cfg" not in info.options:
             emulate_display_modes(wine, boot_env, prefix, game_dir, log)
