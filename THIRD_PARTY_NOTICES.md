@@ -4,6 +4,11 @@
 
 Prebuilt binary releases and plugin builds include or adapt the following third-party components:
 
+## hidproxy (SpiceHID.dll)
+- **Upstream:** https://github.com/KurosakiHT/hidproxy (bb104d0)
+- **License:** GPL-3.0
+- The HID export list and output report ID fix are adapted in plugins/hid.
+
 ## FFmpeg (`SpiceWMA.dll` and `record/nvEncodeAPI64.dll`)
 - **Upstream:** https://ffmpeg.org/
 - **Version:** `8.1.4` (`ffmpeg-8.1.4.tar.xz`, SHA-256 `8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac`)

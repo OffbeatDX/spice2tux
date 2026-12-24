@@ -76,6 +76,23 @@ These settings are in the launcher, some of them under **Advanced & Troubleshoot
 
 Still stuck? Open **Details**, click **Copy Diagnostics**, and [open an issue](https://github.com/OffbeatDX/spice2tux/issues) with the result. Check it before you post it, because it includes part of the game's log.
 
+### HID controller lights
+
+For 64-bit spice2x, open **Advanced & Troubleshooting → HID lighting** in Spice2Tux. Select one or more controllers from the dropdown. Press Escape or click outside to close it. Click **Refresh devices** after plugging it in. The list includes other USB HID devices such as keyboards and mice. Each checkbox covers all devices with the same USB ID.
+
+1. If the picker shows missing or partial access, replace the pocket-iidx example IDs (`1ccf:8048`) with yours in lowercase. Add this line to `/etc/udev/rules.d/71-controller-hidraw.rules`, run `sudo udevadm control --reload` and reconnect the controller.
+
+   ```
+   SUBSYSTEM=="hidraw", KERNEL=="hidraw*", ATTRS{idVendor}=="1ccf", ATTRS{idProduct}=="8048", MODE="0660", TAG+="uaccess"
+   ```
+
+2. Unplugged controllers stay selected. You can also enter USB IDs manually under **Selected USB IDs**, separated by commas. From a terminal, use `spice2tux settings "My Game" hid-lighting=1CCF:8048`.
+3. Run **Configure** and rebind the controller. On pocket-iidx, buttons and the turntable use `COL01` (X axis for the turntable). Lights use `COL02`, instances 1–7 for the keys, 9 for Start, 10–11 for Effect and VEFX, and 13–15 for turntable RGB.
+
+Use a dedicated prefix. Spice2Tux adds IDs to WineBus `EnableHidraw` in that prefix, including for other games sharing it. It waits about five seconds for devices before Play and Configure, and temporarily loads a proxy for Wine's `hid.dll`. Move any previous manual HID proxy out of the game folder first.
+
+Clear the field or use `hid-lighting=default` to disable the proxy and startup delay. To revert to SDL bindings, also remove your IDs from `HKLM\System\CurrentControlSet\Services\WineBus\EnableHidraw` in the prefix's registry editor and restart Wine.
+
 ## Terminal commands
 
 You can also do everything in a terminal:

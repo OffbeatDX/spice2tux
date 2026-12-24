@@ -122,6 +122,7 @@ class GameConfig:
     guest: bool = False
     panel: str = ""
     controller_mode: str = ""
+    hid_lighting: str = ""
     wine: str = ""
     wine_prefix: str = ""
     wine_effects: bool = False

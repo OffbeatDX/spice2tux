@@ -15,7 +15,7 @@ from unittest import mock
 import zipfile
 
 from spice2tux import __main__ as cli
-from spice2tux import config, directx, game, runtime_setup as setup
+from spice2tux import config, directx, game, hid, runtime_setup as setup
 
 
 def pe(machine=0x8664):
@@ -63,6 +63,75 @@ class RuntimeTest(unittest.TestCase):
         network = mock.patch("urllib.request.urlopen", side_effect=AssertionError("unexpected download"))
         self.urlopen = network.start()
         self.addCleanup(network.stop)
+
+
+class HidLightingTests(RuntimeTest):
+    def test_usb_devices_groups_interfaces_and_checks_each_node(self):
+        sysfs, dev = self.home / "sys", self.home / "dev"
+        self.assertEqual(hid.usb_devices(sysfs, dev), [])
+        for i, usb_id in enumerate(("0003:00001ccf:00008048", "0003:00001CCF:00008048",
+                                    "0005:00001CCF:00008048", "malformed", "0003:0000ABCD:00000001")):
+            write(sysfs / f"hidraw{i}/device/uevent", f"HID_ID={usb_id}\nHID_NAME=Device {i}\n".encode())
+        (sysfs / "hidraw5").mkdir()
+        write(dev / "hidraw0")
+        self.assertEqual(hid.usb_devices(sysfs, dev), [
+            {"id": "1CCF:8048", "name": "Device 0", "accessible": 1, "total": 2},
+            {"id": "ABCD:0001", "name": "Device 4", "accessible": 0, "total": 1},
+        ])
+        write(dev / "hidraw1")
+        self.assertEqual(hid.usb_devices(sysfs, dev)[0]["accessible"], 2)
+
+    def test_cli_requires_usb_ids(self):
+        opts, args = cli.parse_cli(["--hid-lighting", "1ccf:8048, abcd:0001,1CCF:8048", "-cfg"])
+        self.assertEqual(opts, {"hid-lighting": "1CCF:8048,ABCD:0001"})
+        self.assertEqual(args, ["-cfg"])
+        for bad in ("1:2", "ZZZZ:0000", "1234:5678,", r"1234:5678\0AAAA:BBBB"):
+            with self.assertRaises(ValueError):
+                cli.parse_cli(["--hid-lighting", bad])
+
+    @mock.patch.object(sp, "run")
+    def test_winebus_merges_ids_and_only_restarts_on_change(self, run):
+        run.return_value.stdout = b"    EnableHidraw    REG_MULTI_SZ    AAAA:BBBB\\0CCCC:DDDD\r\n"
+        hid.enable_hidraw("/usr/bin/wine", {}, "AAAA:BBBB,1CCF:8048", io.StringIO())
+        self.assertIn(r"AAAA:BBBB\0CCCC:DDDD\01CCF:8048", run.call_args_list[1].args[0])
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/wineserver", "-w"])
+        run.reset_mock()
+        hid.enable_hidraw("wine", {}, "CCCC:DDDD", io.StringIO())
+        run.assert_called_once()
+        run.return_value.stdout = b"EnableHidraw    REG_DWORD    0x1"
+        with self.assertRaises(RuntimeError):
+            hid.enable_hidraw("wine", {}, "1CCF:8048", io.StringIO())
+        self.assertEqual(run.call_count, 2)
+
+    def test_proxy_restores_wine_on_failure_and_protects_existing_files(self):
+        plugin = write(self.runtime / "plugins/SpiceHID.dll", pe())
+        system = setup.system_dir(self.home, "x64")
+        wine = pe()[:64] + b"Wine builtin".ljust(64, b"\0") + pe()[128:]
+        target = write(system / "hid.dll", wine)
+        original = system / "hid_wine.dll"
+        with self.assertRaisesRegex(ValueError, "launch failed"):
+            with hid.proxy(self.home, plugin):
+                self.assertEqual(target.resolve(), plugin)
+                self.assertEqual(original.read_bytes(), wine)
+                with self.assertRaisesRegex(RuntimeError, "already in use"):
+                    with hid.proxy(self.home, plugin):
+                        self.fail()
+                raise ValueError("launch failed")
+        self.assertFalse(original.exists())
+        self.assertEqual(target.read_bytes(), wine)
+        write(original, b"user")
+        with self.assertRaises(RuntimeError):
+            with hid.proxy(self.home, plugin):
+                self.fail()
+        self.assertEqual(original.read_bytes(), b"user")
+        self.assertEqual(target.read_bytes(), wine)
+
+    def test_rejects_32_bit_and_game_local_proxy(self):
+        with self.assertRaisesRegex(RuntimeError, "64-bit"):
+            hid.plugin_path(self.runtime, self.game, "x86")
+        write(self.game / "HID.DLL")
+        with self.assertRaisesRegex(RuntimeError, "game folder"):
+            hid.plugin_path(self.runtime, self.game, "x64")
 
 
 class NvidiaDllTests(RuntimeTest):

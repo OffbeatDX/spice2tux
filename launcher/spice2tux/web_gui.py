@@ -19,7 +19,7 @@ import webbrowser
 import xml.etree.ElementTree as ET
 
 from . import __main__ as cli
-from . import amdgpu, config, display, game, pcsc
+from . import amdgpu, config, display, game, hid, pcsc
 
 try:
     from . import runtime_setup
@@ -169,6 +169,8 @@ def _edit_config(saved: config.GameConfig, changes: dict) -> None:
               or isinstance(value, str) and "\0" in value
               or key in config._CHOICES and value not in config._CHOICES[key]):
             raise ValueError(f"Check the value for {key.replace('_', ' ')}.")
+        if key == "hid_lighting":
+            value = hid.devices(value)
         setattr(saved, key, value)
 
 
@@ -638,6 +640,8 @@ class LauncherHandler(BaseHTTPRequestHandler):
             return self.server.state.info(_path(path))
         if self.route == "/api/games/fingerprint":
             return {"fingerprint": _fingerprint(_path(path))}
+        if self.route == "/api/hid/devices":
+            return {"devices": hid.usb_devices()}
         if self.route == "/api/wine/versions":
             return _wine_versions(_path(path))
         if self.route == "/api/spice2x/versions":

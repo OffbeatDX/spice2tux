@@ -1,0 +1,7 @@
+LIBRARY hid_wine.dll
+EXPORTS
+  HidP_GetSpecificButtonCaps
+  HidP_GetSpecificValueCaps
+  HidP_SetUsageValue
+  HidP_SetUsages
+  HidP_UnsetUsages

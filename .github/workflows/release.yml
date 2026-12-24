@@ -129,6 +129,7 @@ jobs:
           install -m 755 out/plugins/SpiceWMA.dll "$stage/runtime/plugins/SpiceWMA.dll"
           install -m 755 out/plugins/SpiceXIF.dll "$stage/runtime/plugins/SpiceXIF.dll"
           install -m 755 out/plugins/SpiceREC.dll "$stage/runtime/plugins/SpiceREC.dll"
+          install -m 755 out/plugins/SpiceHID.dll "$stage/runtime/plugins/SpiceHID.dll"
           install -m 755 out/plugins/SpiceTouch.dll "$stage/runtime/plugins/SpiceTouch.dll"
           install -m 755 out/plugins/record/nvEncodeAPI64.dll "$stage/runtime/plugins/record/nvEncodeAPI64.dll"
 

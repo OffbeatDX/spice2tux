@@ -11,7 +11,7 @@ import sys
 from typing import Callable, NamedTuple
 
 from . import __main__ as cli
-from . import config, diagnostics, display, game, pcsc, runtime_setup, shortcuts, uninstall, web_gui
+from . import config, diagnostics, display, game, hid, pcsc, runtime_setup, shortcuts, uninstall, web_gui
 
 LAUNCHER_BIN = Path(__file__).resolve().parents[2] / "bin/spice2tux"
 MARKS = {"ok": "✓", "recommended": "!", "blocking": "✗"}
@@ -149,6 +149,7 @@ class Setting(NamedTuple):
 
 SETTINGS = {
     "name": Setting("The name in your library"),
+    "hid-lighting": Setting("Controller USB IDs for lights, e.g. 1CCF:8048"),
     "controller-mode": Setting("Use mapped for Xbox and PlayStation controllers", ("raw", "mapped")),
     "audio": Setting("How the game plays sound", config._CHOICES["audio"]),
     "audio-preset": Setting("Lower for less delay, higher if you hear crackling", tuple(config.AUDIO_PRESETS)),
@@ -187,6 +188,8 @@ def _parse_setting(key: str, value: str, saved: config.GameConfig, folder: Path)
     choices = SETTINGS[key].choices
     if choices and value not in choices:
         raise ValueError(f"{key} can be {', '.join(choices)} or default.")
+    if key == "hid-lighting":
+        return hid.devices(value)
     if key == "flags":
         try:
             return shlex.split(value)

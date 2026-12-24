@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from . import amdgpu, audio, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts
+from . import amdgpu, audio, config, diagnostics, directx, display, game, hid, pcsc, runtime_setup, shortcuts
 
 LAUNCH_OPTIONS = """
 Launch options:
@@ -22,6 +22,7 @@ Launch options:
                           `wine`, or `auto` to ignore a saved choice (default: $SPICE2X_WINE or `auto`)
   --wine-prefix DIR       Wine prefix to use, or `auto` to ignore a saved choice
                           (default: $WINEPREFIX or per-game prefix)
+  --hid-lighting IDS      Enable controller lights for comma-separated USB IDs (e.g. 1CCF:8048)
   --controller-mode MODE  Set WineBus `Map Controllers` (`raw` or `mapped`) in prefix
   --audio MODE            `auto` (PipeWire ASIO if built, else WASAPI), `pipewire`, `wineasio`, or `wasapi`
   --audio-preset PRESET   Set default PipeWire and ASIO buffers (`low`, `balanced`, or `safe`)
@@ -73,7 +74,7 @@ Options:
 
 VALUE_FLAGS = {
     "--game", "--exe", "--runtime", "--wine", "--wine-prefix",
-    "--controller-mode", "--audio", "--audio-preset", "--pw-quantum", "--asio-buffer",
+    "--hid-lighting", "--controller-mode", "--audio", "--audio-preset", "--pw-quantum", "--asio-buffer",
     "--panel", "--dx-redist", "--gpu-profile", "--spice2x-channel",
     "--main-refresh", "--sub-refresh",
 }
@@ -117,7 +118,7 @@ def parse_cli(argv: list[str]) -> tuple[dict, list[str]]:
                 raise ValueError("--spice2x-channel expects stable or prerelease")
             if key == "controller-mode" and val not in ("raw", "mapped"):
                 raise ValueError("--controller-mode expects raw or mapped")
-            opts[key] = val
+            opts[key] = hid.devices(val) if key == "hid-lighting" else val
         elif arg in BOOL_FLAGS:
             opts[arg[2:]] = True
         else:
@@ -665,6 +666,16 @@ def inspect_setup(
     title = (game.GAMES[info.model].display_name if info.model in game.GAMES
              else detected.title if detected else "This game")
     arch = game.game_arch(game_dir, exe_name)
+    if lighting := opts.get("hid-lighting"):
+        try:
+            ids = hid.devices(lighting)
+            plugin = hid.plugin_path(runtime, game_dir, game.pe_machine(game_dir / exe_name) or arch)
+        except (ValueError, RuntimeError, OSError) as err:
+            errors.append(str(err))
+            checks.add("hid", "HID lighting", "blocking", str(err))
+        else:
+            lines.append(f"HID lighting      {ids} ({plugin})")
+            checks.add("hid", "HID lighting", "ok", f"Configured for {ids}")
     # Without DXVK, 64-bit SDVX can't start, and IIDX and NOSTALGIA are missing graphics.
     # Older 32-bit versions are untested.
     needs_dxvk = arch == "x64" and info.model in ("LDJ", "KFC", "M39", "UJK", "PAN", "REC")
@@ -1200,12 +1211,16 @@ def run(opts: dict, spice_args: list[str]) -> int:
         prepare_prefix(wine, boot_env, prefix, default_prefix,
                        info.profile or (info.model if info.model in game.GAMES else None),
                        game_dir, opts.get("controller-mode"), log)
+        arch = game.game_arch(game_dir, exe_name)
+        lighting = opts.get("hid-lighting")
+        if lighting:
+            plugin = hid.plugin_path(runtime, game_dir, game.pe_machine(game_dir / exe_name) or arch)
+            hid.enable_hidraw(wine, boot_env, lighting, log)
         windowed = "w" in info.options
         if not windowed and "cfg" not in info.options:
             emulate_display_modes(wine, boot_env, prefix, game_dir, log)
 
         # Collect Linux-only DLL overlays strictly inside prefix/runtime (never touch game_dir).
-        arch = game.game_arch(game_dir, exe_name)
         prefix_dlls: dict[str, Path] = {}
         for name in info.dxvk_dlls:
             dxvk, _ = runtime_setup.find_dxvk(game_dir, runtime, name, arch=arch)
@@ -1315,6 +1330,10 @@ def run(opts: dict, spice_args: list[str]) -> int:
             and config.runtime_file(runtime, "plugins", "SpiceWMA.dll") is not None
         )
 
+        if lighting:
+            stack.enter_context(hid.proxy(prefix, plugin))
+            linked.append("hid")
+
         env = build_environment(
             opts, prefix, log_dir, runtime, info,
             linked_dlls=linked,
@@ -1344,6 +1363,10 @@ def run(opts: dict, spice_args: list[str]) -> int:
         if info.model == "LDJ" and "cfg" not in info.options:
             stack.enter_context(watch_iidx_mode(log_dir / "launcher.log"))
         for attempts_left in (2, 1, 0):
+            if lighting:
+                # Keep Wine alive during asynchronous hidraw enumeration, including for -cfg.
+                sp.run([wine, "cmd", "/c", "ping -n 6 127.0.0.1 >nul"], env=boot_env,
+                       stdin=sp.DEVNULL, stdout=log, stderr=sp.STDOUT, timeout=30, check=True)
             proc = sp.Popen(cmd, cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT)
             try:
                 auto_register()

@@ -446,6 +446,80 @@ class ServerTests(IsolatedLibrary):
             assert.equal(selected.name, "My game");
         """)
 
+    def test_hid_devices_require_session_and_rescan(self):
+        device = {"id": "1CCF:8048", "name": "Controller", "accessible": 1, "total": 1}
+        with mock.patch.object(web_gui.hid, "usb_devices", side_effect=[[device], []]):
+            self.request("/api/hid/devices", auth=False, status=403)
+            self.assertEqual(self.request("/api/hid/devices"), {"devices": [device]})
+            self.assertEqual(self.request("/api/hid/devices"), {"devices": []})
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise HID selection")
+    def test_hid_picker_keeps_manual_and_unplugged_ids(self):
+        self.run_gui_script("""
+            const input = {name: "hid_lighting", value: "abcd:0001", type: "text"};
+            fields.push(input);
+            nodes.settings.elements.hid_lighting = input;
+            document.createElement = tag => ({tag, items: [], append(...items) { this.items.push(...items); },
+                                               replaceChildren() { this.items = []; }});
+            const list = $("hid-devices");
+            Object.assign(list, document.createElement("div"));
+            const controller = {id: "1CCF:8048", name: "<Controller>", accessible: 1, total: 2};
+            let devices = [controller];
+            api = async route => { assert.equal(route, "hid/devices"); return {devices}; };
+            await refreshHidDevices();
+            const toggle = $("hid-toggle"), menu = $("hid-menu");
+            toggle.setAttribute = (key, value) => toggle[key] = value;
+            toggle.getBoundingClientRect = () => ({top: 50, bottom: 90});
+            toggle.focus = () => document.activeElement = toggle;
+            menu.hidden = true;
+            toggle.onclick();
+            assert.equal(toggle["aria-expanded"], "true");
+            assert.equal(menu.hidden, false);
+            assert.equal($("hid-selection").textContent, "ABCD:0001");
+            const [box, text] = list.items[0].items;
+            assert.equal(text.textContent, "<Controller>");
+            assert.match(text.items[0].textContent, /Partial access/);
+            assert.equal(box.checked, false);
+            assert.equal(list.items[1].items[0].checked, true);
+            box.checked = true;
+            list.onchange({target: box});
+            assert.equal(pendingConfig(selected).hid_lighting, "ABCD:0001,1CCF:8048");
+            assert.equal($("hid-selection").textContent, "2 controllers selected");
+            assert.equal(menu.hidden, false);
+            $("hid-picker").onkeydown({key: "Escape", preventDefault() {}});
+            assert.equal(menu.hidden, true);
+            assert.equal(document.activeElement, toggle);
+            toggle.onclick();
+            $("hid-picker").contains = target => target === box;
+            events.pointerdown({target: box});
+            assert.equal(menu.hidden, false);
+            events.pointerdown({target: name});
+            assert.equal(menu.hidden, true);
+            assert.equal(toggle["aria-expanded"], "false");
+            toggle.onclick();
+            devices = [];
+            await $("hid-refresh").onclick();
+            assert.equal(list.items.length, 2);
+            assert.ok(list.items.every(label => label.items[0].checked));
+            assert.match(list.items[1].items[1].items[0].textContent, /Not detected/);
+            devices = [controller];
+            await refreshHidDevices();
+            assert.equal(list.items.length, 2);
+            const reconnected = list.items[0].items[0];
+            assert.equal(reconnected.checked, true);
+            reconnected.checked = false;
+            list.onchange({target: reconnected});
+            assert.equal(pendingConfig(selected).hid_lighting, "ABCD:0001");
+            input.value = controller.id;
+            showHidDevices();
+            assert.equal($("hid-selection").textContent, controller.name);
+            input.value = "";
+            showHidDevices();
+            assert.equal($("hid-selection").textContent, "Off — Select controllers");
+            assert.equal(list.items.length, 1);
+            assert.equal(list.items[0].items[0].checked, false);
+        """)
+
     def test_settings_sections_and_config_fields(self):
         _, page = self.request("/")
         settings = page.split('id="settings">', 1)[1].split("</form>", 1)[0]
@@ -456,8 +530,13 @@ class ServerTests(IsolatedLibrary):
         ])
         self.assertCountEqual(re.findall(r'name="(\w+)"', advanced), [
             "audio", "gpu_profile", "keep_refresh", "software_recorder", "guest", "fps",
-            "wine_effects", "wine_keysounds", "extra_spice_args", "wine",
+            "wine_effects", "wine_keysounds", "hid_lighting", "extra_spice_args", "wine",
         ])
+        grid = advanced.split('<div class="grid">', 1)[1].split('<div class="checks">', 1)[0]
+        self.assertLess(grid.index('name="gpu_profile"'), grid.index('id="hid-toggle"'))
+        menu = grid.split('<div id="hid-menu" hidden>', 1)[1]
+        for field in ('id="hid-refresh"', 'id="hid-devices"', 'name="hid_lighting"'):
+            self.assertIn(field, menu)
         self.assertIn('<small id="save-status" role="status">', common)
         self.assertIn("save automatically", actions)
         for obsolete in ('id="save"', 'id="dirty"', "Save Settings", "Unsaved changes",
@@ -692,7 +771,7 @@ class ServerTests(IsolatedLibrary):
         self.assertEqual(self.request("/api/state")["games"], [entry])
         settings = {
             "name": 'Cabinet <one> "A"', "audio": "wineasio", "audio_preset": "balanced",
-            "controller_mode": "raw", "panel": "HDMI-1", "gpu_profile": "standard",
+            "controller_mode": "raw", "hid_lighting": "1CCF:8048", "panel": "HDMI-1", "gpu_profile": "standard",
             "main_refresh": "60", "sub_refresh": "120",
             "keep_refresh": True, "fps": True, "guest": True, "wine_effects": True,
             "wine_keysounds": True, "software_recorder": True,
@@ -715,7 +794,7 @@ class ServerTests(IsolatedLibrary):
         original = self.post_game("config", config={"fps": True, "extra_spice_args": ["-scard"]})
         for invalid in (
             None, [], {"unexpected": True}, {"audio": "invalid"}, {"audio_preset": "fast"},
-            {"controller_mode": 1}, {"gpu_profile": []}, {"main_refresh": "75"}, {"sub_refresh": "auto"}, {"guest": 1}, {"panel": "DP-\0"},
+            {"hid_lighting": "invalid"}, {"controller_mode": 1}, {"gpu_profile": []}, {"main_refresh": "75"}, {"sub_refresh": "auto"}, {"guest": 1}, {"panel": "DP-\0"},
             {"extra_spice_args": ["-k", 7]}, {"extra_spice_args": "'unclosed"},
             {"extra_spice_args": ["\0"]}, {"wine": "/bin/false"}, {"exe": "../file.exe"}, {"wine_prefix": "/tmp"},
         ):

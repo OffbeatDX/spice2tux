@@ -180,9 +180,27 @@ input[type=checkbox], input[type=radio] { margin: 2px 0 0; width: 16px; height: 
 #shortcuts input[type=checkbox] { margin: 0 }
 #advanced-settings { margin: 20px 0; padding: 16px 0; border-block: 1px solid var(--line) }
 #customized { margin-left: 6px; padding: 2px 7px; border-radius: 6px; font-size: 11px; background: #39292e; color: #e6d7dc }
-#audio-fallbacks { margin: 22px 0 0; padding: 0; border: 0; min-width: 0 }
-#audio-fallbacks legend { padding: 0; font-weight: 560 }
+#audio-fallbacks, #hid-picker { margin: 0; padding: 0; border: 0; min-width: 0 }
+#audio-fallbacks { margin-top: 22px }
+#audio-fallbacks legend, #hid-picker legend { padding: 0; font-weight: 560 }
 #audio-fallbacks .checks { margin-top: 12px }
+#hid-picker { position: relative; align-self: start }
+#hid-title { font-size: 13px; color: #f0e2e7 }
+#hid-toggle { width: 100%; margin-top: 7px; padding: 0 10px; height: 40px; background: var(--field); font-weight: 430 }
+#hid-toggle[aria-expanded=true] { border-color: var(--accent) }
+#hid-toggle[aria-expanded=true] .chevron { transform: rotate(180deg) }
+#hid-selection { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#hid-menu { text-align: left; position: absolute; z-index: 2; inset: calc(100% + 5px) 0 auto; max-height: min(44vh, 390px);
+            overflow: auto; background: var(--card); border: 1px solid #60454d; border-radius: 9px;
+            padding: 12px; box-shadow: 0 10px 28px #0008 }
+#hid-menu.above { top: auto; bottom: 45px }
+#hid-status { flex: 1 1 145px }
+#hid-refresh { font-size: 13px; padding: 6px 11px }
+#hid-devices { grid-template-columns: 1fr; gap: 2px; margin-top: 8px; overflow-wrap: anywhere }
+#hid-devices label { padding: 8px; border-radius: 6px }
+#hid-devices label:hover, #hid-devices label:focus-within { background: #39292e }
+#hid-devices label:has(:checked) { background: #ff817815 }
+#hid-menu > label { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line) }
 #advanced-settings > label { margin-top: 20px }
 #own-prefix { margin-top: 20px; font-size: 12.5px; overflow-wrap: anywhere }
 #flags { font-family: ui-monospace, monospace; font-size: 13px }
@@ -450,6 +468,26 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
             </select>
             <small>Try a fixed speed if the game stutters.</small>
           </label>
+          <fieldset id="hid-picker">
+            <legend id="hid-title">HID lighting (64-bit)</legend>
+            <button type="button" id="hid-toggle" aria-expanded="false" aria-controls="hid-menu"
+                    aria-labelledby="hid-title hid-selection">
+              <span id="hid-selection">Off — Select controllers</span>
+              <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="hid-menu" hidden>
+              <div class="spread">
+                <small id="hid-status" role="status"></small>
+                <button type="button" id="hid-refresh">Refresh devices</button>
+              </div>
+              <div class="checks" id="hid-devices"></div>
+              <label>Selected USB IDs
+                <input name="hid_lighting" placeholder="1CCF:8048" autocomplete="off" spellcheck="false">
+                <small>Choose controllers above or enter IDs separated by commas. This enables hidraw in this prefix.
+                  Clear all IDs to disable the lighting proxy.</small>
+              </label>
+            </div>
+          </fieldset>
         </div>
         <div class="checks">
           <label><input type="checkbox" name="guest"><span>Offline guest mode
@@ -894,7 +932,7 @@ function updateAdvancedBadge() {
     arg.key === "autoorientation" && !["0", "1", "2", "3"].includes(arg.rotation)
   ));
   $("customized").hidden = controls.audio.value === "auto" && !controls.wine.value && controls.gpu_profile.value === "auto" &&
-    $("own-prefix").hidden &&
+    !controls.hid_lighting.value && $("own-prefix").hidden &&
     !$("advanced-settings").querySelector("input:checked") && !hasExtraFlags;
 }
 
@@ -924,6 +962,104 @@ async function loadWine(game) {
   if (game === selected) showWine(game, $("wine").value);
 }
 
+let hidDevices = [], hidRequest = 0;
+
+function selectedHidIds() {
+  return new Set($("settings").elements.hid_lighting.value.toUpperCase().split(",").map(id => id.trim()).filter(Boolean));
+}
+
+function updateHidSelection() {
+  const ids = [...selectedHidIds()];
+  const names = ids.map(id => hidDevices.find(device => device.id === id)?.name || id);
+  const summary = $("hid-selection");
+  summary.textContent = names.length > 1 ? names.length + " controllers selected" :
+    names[0] || "Off — Select controllers";
+  summary.title = names.join(", ");
+}
+
+function setHidMenu(open) {
+  const button = $("hid-toggle");
+  const menu = $("hid-menu");
+  button.setAttribute("aria-expanded", String(open));
+  menu.hidden = !open;
+  if (open) {
+    const rect = button.getBoundingClientRect();
+    menu.classList.toggle("above", rect.top > window.innerHeight - rect.bottom);
+    menu.scrollTop = 0;
+  }
+}
+
+$("hid-toggle").onclick = () => setHidMenu($("hid-menu").hidden);
+$("hid-picker").onkeydown = event => {
+  if (event.key === "Escape" && !$("hid-menu").hidden) {
+    event.preventDefault();
+    setHidMenu(false);
+    $("hid-toggle").focus();
+  }
+};
+for (const event of ["pointerdown", "focusin"]) {
+  document.addEventListener(event, ({target}) => {
+    if (!$("hid-menu").hidden && !$("hid-picker").contains(target)) setHidMenu(false);
+  });
+}
+
+function showHidDevices() {
+  updateHidSelection();
+  const ids = selectedHidIds();
+  const devices = new Map(hidDevices.map(device => [device.id, device]));
+  for (const id of ids) {
+    if (!devices.has(id) && /^[A-F0-9]{4}:[A-F0-9]{4}$/.test(id)) devices.set(id, {id, name: "Saved controller"});
+  }
+  const list = $("hid-devices");
+  list.replaceChildren();
+  for (const {id, name, accessible, total} of devices.values()) {
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = id;
+    box.checked = ids.has(id);
+    const text = document.createElement("span");
+    text.textContent = name;
+    const detail = document.createElement("small");
+    const access = !total ? "Not detected" : accessible === total ? "Read/write access" :
+      accessible ? "Partial access" : "No read/write access";
+    detail.textContent = id + " · " + access;
+    if (total && accessible < total) detail.className = "warning";
+    text.append(detail);
+    label.append(box, text);
+    list.append(label);
+  }
+  list.hidden = !devices.size;
+}
+
+async function refreshHidDevices() {
+  const request = ++hidRequest;
+  $("hid-status").textContent = "Looking for USB HID devices…";
+  try {
+    const result = await api("hid/devices");
+    if (request !== hidRequest) return;
+    hidDevices = result.devices;
+    $("hid-status").textContent = !hidDevices.length ? "No USB HID devices found." :
+      hidDevices.some(d => d.accessible < d.total) ? "Missing access? Check the hidraw rule in the README." :
+      "Select only controllers that support lighting.";
+  } catch {
+    if (request !== hidRequest) return;
+    hidDevices = [];
+    $("hid-status").textContent = "Couldn’t scan devices. Refresh or enter USB IDs below.";
+  }
+  showHidDevices();
+}
+
+$("hid-refresh").onclick = refreshHidDevices;
+$("hid-devices").onchange = ({target}) => {
+  const ids = selectedHidIds();
+  if (target.checked) ids.add(target.value);
+  else ids.delete(target.value);
+  // The change bubbles to the form's normal autosave handler.
+  $("settings").elements.hid_lighting.value = [...ids].join(",");
+  updateHidSelection();
+};
+
 function showSettings(game) {
   showWine(game, game.config.wine);
   const panel = $("panel");
@@ -944,6 +1080,7 @@ function showSettings(game) {
     else if (field.name === "extra_spice_args") field.value = game.flags;
     else field.value = game.config[field.name];
   }
+  showHidDevices();
   updateSettings(game);
 }
 
@@ -980,6 +1117,8 @@ function selectGame(game) {
   if (!game) return;
   showTitle(game);
   $("directory").textContent = game.path;
+  ++hidRequest;
+  setHidMenu(false);
   showSettings(game);
   $("advanced-settings").open = $("logs").open = $("report-details").open = false;
   showDetails(false);
@@ -991,7 +1130,12 @@ function selectGame(game) {
 }
 
 $("advanced-settings").addEventListener("toggle", () => {
-  if ($("advanced-settings").open && selected) loadWine(selected);
+  if ($("advanced-settings").open && selected) {
+    loadWine(selected);
+    refreshHidDevices();
+  } else {
+    setHidMenu(false);
+  }
 });
 
 async function start() {
@@ -1248,6 +1392,7 @@ window.addEventListener("pagehide", () => {
 });
 
 $("settings").oninput = ({target}) => {
+  if (target.name === "hid_lighting") showHidDevices();
   if (target.type === "text") editSettings(target);
 };
 $("settings").onchange = ({target}) => {
