@@ -297,7 +297,7 @@ def turn_on_lights(folder: Path, approved: list[str] | None = None) -> tuple[boo
     settings = game.spicecfg_path(folder, prefix, game.parse_spice_args(saved.extra_spice_args).get("cfgpath"))
     if reset := {c.id for c in controllers if lights.loses_controls(c, prefix, settings)}:
         lights.request(state_dir, lights.requested(state_dir) | reset)
-        message = "Lights are on. Now set up your controls again in spicecfg, and choose what lights up under Lights."
+        message = "Your lights are ready. Now set up your controls again in spicecfg, and choose what lights up under Lights."
     return True, message, _register(folder)
 
 

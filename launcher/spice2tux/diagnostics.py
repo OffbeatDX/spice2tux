@@ -273,7 +273,7 @@ _ACTION_LABELS = {
     "install-dxvk": "Install DXVK",
     "install-directx": "Install DirectX",
     "fix-card-reader": "Fix Card Reader",
-    "fix-lights": "Turn On Lights",
+    "fix-lights": "Fix Lights",
 }
 
 
@@ -330,9 +330,9 @@ class SetupChecklist:
                 self.add("controller_lights", "Controller lights", "ok",
                          f"Choose what lights up on your {controller.name} in spicecfg, under Lights.")
                 continue
-            detail = f"Your {controller.name} has lights that games can use."
+            detail = f"Your {controller.name} has lights, but games can’t use them yet."
             if resets:
-                detail += " If you turn them on, you’ll need to set up its controls again in spicecfg."
+                detail += " If you fix them, you’ll need to set up its controls again in spicecfg."
             self.add("controller_lights", "Controller lights", "recommended", detail, action="fix-lights",
                      admin=lights_admin(controllers))
 
@@ -401,7 +401,7 @@ def apply_lights_fix(controllers: list[lights.Controller], approved: list[str] |
             return False, problem
         if not all(c.accessible for c in controllers):
             return False, "Unplug your controller and plug it back in, then try again."
-    return True, "Lights are on. Choose what lights up in spicecfg, under Lights."
+    return True, "Your lights are ready. Choose what lights up in spicecfg, under Lights."
 
 
 def sanitize_text(text: str, home: Path | None = None) -> str:

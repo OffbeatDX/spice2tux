@@ -829,7 +829,7 @@ Components:
     "log": Command(log, "log [GAME]", "Print the log from the last launch", _GAME_HELP),
     "report": Command(report, "report [GAME]", "Print a report to share when asking for help", _GAME_HELP),
     "fix-card-reader": Command(fix_card_reader, "fix-card-reader", "Fix card reader drivers (asks for your password)"),
-    "fix-lights": Command(fix_lights, "fix-lights [GAME]", "Turn on your controller's lights (can ask for your password)", _GAME_HELP),
+    "fix-lights": Command(fix_lights, "fix-lights [GAME]", "Fix your controller's lights (can ask for your password)", _GAME_HELP),
     "gui": Command(open_gui, "gui [GAME]", "Open the launcher window"),
     "uninstall": Command(uninstall.main, "uninstall [--purge] [--yes]", "Remove Spice2Tux, its shortcuts and Steam entries", """
 Shows what it will remove and asks first. Settings and Wine prefixes stay, so you can reinstall later.
