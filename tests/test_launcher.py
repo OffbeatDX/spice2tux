@@ -10,6 +10,13 @@ from unittest import mock
 from spice2tux import __main__ as cli
 from spice2tux import audio, config, directx, display, game, pcsc, recorder
 
+def setUpModule():
+    # Don't depend on what's plugged into this computer.
+    patch = mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent"))
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 
 class LauncherTests(unittest.TestCase):
     def test_pcsc_filter_only_changes_game_environment(self):

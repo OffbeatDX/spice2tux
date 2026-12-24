@@ -11,6 +11,13 @@ from unittest import mock
 from spice2tux import __main__ as cli
 from spice2tux import diagnostics, directx, display, game, pcsc
 
+def setUpModule():
+    # Don't depend on what's plugged into this computer.
+    patch = mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent"))
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 
 class DistroTests(unittest.TestCase):
     def test_id_and_parent_families(self):
@@ -834,7 +841,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             ):
                 self.assertEqual(cli.run(*cli.parse_cli(["--fix-card-reader"])), expected)
                 self.assertEqual(out.getvalue(), "result\n")
-                apply.assert_called_once_with(self.reader)
+                apply.assert_called_once_with(self.reader, [])
                 resolve.assert_not_called()
 
     def test_nonzero_exit_reports_status_and_log_without_changing_exit_code(self):

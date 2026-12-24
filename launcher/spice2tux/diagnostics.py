@@ -8,7 +8,7 @@ import subprocess as sp
 import sys
 from typing import NamedTuple
 
-from . import pcsc
+from . import lights, pcsc
 
 
 class DistroInfo(NamedTuple):
@@ -226,12 +226,54 @@ def card_reader_fix_commands(sc: pcsc.PcscStatus) -> list[str]:
     return commands
 
 
+def _as_sudo(commands: list[str]) -> list[str]:
+    # The shell opening a system file must also run as root.
+    return [f"sudo sh -c {shlex.quote(cmd)}" if ">" in cmd else f"sudo {cmd}" for cmd in commands]
+
+
+def _admin_request(summary: str, commands: list[str], explain: dict[str, str], undo: str) -> dict | None:
+    """Everything to show someone before asking for their password. `commands` is exactly what runs as root."""
+    if not commands:
+        return None
+    steps = [{"text": next(text for start, text in explain.items() if cmd.startswith(start)), "command": cmd}
+             for cmd in commands]
+    return {"summary": summary, "steps": steps, "commands": commands, "manual": "\n".join(_as_sudo(commands)),
+            "undo": undo}
+
+
+def card_reader_admin(sc: pcsc.PcscStatus) -> dict | None:
+    undo = []
+    if sc.pn533_conflict:
+        undo.append("sudo rm /etc/modprobe.d/blacklist-pn533.conf")
+    if not sc.socket_present:
+        undo.append("sudo systemctl disable --now pcscd.socket")
+    return _admin_request("Linux needs to use its smart card service for your reader. This affects every app.",
+                          card_reader_fix_commands(sc), {
+        "printf": "Create one file that stops Linux from loading its NFC drivers, which take over the reader",
+        "modprobe": "Unload those NFC drivers now, so you don’t have to restart",
+        "systemctl": "Start the smart card service, now and whenever your computer starts",
+    }, "\n".join(undo))
+
+
+def lights_admin(controllers: list[lights.Controller]) -> dict | None:
+    names = " and ".join(f"{c.name} ({c.id})" for c in controllers if not c.accessible)
+    return _admin_request(f"Linux only lets administrators control the lights on your {names}. "
+                          "This lets you and the apps you run use this controller directly.",
+                          lights.access_commands(controllers), {
+        "printf": "Create one file with a rule for this controller. It doesn’t open up your other devices",
+        "udevadm control": "Have Linux read the new rule",
+        "udevadm trigger": "Apply it now, so you don’t have to unplug the controller",
+        "udevadm settle": "Wait until that’s done",
+    }, f"sudo rm {lights.UDEV_RULE}")
+
+
 _ACTION_LABELS = {
     "install-spice2x": "Install spice2x",
     "install-nvidia-stubs": "Install NVIDIA Stubs",
     "install-dxvk": "Install DXVK",
     "install-directx": "Install DirectX",
     "fix-card-reader": "Fix Card Reader",
+    "fix-lights": "Fix Lights",
 }
 
 
@@ -244,13 +286,15 @@ class SetupChecklist:
 
     def add(self, key: str, label: str, status: str, detail: str, *,
             action: str | None = None, action_label: str | None = None,
-            package: str | None = None) -> None:
+            package: str | None = None, admin: dict | None = None) -> None:
         item = {
             "id": key, "label": label, "status": status, "detail": detail,
             "shared": key in ("wine", "locale", "vulkan", "dxvk", "directx", "nvidia_stubs", "gstreamer", "card_reader"),
         }
         if action:
             item.update(action=action, action_label=action_label or _ACTION_LABELS[action])
+        if admin:
+            item["admin"] = admin
         if package and (package in _INSTALL.get(self.family, ()) or
                         self.family in _INSTALL and package in _SAME_NAME):
             item["command"] = install_hint(self.family, package)
@@ -271,11 +315,26 @@ class SetupChecklist:
         elif card_reader_fix_commands(sc):
             detail = ("Your ACR122U is using the NFC driver. Switch to PC/SC to read cards." if sc.pn533_conflict
                       else "Start the PC/SC service to use your reader.")
-            self.add("card_reader", label, "recommended", detail, action="fix-card-reader")
+            self.add("card_reader", label, "recommended", detail, action="fix-card-reader",
+                     admin=card_reader_admin(sc))
         elif not sc.readers:
             self.add("card_reader", label, "recommended", "Plug in your reader, then click Check again.")
         else:
             self.add("card_reader", label, "ok", "Your reader is connected.")
+
+    def controller_lights(self, controllers: list[lights.Controller], asked: set[str], prefix: Path,
+                          settings: Path) -> None:
+        for controller in controllers:
+            resets = controller.id not in asked and lights.loses_controls(controller, prefix, settings)
+            if controller.accessible and not resets:
+                self.add("controller_lights", "Controller lights", "ok",
+                         f"Choose what lights up on your {controller.name} in spicecfg, under Lights.")
+                continue
+            detail = f"Your {controller.name} has lights, but games can’t use them yet."
+            if resets:
+                detail += " If you fix them, you’ll need to set up its controls again in spicecfg."
+            self.add("controller_lights", "Controller lights", "recommended", detail, action="fix-lights",
+                     admin=lights_admin(controllers))
 
     @property
     def status(self) -> str:
@@ -301,25 +360,48 @@ def _has_display() -> bool:
     return bool(os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY"))
 
 
-def apply_card_reader_fix(sc: pcsc.PcscStatus) -> tuple[bool, str]:
-    commands = card_reader_fix_commands(sc)
-    if not commands:
-        return True, "PC/SC card reader setup already looks good."
-
+def _run_as_root(commands: list[str], repair: str, subject: str) -> str:
+    """Return what went wrong, or an empty string."""
     if _has_display() and shutil.which("pkexec"):
         try:
             result = sp.run(["pkexec", "sh", "-eu", "-c", "\n".join(commands)],
                             capture_output=True, text=True, errors="replace")
         except (OSError, sp.SubprocessError) as err:
-            return False, f"Could not run the PC/SC repair: {err}"
+            return f"Could not run the {repair}: {err}"
         if result.returncode:
             reason = (result.stderr or "").strip() or f"pkexec exited with status {result.returncode}"
-            return False, f"PC/SC repair failed: {reason}"
-        return True, "PC/SC setup updated. Reconnect the reader and run --check."
+            return f"{repair[0].upper()}{repair[1:]} failed: {reason}"
+        return ""
 
-    # The shell opening the blacklist file must also run as root.
-    manual = [f"sudo sh -c {shlex.quote(cmd)}" if ">" in cmd else f"sudo {cmd}" for cmd in commands]
-    return False, "Run these commands to set up the PC/SC card reader:\n" + "\n".join(manual)
+    return f"Run these commands to set up {subject}:\n" + "\n".join(_as_sudo(commands))
+
+
+_CHANGED = "Your devices changed, so this needs different commands now. Check your setup again."
+
+
+def apply_card_reader_fix(sc: pcsc.PcscStatus, approved: list[str] | None = None) -> tuple[bool, str]:
+    """`approved` is what the player was shown. Never run anything else as root."""
+    commands = card_reader_fix_commands(sc)
+    if not commands:
+        return True, "PC/SC card reader setup already looks good."
+    if approved is not None and approved != commands:
+        return False, _CHANGED
+    if problem := _run_as_root(commands, "PC/SC repair", "the PC/SC card reader"):
+        return False, problem
+    return True, "PC/SC setup updated. Reconnect the reader and run --check."
+
+
+def apply_lights_fix(controllers: list[lights.Controller], approved: list[str] | None = None) -> tuple[bool, str]:
+    if not controllers:
+        return False, "Plug in a controller with lights, then try again."
+    if commands := lights.access_commands(controllers):
+        if approved is not None and approved != commands:
+            return False, _CHANGED
+        if problem := _run_as_root(commands, "controller lights setup", "your controller’s lights"):
+            return False, problem
+        if not all(c.accessible for c in controllers):
+            return False, "Unplug your controller and plug it back in, then try again."
+    return True, "Your lights are ready. Choose what lights up in spicecfg, under Lights."
 
 
 def sanitize_text(text: str, home: Path | None = None) -> str:

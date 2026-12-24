@@ -9,7 +9,7 @@ import subprocess as sp
 import sys
 from typing import Callable, NamedTuple
 
-from . import config, shortcuts
+from . import config, lights, shortcuts
 
 # What install.sh copies. The program shares its folder with settings and downloads, so never remove it whole.
 PROGRAM_FILES = (
@@ -249,6 +249,8 @@ def uninstall(*, purge: bool = False, yes: bool = False, root: Path | None = Non
     with suppress(OSError):
         if BLACKLIST.read_text().split("\n")[:3] == ["blacklist pn533", "blacklist pn533_usb", "blacklist nfc"]:
             print(f"The card reader fix is still on, because other apps may use it. To undo it: sudo rm {BLACKLIST}")
+    if lights.UDEV_RULE.exists():
+        print(f"Your controller’s lights can still be used by other apps. To undo it: sudo rm {lights.UDEV_RULE}")
     return 0
 
 

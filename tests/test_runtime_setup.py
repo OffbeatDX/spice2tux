@@ -17,6 +17,13 @@ import zipfile
 from spice2tux import __main__ as cli
 from spice2tux import config, directx, game, runtime_setup as setup
 
+def setUpModule():
+    # Don't depend on what's plugged into this computer.
+    patch = mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent"))
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
+
+
 
 def pe(machine=0x8664):
     header = bytearray(128)

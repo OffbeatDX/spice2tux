@@ -11,7 +11,7 @@ import sys
 from typing import Callable, NamedTuple
 
 from . import __main__ as cli
-from . import config, diagnostics, display, game, pcsc, runtime_setup, shortcuts, uninstall, web_gui
+from . import config, diagnostics, display, game, lights, pcsc, runtime_setup, shortcuts, uninstall, web_gui
 
 LAUNCHER_BIN = Path(__file__).resolve().parents[2] / "bin/spice2tux"
 MARKS = {"ok": "✓", "recommended": "!", "blocking": "✗"}
@@ -287,6 +287,8 @@ def _fix_command(item: dict, ref: str) -> str:
         return f"spice2tux install spice2x {ref}"
     if action == "fix-card-reader":
         return "spice2tux fix-card-reader"
+    if action == "fix-lights":
+        return f"spice2tux fix-lights {ref}"
     return "spice2tux install " + action.removeprefix("install-") if action else item.get("command", "")
 
 
@@ -332,13 +334,39 @@ def choose_channel(yes: bool) -> str | None:
     return choose("Which version of spice2x?", options)
 
 
-def run_fix(action: str, folder: Path, yes: bool) -> bool:
+def show_admin(request: dict) -> None:
+    """Say exactly what will run as root, before anything asks for a password."""
+    print(f"\n{request['summary']}\nThese commands need administrator permission. Nothing else runs with it:\n")
+    for number, step in enumerate(request["steps"], 1):
+        print(f"  {number}. {step['text']}:\n     {step['command']}")
+    print("\nTo undo it later:")
+    print("\n".join(f"  {line}" for line in request["undo"].splitlines()))
+    print("\nYour system asks for the password. Spice2Tux never sees it.\n")
+
+
+def _approve(request: dict | None) -> list[str] | None:
+    """Return the approved commands, or None if they were declined."""
+    if not request:
+        return []
+    show_admin(request)
+    # Never bring up a password prompt if nobody may have read this.
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        print("Nothing was changed. Run this in a terminal to continue.")
+        return None
+    return request["commands"] if confirm("Continue?") else None
+
+
+def run_fix(action: str, folder: Path, yes: bool, approved: list[str] | None = None) -> bool:
     if action == "install-spice2x":
         install_spice2x(folder, choose_channel(yes))
         return True
     if action == "fix-card-reader":
-        ok, message = diagnostics.apply_card_reader_fix(pcsc.inspect())
+        ok, message = diagnostics.apply_card_reader_fix(pcsc.inspect(), approved or [])
         print("Card reader setup complete. Reconnect your reader if needed." if ok else message)
+        return ok
+    if action == "fix-lights":
+        ok, message, _ = web_gui.turn_on_lights(folder, approved or [])
+        print(message)
         return ok
     print("Downloading…", flush=True)
     print(web_gui._action(action, {})["message"])
@@ -401,12 +429,15 @@ def fix_problems(folder: Path, yes: bool, skipped: set[str]) -> dict:
                 continue
             skipped.add(item["id"])  # Don't ask again if it's declined or doesn't help.
             print(f"\n{MARKS[item['status']]} {item['label']}: {_advice(item, reference(folder))}")
-            # The card reader fix changes system files, so it always needs an answer.
-            automatic = yes and item["action"] != "fix-card-reader"
+            # These change system files, and lights can reset the controls, so they always need an answer.
+            automatic = yes and item["action"] not in ("fix-card-reader", "fix-lights")
+            if item.get("admin") and not yes:
+                show_admin(item["admin"])
             if not automatic and (yes or not confirm(item["action_label"] + "?")):
                 continue
             try:
-                fixed |= run_fix(item["action"], folder, yes)
+                approved = {"approved": item["admin"]["commands"]} if item.get("admin") else {}
+                fixed |= run_fix(item["action"], folder, yes, **approved)
             except (OSError, ValueError, RuntimeError, sp.SubprocessError) as err:
                 print(f"That didn't work: {err}")
         if fixed:
@@ -715,8 +746,21 @@ def report(args: list[str]) -> int:
 def fix_card_reader(args: list[str]) -> int:
     if args:
         raise ValueError("fix-card-reader applies to every game, so it doesn't take any options.")
-    ok, message = diagnostics.apply_card_reader_fix(pcsc.inspect())
+    reader = pcsc.inspect()
+    if (approved := _approve(diagnostics.card_reader_admin(reader))) is None:
+        return 1
+    ok, message = diagnostics.apply_card_reader_fix(reader, approved)
     print(message.replace("run --check", "run: spice2tux check"))
+    return 0 if ok else 1
+
+
+def fix_lights(args: list[str]) -> int:
+    _switches(args)
+    folder = find_game(_one_game(args))
+    if (approved := _approve(diagnostics.lights_admin(lights.find()))) is None:
+        return 1
+    ok, message, _ = web_gui.turn_on_lights(folder, approved)
+    print(message)
     return 0 if ok else 1
 
 
@@ -784,6 +828,7 @@ Components:
     "log": Command(log, "log [GAME]", "Print the log from the last launch", _GAME_HELP),
     "report": Command(report, "report [GAME]", "Print a report to share when asking for help", _GAME_HELP),
     "fix-card-reader": Command(fix_card_reader, "fix-card-reader", "Fix card reader drivers (asks for your password)"),
+    "fix-lights": Command(fix_lights, "fix-lights [GAME]", "Fix your controller's lights (can ask for your password)", _GAME_HELP),
     "gui": Command(open_gui, "gui [GAME]", "Open the launcher window"),
     "uninstall": Command(uninstall.main, "uninstall [--purge] [--yes]", "Remove Spice2Tux, its shortcuts and Steam entries", """
 Shows what it will remove and asks first. Settings and Wine prefixes stay, so you can reinstall later.
