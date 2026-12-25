@@ -56,7 +56,8 @@ fi
     make -j "$jobs"
 )
 
-"$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -s -I"$script_dir" -isystem "$ff" \
+# Ubuntu, which builds the releases, always has these checks on. Match it, so tests here catch what they catch.
+"$cc" -std=gnu11 -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3 -Wall -Wextra -Werror -s -I"$script_dir" -isystem "$ff" \
     "$script_dir/camera_daemon.c" -o "$out_dir/spice2tux-camera" \
     "$ff/libavcodec/libavcodec.a" "$ff/libswscale/libswscale.a" "$ff/libavutil/libavutil.a" \
     -lm -pthread

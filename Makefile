@@ -106,6 +106,13 @@ test: pcsc-filter | $(OUT)
 	LD_PRELOAD=$(PCSC_FILTER):$(OUT)/mock_pcsc.so $(OUT)/test_pcsc_filter $(OUT)/mock_pcsc.so
 	PYTHONPATH=launcher $(PYTHON) -B -m unittest discover -s tests -v
 
+# Needs the built camera helper, so it isn't part of `make test`.
+.PHONY: test-camera
+test-camera: camera-daemon | $(OUT)
+	$(CC) $(CFLAGS) -shared -fPIC tests/fake_v4l2.c -o $(OUT)/fake_v4l2.so -ldl
+	SPICE_TEST_CAMERA=$(abspath $(OUT))/spice2tux-camera SPICE_TEST_FAKE_V4L2=$(abspath $(OUT))/fake_v4l2.so \
+		PYTHONPATH=launcher $(PYTHON) -B -m unittest discover -s tests -p test_camera_helper.py -v
+
 # Optional Wine smoke test. Keep the synthetic module out of the plugin directory.
 .PHONY: test-play-video
 test-play-video: play-video-dll

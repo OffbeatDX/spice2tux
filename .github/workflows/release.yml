@@ -221,7 +221,7 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --latest=false \
               --title "Third-Party Corresponding Sources (FFmpeg / x264)" \
-              --notes "Upstream corresponding source archives for the static FFmpeg (LGPL-2.1+) and x264 (GPL-2.0+) libraries linked into \`SpiceWMA.dll\`, \`record/nvEncodeAPI64.dll\` and \`spice2tux-encoder\`. See \`THIRD_PARTY_NOTICES.md\` for exact SHA-256 checksums."
+              --notes "Upstream corresponding source archives for the static FFmpeg (LGPL-2.1+) and x264 (GPL-2.0+) libraries linked into \`SpiceWMA.dll\`, \`record/nvEncodeAPI64.dll\`, \`spice2tux-encoder\` and \`spice2tux-camera\`. See \`THIRD_PARTY_NOTICES.md\` for exact SHA-256 checksums."
           fi
 
       - name: Draft release

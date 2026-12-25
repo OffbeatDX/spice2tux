@@ -38,6 +38,9 @@ jobs:
       - name: Build Wine DLL plugins and the video encoder
         run: make plugins
 
+      - name: Test the camera helper with pretend webcams
+        run: make test-camera
+
       - name: Verify install.sh into temporary XDG root
         run: |
           tmp=$(mktemp -d)

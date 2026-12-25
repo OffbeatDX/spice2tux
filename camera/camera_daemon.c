@@ -8,6 +8,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/videodev2.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -101,37 +102,50 @@ static void sanitize_id_part(const char *src, char *dst, size_t dst_size) {
     dst[j] = '\0';
 }
 
-static void build_symlink(int node_idx, const char *bus_info, char *out, size_t out_size) {
-    char dev_link[128], real_dev[512];
-    snprintf(dev_link, sizeof(dev_link), "/sys/class/video4linux/video%d/device", node_idx);
+static bool read_sysfs_attr(const char *dir, const char *name, char *out, size_t out_size) {
+    char path[PATH_MAX];
+    int n = snprintf(path, sizeof(path), "%s/%s", dir, name);
+    return n > 0 && (size_t)n < sizeof(path) && read_sysfs_line(path, out, out_size);
+}
+
+// Some webcam models ship every unit with the same serial, and one webcam can have several capture
+// nodes. With add_location, the USB port, interface and node index tell those apart.
+static void build_symlink(int node_idx, const char *bus_info, bool add_location, char *out, size_t out_size) {
+    char node_dir[64], dev_link[80];
+    snprintf(node_dir, sizeof(node_dir), "/sys/class/video4linux/video%d", node_idx);
+    snprintf(dev_link, sizeof(dev_link), "%s/device", node_dir);
     char vid[16] = "", pid[16] = "", serial[64] = "";
 
-    if (realpath(dev_link, real_dev)) {
-        char cur[512];
-        snprintf(cur, sizeof(cur), "%s", real_dev);
-        for (int depth = 0; depth < 4; depth++) {
-            char p_vid[544], p_pid[544], p_ser[544];
-            snprintf(p_vid, sizeof(p_vid), "%s/idVendor", cur);
-            snprintf(p_pid, sizeof(p_pid), "%s/idProduct", cur);
-            if (read_sysfs_line(p_vid, vid, sizeof(vid)) && read_sysfs_line(p_pid, pid, sizeof(pid))) {
-                snprintf(p_ser, sizeof(p_ser), "%s/serial", cur);
-                read_sysfs_line(p_ser, serial, sizeof(serial));
-                break;
-            }
-            char *slash = strrchr(cur, '/');
-            if (!slash || slash == cur) break;
-            *slash = '\0';
+    // realpath needs PATH_MAX bytes, so let it allocate them.
+    char *cur = realpath(dev_link, NULL);
+    for (int depth = 0; cur && depth < 4; depth++) {
+        if (read_sysfs_attr(cur, "idVendor", vid, sizeof(vid)) &&
+            read_sysfs_attr(cur, "idProduct", pid, sizeof(pid))) {
+            read_sysfs_attr(cur, "serial", serial, sizeof(serial));
+            break;
         }
+        char *slash = strrchr(cur, '/');
+        if (!slash || slash == cur) break;
+        *slash = '\0';
     }
+    free(cur);
 
-    char id_part[96];
+    char raw_id[128], id_part[128];
     if (serial[0]) {
-        sanitize_id_part(serial, id_part, sizeof(id_part));
-    } else if (bus_info && bus_info[0]) {
-        sanitize_id_part(bus_info, id_part, sizeof(id_part));
+        snprintf(raw_id, sizeof(raw_id), "%s", serial);
+    } else if (bus_info[0]) {
+        snprintf(raw_id, sizeof(raw_id), "%s", bus_info);
     } else {
-        snprintf(id_part, sizeof(id_part), "video%d", node_idx);
+        snprintf(raw_id, sizeof(raw_id), "video%d", node_idx);
     }
+    if (add_location) {
+        char index[8] = "0", interface[8] = "0";
+        read_sysfs_attr(dev_link, "bInterfaceNumber", interface, sizeof(interface));
+        read_sysfs_attr(node_dir, "index", index, sizeof(index));
+        size_t used = strlen(raw_id);
+        snprintf(raw_id + used, sizeof(raw_id) - used, "-%s-%s-%s", bus_info, interface, index);
+    }
+    sanitize_id_part(raw_id, id_part, sizeof(id_part));
 
     if (vid[0] && pid[0]) {
         char vid_clean[16], pid_clean[16];
@@ -169,6 +183,16 @@ static int32_t ctrl_scale_factor(const struct ctrl_mapping *m, const struct v4l2
     return 1;
 }
 
+// The menu entry that automates exposure time. Cameras have aperture priority, full auto, or neither.
+static int auto_exposure_mode(int fd) {
+    static const int modes[] = {V4L2_EXPOSURE_APERTURE_PRIORITY, V4L2_EXPOSURE_AUTO};
+    for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+        struct v4l2_querymenu item = {.id = V4L2_CID_EXPOSURE_AUTO, .index = (uint32_t)modes[i]};
+        if (xioctl(fd, VIDIOC_QUERYMENU, &item) == 0) return modes[i];
+    }
+    return -1;
+}
+
 static bool query_one_ctrl(int fd, uint32_t prop, struct cam_ctrl_info *out) {
     memset(out, 0, sizeof(*out));
     if (prop >= CAM_CTRL_COUNT) return false;
@@ -193,11 +217,14 @@ static bool query_one_ctrl(int fd, uint32_t prop, struct cam_ctrl_info *out) {
 
     if (m->v4l2_auto_id) {
         struct v4l2_queryctrl qa = {.id = m->v4l2_auto_id};
-        if (xioctl(fd, VIDIOC_QUERYCTRL, &qa) == 0 && !(qa.flags & V4L2_CTRL_FLAG_DISABLED)) {
+        if (xioctl(fd, VIDIOC_QUERYCTRL, &qa) == 0 && !(qa.flags & V4L2_CTRL_FLAG_DISABLED) &&
+            (!m->is_exposure_menu || auto_exposure_mode(fd) >= 0)) {
             out->caps_flags |= CAM_CTRL_FLAG_AUTO;
             struct v4l2_control ca = {.id = m->v4l2_auto_id};
             if (xioctl(fd, VIDIOC_G_CTRL, &ca) == 0) {
-                bool is_auto = m->is_exposure_menu ? (ca.value != V4L2_EXPOSURE_MANUAL) : (ca.value != 0);
+                bool is_auto = m->is_exposure_menu ? (ca.value == V4L2_EXPOSURE_AUTO ||
+                                                      ca.value == V4L2_EXPOSURE_APERTURE_PRIORITY)
+                                                   : (ca.value != 0);
                 out->value_flags = is_auto ? CAM_CTRL_FLAG_AUTO : CAM_CTRL_FLAG_MANUAL;
             }
         }
@@ -215,7 +242,8 @@ static bool set_one_ctrl(int fd, uint32_t prop, int32_t value, uint32_t flags) {
     if (m->v4l2_auto_id) {
         struct v4l2_control ca = {.id = m->v4l2_auto_id};
         if (m->is_exposure_menu) {
-            ca.value = want_auto ? V4L2_EXPOSURE_APERTURE_PRIORITY : V4L2_EXPOSURE_MANUAL;
+            ca.value = want_auto ? auto_exposure_mode(fd) : V4L2_EXPOSURE_MANUAL;
+            if (ca.value < 0) return false;
         } else {
             ca.value = want_auto ? 1 : 0;
         }
@@ -339,7 +367,8 @@ static uint32_t enum_device_modes(int fd, struct cam_mode_info *modes) {
     return count;
 }
 
-static bool probe_device(int node_idx, struct cam_device_info *dev, struct cam_mode_info *modes) {
+static bool probe_device(int node_idx, struct cam_device_info *dev, char *bus_info, size_t bus_size,
+                         struct cam_mode_info *modes) {
     char path[64];
     snprintf(path, sizeof(path), "/dev/video%d", node_idx);
     int fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
@@ -357,7 +386,8 @@ static bool probe_device(int node_idx, struct cam_device_info *dev, struct cam_m
                 snprintf(dev->friendly_name, sizeof(dev->friendly_name), "%s", (const char *)cap.card);
                 trim_whitespace(dev->friendly_name);
                 if (!dev->friendly_name[0]) snprintf(dev->friendly_name, sizeof(dev->friendly_name), "Camera %d", node_idx);
-                build_symlink(node_idx, (const char *)cap.bus_info, dev->symlink, sizeof(dev->symlink));
+                snprintf(bus_info, bus_size, "%s", (const char *)cap.bus_info);
+                build_symlink(node_idx, bus_info, false, dev->symlink, sizeof(dev->symlink));
                 dev->mode_count = n;
                 for (uint32_t p = 0; p < CAM_CTRL_COUNT; p++) {
                     query_one_ctrl(fd, p, &dev->controls[p]);
@@ -393,6 +423,7 @@ struct capture_session {
     uint32_t buf_count;
     bool streaming;
     uint32_t width, height, v4l2_fmt, stride;
+    uint32_t src_stride; // Bytes per row from the camera, which can include padding.
 
     AVCodecContext *mjpeg;
     AVFrame *decoded;
@@ -435,17 +466,19 @@ static bool decode_frame_to_bgra(struct capture_session *s, const uint8_t *src, 
             strides[i] = s->decoded->linesize[i];
         }
     } else if (s->v4l2_fmt == V4L2_PIX_FMT_YUYV) {
-        if (len < (size_t)s->width * s->height * 2) return false;
+        if (len < (size_t)s->src_stride * (s->height - 1) + (size_t)s->width * 2) return false;
         src_fmt = AV_PIX_FMT_YUYV422;
         planes[0] = src;
-        strides[0] = (int)(s->width * 2);
+        strides[0] = (int)s->src_stride;
     } else if (s->v4l2_fmt == V4L2_PIX_FMT_NV12) {
-        if (len < (size_t)s->width * s->height * 3 / 2) return false;
+        // The chroma rows follow the last luma row, with the same padding.
+        size_t rows = (size_t)s->height + (s->height + 1) / 2;
+        if (len < s->src_stride * (rows - 1) + s->width) return false;
         src_fmt = AV_PIX_FMT_NV12;
         planes[0] = src;
-        strides[0] = (int)s->width;
-        planes[1] = src + (size_t)s->width * s->height;
-        strides[1] = (int)s->width;
+        strides[0] = (int)s->src_stride;
+        planes[1] = src + (size_t)s->src_stride * s->height;
+        strides[1] = (int)s->src_stride;
     } else {
         return false;
     }
@@ -516,7 +549,8 @@ static void *capture_loop(void *arg) {
         pthread_mutex_unlock(&s->lock);
 
         bool decoded_ok = false;
-        if (buf.index < s->buf_count && buf.bytesused > 0 && !(buf.flags & V4L2_BUF_FLAG_ERROR)) {
+        if (buf.index < s->buf_count && buf.bytesused > 0 &&
+            buf.bytesused <= s->bufs[buf.index].length && !(buf.flags & V4L2_BUF_FLAG_ERROR)) {
             uint8_t *dst = s->shm_base + (uint64_t)write_slot * CAM_SLOT_BYTES;
             decoded_ok = decode_frame_to_bgra(s, s->bufs[buf.index].data, buf.bytesused, dst);
         }
@@ -610,6 +644,8 @@ static bool start_stream(struct capture_session *s, uint32_t w, uint32_t h,
     s->height = fmt.fmt.pix.height;
     s->v4l2_fmt = fmt.fmt.pix.pixelformat;
     s->stride = s->width * 4;
+    uint32_t row = s->v4l2_fmt == V4L2_PIX_FMT_YUYV ? s->width * 2 : s->width;
+    s->src_stride = fmt.fmt.pix.bytesperline > row ? fmt.fmt.pix.bytesperline : row;
 
     if (s->v4l2_fmt == V4L2_PIX_FMT_MJPEG) {
         const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_MJPEG);
@@ -662,13 +698,28 @@ fail:
 
 static void handle_list(int fd) {
     struct cam_device_info devs[CAM_MAX_DEVICES];
+    char bus_info[CAM_MAX_DEVICES][32];
+    bool shared_id[CAM_MAX_DEVICES] = {false};
     struct cam_mode_info *modes = calloc(CAM_MAX_DEVICES * CAM_MAX_MODES, sizeof(*modes));
     uint32_t count = 0;
     if (modes) {
         for (int i = 0; i < MAX_VIDEO_NODES && count < CAM_MAX_DEVICES; i++) {
-            if (probe_device(i, &devs[count], modes + (size_t)count * CAM_MAX_MODES)) {
+            if (probe_device(i, &devs[count], bus_info[count], sizeof(bus_info[count]),
+                             modes + (size_t)count * CAM_MAX_MODES)) {
                 count++;
             }
+        }
+    }
+    // spice2x selects cameras and saves their settings by this ID, so it has to be unique.
+    for (uint32_t i = 0; i < count; i++) {
+        for (uint32_t k = 0; k < count; k++) {
+            if (k != i && strcmp(devs[i].symlink, devs[k].symlink) == 0) shared_id[i] = true;
+        }
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        if (shared_id[i]) {
+            build_symlink(atoi(devs[i].dev_path + strlen("/dev/video")), bus_info[i], true,
+                          devs[i].symlink, sizeof(devs[i].symlink));
         }
     }
     struct cam_list_reply reply = {.ok = modes != NULL, .count = count};
@@ -768,6 +819,9 @@ static void handle_open(int fd) {
     pthread_cond_init(&s.cond, &cattr);
     pthread_condattr_destroy(&cattr);
 
+    // The game can pause between frames for as long as it likes.
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &(struct timeval){0}, sizeof(struct timeval));
+
     uint64_t last_sent_seq = 0;
     struct cam_session_cmd cmd = {0};
     while (read_all(fd, &cmd, sizeof(cmd))) {
@@ -833,6 +887,8 @@ static void *serve(void *arg) {
     int fd = (int)(intptr_t)arg;
     int yes = 1;
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
+    // Don't let a client that says nothing keep a thread.
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &(struct timeval){.tv_sec = 5}, sizeof(struct timeval));
 
     struct cam_hello hello = {0};
     if (read_all(fd, &hello, sizeof(hello)) &&
@@ -912,7 +968,13 @@ int main(int argc, char **argv) {
     while (!stopping) {
         int client = accept4(listener, NULL, NULL, SOCK_CLOEXEC);
         if (client < 0) {
-            if (errno == EINTR) continue;
+            if (errno == EINTR || errno == ECONNABORTED) continue;
+            if (errno == EMFILE || errno == ENFILE || errno == ENOBUFS || errno == ENOMEM) {
+                // Too many clients. Keep the open cameras running until some leave.
+                usleep(100000);
+                continue;
+            }
+            perror("spice2tux-camera: accept");
             break;
         }
         pthread_t t;
@@ -923,7 +985,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    // Sessions can still be writing frames. The mapping goes away with the process.
     close(listener);
-    munmap(shared, CAM_FILE_BYTES);
     return 0;
 }

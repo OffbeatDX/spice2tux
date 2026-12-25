@@ -515,12 +515,8 @@ public:
         std::memcpy(pbDestBuffer, data_, max_len_);
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE ContiguousCopyFrom(const BYTE *pbSrcBuffer, DWORD cbSrcBuffer) override {
-        if (!pbSrcBuffer) return E_POINTER;
-        if (cbSrcBuffer > max_len_) return E_INVALIDARG;
-        std::memcpy(data_, pbSrcBuffer, cbSrcBuffer);
-        cur_len_ = cbSrcBuffer;
-        return S_OK;
+    HRESULT STDMETHODCALLTYPE ContiguousCopyFrom(const BYTE *, DWORD) override {
+        return E_NOTIMPL;  // The frames are mapped read-only.
     }
 
 private:
@@ -547,6 +543,11 @@ public:
         IMFSourceReaderCallback *cb = nullptr;
         if (attrs) {
             attrs->GetUnknown(MF_SOURCE_READER_ASYNC_CALLBACK, IID_PPV_ARGS(&cb));
+        }
+
+        if (!cb) {
+            std::fputs("SpiceCamera: the camera needs spice2x 26-07-31 or newer\n", stderr);
+            return E_NOTIMPL;
         }
 
         SOCKET sock = connect_daemon(CAM_CMD_OPEN, 5000);
@@ -1002,8 +1003,11 @@ bool install_hooks_now(bool allow_load) {
         return false;
     }
 
-    if (!cam_hook::install(target_enum, hook_enum_device_sources, &real_enum_device_sources) ||
-        !cam_hook::install(target_reader, hook_create_source_reader, &real_create_source_reader)) {
+    // This can run again after one hook failed. Hooking the other twice would make it call itself.
+    if ((!real_enum_device_sources &&
+         !cam_hook::install(target_enum, hook_enum_device_sources, &real_enum_device_sources)) ||
+        (!real_create_source_reader &&
+         !cam_hook::install(target_reader, hook_create_source_reader, &real_create_source_reader))) {
         std::fputs("SpiceCamera: failed to install Media Foundation hooks\n", stderr);
         return false;
     }

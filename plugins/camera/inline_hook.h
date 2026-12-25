@@ -4,6 +4,7 @@
 // relocated cleanly across Wine/Proton compiler builds.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 
@@ -270,6 +271,10 @@ inline bool install(void *target_ptr, Fn detour, Fn *out_trampoline) {
         VirtualFree(page, 0, MEM_RELEASE);
         return false;
     }
+    // Other threads can enter the detour as soon as the jump is written.
+    FlushInstructionCache(GetCurrentProcess(), page, 64);
+    *out_trampoline = reinterpret_cast<Fn>(reinterpret_cast<void *>(tramp));
+    std::atomic_thread_fence(std::memory_order_seq_cst);
     target[0] = 0xE9;
     int32_t rel32 = static_cast<int32_t>(rel);
     std::memcpy(target + 1, &rel32, 4);
@@ -277,9 +282,6 @@ inline bool install(void *target_ptr, Fn detour, Fn *out_trampoline) {
     DWORD dummy = 0;
     VirtualProtect(target, copied, old_prot, &dummy);
     FlushInstructionCache(GetCurrentProcess(), target, copied);
-    FlushInstructionCache(GetCurrentProcess(), page, 64);
-
-    *out_trampoline = reinterpret_cast<Fn>(reinterpret_cast<void *>(tramp));
     return true;
 }
 #endif
