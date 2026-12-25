@@ -40,9 +40,9 @@ namespace play_video {
             }
         }
 
-        // Calls use(const uint8_t *bgra, int stride), and returns what it returns.
-        template<typename Use>
-        bool read(IDirect3DDevice9 *device, IDirect3DSurface9 *source, unsigned width, unsigned height, Use use) {
+        // Snapshot the source before the game reuses it. DXVK queues the transfer here
+        // and waits for it only when the staging surface is locked.
+        bool capture(IDirect3DDevice9 *device, IDirect3DSurface9 *source, unsigned width, unsigned height) {
             D3DSURFACE_DESC d {};
             if (!device || !source || FAILED(source->GetDesc(&d)) || d.Width != width || d.Height != height ||
                     (d.Format != D3DFMT_A8R8G8B8 && d.Format != D3DFMT_X8R8G8B8)) {
@@ -52,9 +52,11 @@ namespace play_video {
                     width, height, d.Format, D3DPOOL_SYSTEMMEM, &staging, nullptr))) {
                 return false;
             }
-            if (FAILED(device->GetRenderTargetData(source, staging))) {
-                return false;
-            }
+            return SUCCEEDED(device->GetRenderTargetData(source, staging));
+        }
+
+        template<typename Use>
+        bool consume(Use use) {
             D3DLOCKED_RECT map {};
             if (FAILED(staging->LockRect(&map, nullptr, D3DLOCK_READONLY))) {
                 return false;
@@ -154,7 +156,7 @@ namespace play_video {
         }
 
         bool read(IDirect3DDevice9 *device, IDirect3DSurface9 *source) {
-            return reader.read(device, source, width, height,
+            return reader.capture(device, source, width, height) && reader.consume(
                     [this](const uint8_t *bgra, int stride) { return convert(bgra, stride); });
         }
 

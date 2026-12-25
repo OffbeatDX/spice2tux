@@ -73,6 +73,9 @@ namespace {
     NVENCSTATUS NVENCAPI destroy(void *s) {
         auto *session = static_cast<Session *>(s);
         if (session) {
+            if (session->gpu) {
+                session->failed += session->gpu_video.drain();
+            }
             std::fprintf(stderr, "Play Video: %s submitted %u frames, %u failed\n",
                     session->gpu ? session->gpu_video.name() : "x264", session->submitted, session->failed);
         }
@@ -220,9 +223,8 @@ namespace {
                         return NV_ENC_ERR_GENERIC;
                     }
                     ++s.submitted;
-                    if (!p->completionEvent) {
-                        s.gpu_video.wait(*out);
-                    }
+                    // Synchronous clients wait in nvEncLockBitstream. Reuse,
+                    // release and end-of-stream also wait for outstanding work.
                     return NV_ENC_SUCCESS;
                 }
                 const bool read = s.video.read(s.device, surface);
