@@ -90,7 +90,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/spice2tux-plugins
-          key: plugins-ubuntu24-${{ hashFiles('plugins/wma_keysounds/build.sh', 'plugins/play_video/build.sh', 'encoder/build.sh') }}
+          key: plugins-ubuntu24-${{ hashFiles('plugins/wma_keysounds/build.sh', 'plugins/play_video/build.sh', 'encoder/build.sh', 'camera/build.sh') }}
 
       - name: Build binaries, Wine DLLs, and run tests
         run: make all plugins test
@@ -122,6 +122,7 @@ jobs:
 
           install -m 755 out/spice2tux-pipewire "$stage/runtime/bin/spice2tux-pipewire"
           install -m 755 out/spice2tux-encoder "$stage/runtime/bin/spice2tux-encoder"
+          install -m 755 out/spice2tux-camera "$stage/runtime/bin/spice2tux-camera"
           install -Dm755 out/libspice2tux-pcsc-filter.so "$stage/runtime/lib/libspice2tux-pcsc-filter.so"
           install -m 644 audio/alsa.conf "$stage/runtime/alsa.conf"
           install -m 755 out/plugins/SpicePipeWireASIO.dll "$stage/runtime/plugins/SpicePipeWireASIO.dll"
@@ -131,6 +132,7 @@ jobs:
           install -m 755 out/plugins/SpiceXIF.dll "$stage/runtime/plugins/SpiceXIF.dll"
           install -m 755 out/plugins/SpiceREC.dll "$stage/runtime/plugins/SpiceREC.dll"
           install -m 755 out/plugins/SpiceTouch.dll "$stage/runtime/plugins/SpiceTouch.dll"
+          install -m 755 out/plugins/SpiceCamera.dll "$stage/runtime/plugins/SpiceCamera.dll"
           install -m 755 out/plugins/record/nvEncodeAPI64.dll "$stage/runtime/plugins/record/nvEncodeAPI64.dll"
 
           install -m 644 LICENSE THIRD_PARTY_NOTICES.md README.md "$stage/"
@@ -219,7 +221,7 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --latest=false \
               --title "Third-Party Corresponding Sources (FFmpeg / x264)" \
-              --notes "Upstream corresponding source archives for the static FFmpeg (LGPL-2.1+) and x264 (GPL-2.0+) libraries linked into \`SpiceWMA.dll\`, \`record/nvEncodeAPI64.dll\` and \`spice2tux-encoder\`. See \`THIRD_PARTY_NOTICES.md\` for exact SHA-256 checksums."
+              --notes "Upstream corresponding source archives for the static FFmpeg (LGPL-2.1+) and x264 (GPL-2.0+) libraries linked into \`SpiceWMA.dll\`, \`record/nvEncodeAPI64.dll\`, \`spice2tux-encoder\` and \`spice2tux-camera\`. See \`THIRD_PARTY_NOTICES.md\` for exact SHA-256 checksums."
           fi
 
       - name: Draft release

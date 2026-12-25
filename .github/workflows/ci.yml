@@ -30,13 +30,16 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/spice2tux-plugins
-          key: plugins-ubuntu24-${{ hashFiles('plugins/wma_keysounds/build.sh', 'plugins/play_video/build.sh', 'encoder/build.sh') }}
+          key: plugins-ubuntu24-${{ hashFiles('plugins/wma_keysounds/build.sh', 'plugins/play_video/build.sh', 'encoder/build.sh', 'camera/build.sh') }}
 
       - name: Build native PipeWire daemon and PC/SC filter & run tests
         run: make all test
 
       - name: Build Wine DLL plugins and the video encoder
         run: make plugins
+
+      - name: Test the camera helper with pretend webcams
+        run: make test-camera
 
       - name: Verify install.sh into temporary XDG root
         run: |
@@ -45,6 +48,7 @@ jobs:
           "$tmp/bin/spice2tux" --help >/dev/null
           test -x "$tmp/share/spice2tux/runtime/bin/spice2tux-pipewire"
           test -x "$tmp/share/spice2tux/runtime/bin/spice2tux-encoder"
+          test -x "$tmp/share/spice2tux/runtime/bin/spice2tux-camera"
           test -f "$tmp/share/spice2tux/runtime/lib/libspice2tux-pcsc-filter.so"
           test -f "$tmp/share/spice2tux/runtime/plugins/SpicePipeWireASIO.dll"
           test -f "$tmp/share/spice2tux/runtime/plugins/dsdmo.dll"
@@ -53,5 +57,6 @@ jobs:
           test -f "$tmp/share/spice2tux/runtime/plugins/SpiceXIF.dll"
           test -f "$tmp/share/spice2tux/runtime/plugins/SpiceREC.dll"
           test -f "$tmp/share/spice2tux/runtime/plugins/SpiceTouch.dll"
+          test -f "$tmp/share/spice2tux/runtime/plugins/SpiceCamera.dll"
           test -f "$tmp/share/spice2tux/runtime/plugins/record/nvEncodeAPI64.dll"
           rm -rf "$tmp"

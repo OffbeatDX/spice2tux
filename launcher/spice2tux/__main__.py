@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from . import amdgpu, audio, config, diagnostics, directx, display, game, lights, pcsc, recorder, runtime_setup, shortcuts
+from . import amdgpu, audio, camera, config, diagnostics, directx, display, game, lights, pcsc, recorder, runtime_setup, shortcuts
 
 LAUNCH_OPTIONS = """
 Launch options:
@@ -259,6 +259,7 @@ def build_spice_args(
     guest_fallback: bool = False,
     host_rotated: bool = False,
     inject_wma_hook: bool = False,
+    inject_camera_hook: bool = False,
     inject_xif_fixes: bool = False,
     inject_rec_fixes: bool = False,
     inject_sub_touch: bool = False,
@@ -282,6 +283,8 @@ def build_spice_args(
 
     if "cfg" not in given and inject_wma_hook and info.model == "LDJ":
         defaults.extend(("-k", "SpiceWMA.dll"))
+    if "cfg" not in given and inject_camera_hook and info.model == "LDJ" and "iidxtdjcamhook" in given:
+        defaults.extend(("-k", "SpiceCamera.dll"))
     if "cfg" not in given and inject_xif_fixes and info.model == "XIF":
         defaults.extend(("-k", "SpiceXIF.dll"))
     if "cfg" not in given and inject_rec_fixes and info.model == "REC":
@@ -433,6 +436,7 @@ def build_environment(
     host_rotated: bool,
     asio_ring_path: str | None = None,
     record_frames: str | None = None,
+    camera_shm_path: str | None = None,
 ) -> dict[str, str]:
     env = os.environ | {"LC_ALL": GAME_LOCALE}
     env["WINEPREFIX"] = str(prefix)
@@ -490,6 +494,11 @@ def build_environment(
         env["SPICE_RECORD_FRAMES"] = record_frames
     else:
         env.pop("SPICE_RECORD_FRAMES", None)
+
+    if camera_shm_path:
+        env["SPICE_CAMERA_SHM"] = camera_shm_path
+    else:
+        env.pop("SPICE_CAMERA_SHM", None)
 
     if host_rotated:
         env["SPICE2X_HOST_ORIENTATION"] = "1"
@@ -964,6 +973,13 @@ def inspect_setup(
             if wma and not opts.get("wine-keysounds")
             else "IIDX WMA decoder  Wine built-in"
         )
+        if "iidxtdjcamhook" in info.options:
+            cam_dll = config.runtime_file(runtime, "plugins", "SpiceCamera.dll")
+            cam_bin = camera.find_camera_daemon(runtime)
+            if cam_dll and cam_bin:
+                lines.append(f"IIDX camera hook  {cam_dll} " + ("(automatic)" if gui else "(auto -k SpiceCamera.dll)"))
+            else:
+                notes.append("IIDX Cam Hook is on, but SpiceCamera.dll or spice2tux-camera is missing. Run `make plugins`.")
     gpu_profile = resolve_gpu_profile(opts, state_dir)
     if gpu_profile in ("standard", "peak"):
         lines.append(f"AMDGPU clocks     {gpu_profile}" + ("" if gui else " (saved or --gpu-profile)"))
@@ -1386,6 +1402,24 @@ def run(opts: dict, spice_args: list[str]) -> int:
             except (OSError, RuntimeError) as err:
                 print(f"Play Video: {err}; recording with the CPU.", file=log, flush=True)
 
+        camera_shm_path: str | None = None
+        inject_camera = (
+            "cfg" not in info.options
+            and info.model == "LDJ"
+            and arch == "x64"
+            and "iidxtdjcamhook" in info.options
+            and config.runtime_file(runtime, "plugins", "SpiceCamera.dll") is not None
+        )
+        if inject_camera:
+            if cam_bin := camera.find_camera_daemon(runtime):
+                try:
+                    camera_shm_path = stack.enter_context(camera.run_camera_daemon(cam_bin, log))
+                except (OSError, RuntimeError) as err:
+                    print(f"Camera hook: {err}; continuing without SpiceCamera.dll.", file=log, flush=True)
+                    inject_camera = False
+            else:
+                inject_camera = False
+
         inject_wma = (
             "cfg" not in info.options
             and info.model == "LDJ"
@@ -1407,6 +1441,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             host_rotated=host_rotated,
             asio_ring_path=asio_ring_path,
             record_frames=record_frames,
+            camera_shm_path=camera_shm_path,
         )
         final_args = build_spice_args(
             spice_args, info, monitors,
@@ -1417,6 +1452,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
             guest_fallback=bool(opts.get("guest")),
             host_rotated=host_rotated,
             inject_wma_hook=inject_wma,
+            inject_camera_hook=inject_camera,
             inject_xif_fixes=config.runtime_file(runtime, "plugins", "SpiceXIF.dll") is not None,
             inject_rec_fixes=config.runtime_file(runtime, "plugins", "SpiceREC.dll") is not None,
             inject_sub_touch=config.runtime_file(runtime, "plugins", "SpiceTouch.dll") is not None,

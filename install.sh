@@ -70,6 +70,11 @@ if copy_if_present "$src_dir/runtime/bin/spice2tux-encoder" "$runtime_dir/bin/sp
     installed+=("spice2tux-encoder")
 fi
 
+if copy_if_present "$src_dir/runtime/bin/spice2tux-camera" "$runtime_dir/bin/spice2tux-camera" 755 || \
+   copy_if_present "$src_dir/out/spice2tux-camera" "$runtime_dir/bin/spice2tux-camera" 755; then
+    installed+=("spice2tux-camera")
+fi
+
 filter=libspice2tux-pcsc-filter.so
 if copy_if_present "$src_dir/runtime/lib/$filter" "$runtime_dir/lib/$filter" 755 || \
    copy_if_present "$src_dir/out/$filter" "$runtime_dir/lib/$filter" 755; then
@@ -81,7 +86,7 @@ if copy_if_present "$src_dir/runtime/alsa.conf" "$runtime_dir/alsa.conf" 644 || 
     installed+=("alsa.conf")
 fi
 
-for dll in SpicePipeWireASIO.dll dsdmo.dll d3d10warp.dll SpiceWMA.dll SpiceXIF.dll SpiceREC.dll SpiceTouch.dll; do
+for dll in SpicePipeWireASIO.dll dsdmo.dll d3d10warp.dll SpiceWMA.dll SpiceXIF.dll SpiceREC.dll SpiceTouch.dll SpiceCamera.dll; do
     if copy_if_present "$src_dir/runtime/plugins/$dll" "$runtime_dir/plugins/$dll" 755 || \
        copy_if_present "$src_dir/out/plugins/$dll" "$runtime_dir/plugins/$dll" 755; then
         installed+=("$dll")
