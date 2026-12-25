@@ -8,7 +8,7 @@ import unittest
 from unittest import mock
 
 from spice2tux import __main__ as cli
-from spice2tux import audio, config, directx, display, game, pcsc, recorder
+from spice2tux import audio, camera, config, directx, display, game, pcsc, recorder
 
 def setUpModule():
     # Don't depend on what's plugged into this computer.
@@ -689,6 +689,63 @@ class LauncherTests(unittest.TestCase):
                 user_wma.write_bytes(b"MZuser")
                 self.assertEqual(config.runtime_file(user_rt, "plugins", "SpiceWMA.dll"), user_wma)
                 self.assertEqual(config.runtime_plugin_dirs(user_rt), [user_rt / "plugins", bundled_rt / "plugins"])
+
+    def test_camera_hook_options_injection_and_env(self):
+        parsed = game.parse_spice_args(["-iidxcamhook", "-iidxcamhooktop", "vid_046d", "-iidxcamhookratio", "169"])
+        self.assertIn("iidxtdjcamhook", parsed)
+        self.assertEqual(parsed["iidxtdjcamhooktop"], "vid_046d")
+        self.assertEqual(parsed["iidxtdjcamhookratio"], "169")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            on = game.GameInfo("LDJ", "D", "LDJ", root / "m", {"iidxtdjcamhook": ""}, "")
+            off = game.GameInfo("LDJ", "D", "LDJ", root / "m", {}, "")
+            cfg = game.GameInfo("LDJ", "D", "LDJ", root / "m", {"iidxtdjcamhook": "", "cfg": ""}, "")
+            other = game.GameInfo("KFC", "G", "KFC", root / "m", {"iidxtdjcamhook": ""}, "")
+
+            args_on = cli.build_spice_args([], on, {}, inject_camera_hook=True)
+            self.assertIn("SpiceCamera.dll", args_on)
+            self.assertNotIn("SpiceCamera.dll", cli.build_spice_args([], off, {}, inject_camera_hook=True))
+            self.assertNotIn("SpiceCamera.dll", cli.build_spice_args(["-cfg"], cfg, {}, inject_camera_hook=True))
+            self.assertNotIn("SpiceCamera.dll", cli.build_spice_args([], other, {}, inject_camera_hook=True))
+            self.assertNotIn("SpiceCamera.dll", cli.build_spice_args([], on, {}, inject_camera_hook=False))
+
+            with mock.patch.dict(os.environ, {"SPICE_CAMERA_SHM": "stale"}):
+                env_on = cli.build_environment(
+                    {}, root / "pfx", root / "logs", root / "rt", on,
+                    linked_dlls=[], load_recorder_dll=False,
+                    synced_refresh=False, refresh_hz=120, host_rotated=False,
+                    camera_shm_path="Z:/run/cam-frames",
+                )
+                self.assertEqual(env_on["SPICE_CAMERA_SHM"], "Z:/run/cam-frames")
+                env_off = cli.build_environment(
+                    {}, root / "pfx", root / "logs", root / "rt", off,
+                    linked_dlls=[], load_recorder_dll=False,
+                    synced_refresh=False, refresh_hz=120, host_rotated=False,
+                    camera_shm_path=None,
+                )
+                self.assertNotIn("SPICE_CAMERA_SHM", env_off)
+
+    def test_camera_daemon_lifecycle(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp}):
+            root = Path(tmp)
+            daemon = root / "bin/spice2tux-camera"
+            daemon.parent.mkdir()
+            with (mock.patch.object(config, "bundled_runtime_dir", return_value=root / "none"),
+                  mock.patch.object(config, "install_root", return_value=root / "none")):
+                self.assertIsNone(camera.find_camera_daemon(root))
+                daemon.write_text("#!/bin/sh\necho ready\nexec sleep 60\n")
+                self.assertIsNone(camera.find_camera_daemon(root))
+                daemon.chmod(0o755)
+                self.assertEqual(camera.find_camera_daemon(root), daemon)
+            with camera.run_camera_daemon(daemon, None) as path:
+                self.assertTrue(path.startswith("Z:/"))
+                self.assertTrue(Path(path[2:]).is_file())
+            self.assertFalse(Path(path[2:]).parent.exists())
+            daemon.write_text("#!/bin/sh\nexit 1\n")
+            with self.assertRaisesRegex(RuntimeError, "didn't start"), camera.run_camera_daemon(daemon, None):
+                pass
+            self.assertEqual(list(root.glob("spice2x-camera-*")), [])
 
 
 if __name__ == "__main__":

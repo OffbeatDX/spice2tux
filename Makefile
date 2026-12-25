@@ -11,7 +11,7 @@ PW_LIBS := $(shell pkg-config --libs libpipewire-0.3 2>/dev/null)
 OUT := out
 PCSC_FILTER := $(OUT)/libspice2tux-pcsc-filter.so
 
-.PHONY: all pipewire pcsc-filter asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll subscreen-touch-dll wma-dll play-video-dll encoder plugins install test clean
+.PHONY: all pipewire pcsc-filter asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll subscreen-touch-dll camera-dll camera-daemon wma-dll play-video-dll encoder plugins install test clean
 
 all: pipewire pcsc-filter
 
@@ -69,6 +69,16 @@ $(OUT)/plugins/SpiceTouch.dll: plugins/subscreen_touch/subscreen_touch.cpp
 	$(MINGW_CXX) -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s \
 		plugins/subscreen_touch/subscreen_touch.cpp -o $@ -luser32
 
+camera-dll: $(OUT)/plugins/SpiceCamera.dll
+
+$(OUT)/plugins/SpiceCamera.dll: plugins/camera/camera.cpp plugins/camera/inline_hook.h camera/protocol.h
+	mkdir -p $(OUT)/plugins
+	$(MINGW_CXX) -std=c++20 -D_WIN32_WINNT=0x0602 -O2 -Wall -Wextra -Werror -shared -static -s \
+		-Icamera -Iplugins/camera plugins/camera/camera.cpp -o $@ -lole32 -luuid -lmfuuid -lws2_32
+
+camera-daemon:
+	bash camera/build.sh
+
 wma-dll:
 	bash plugins/wma_keysounds/build.sh
 
@@ -78,7 +88,7 @@ play-video-dll:
 encoder:
 	bash encoder/build.sh
 
-plugins: asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll subscreen-touch-dll wma-dll play-video-dll encoder
+plugins: asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll subscreen-touch-dll camera-dll camera-daemon wma-dll play-video-dll encoder
 
 install:
 	bash install.sh
@@ -88,6 +98,8 @@ test: pcsc-filter | $(OUT)
 	$(OUT)/test_pcm
 	$(CXX) $(CXXFLAGS) -Iaudio tests/test_pcm_clock.cpp -o $(OUT)/test_pcm_clock
 	$(OUT)/test_pcm_clock
+	$(CXX) $(CXXFLAGS) -Iplugins/camera tests/test_inline_hook.cpp -o $(OUT)/test_inline_hook
+	$(OUT)/test_inline_hook
 	$(CC) $(CFLAGS) -shared -fPIC -Wl,-soname,libpcsclite.so.1 pcsc/mock_pcsc.c -o $(OUT)/mock_pcsc.so
 	$(CC) $(CFLAGS) pcsc/test_pcsc_filter.c -o $(OUT)/test_pcsc_filter -ldl
 	LD_PRELOAD=$(PCSC_FILTER) $(OUT)/test_pcsc_filter $(OUT)/mock_pcsc.so

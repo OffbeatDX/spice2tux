@@ -15,10 +15,11 @@ from . import config, lights, shortcuts
 PROGRAM_FILES = (
     "bin/spice2tux", "launcher/spice2tux", "assets/spice2tux.svg", "VERSION",
     "runtime/alsa.conf", "runtime/bin/spice2tux-pipewire", "runtime/bin/spice2tux-encoder",
+    "runtime/bin/spice2tux-camera",
     "runtime/lib/libspice2tux-pcsc-filter.so",
     *(f"runtime/plugins/{name}" for name in (
         "SpicePipeWireASIO.dll", "dsdmo.dll", "d3d10warp.dll", "SpiceWMA.dll", "SpiceXIF.dll", "SpiceREC.dll",
-        "SpiceTouch.dll",
+        "SpiceTouch.dll", "SpiceCamera.dll",
         "record/nvEncodeAPI64.dll")),
 )
 PROGRAM_FOLDERS = ("runtime/plugins/record", "runtime/plugins", "runtime/bin", "runtime/lib", "runtime/dxvk",

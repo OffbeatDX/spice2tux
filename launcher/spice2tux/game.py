@@ -240,6 +240,11 @@ ALIASES = {
     "sp2x-lowlatencysharedaudio": "lowlatencysharedaudio",
     "sp2x-asiobuffersize": "asiobuffersize",
     "dxmainadapter": "monitor",
+    "iidxcamhook": "iidxtdjcamhook",
+    "iidxcamhookratio": "iidxtdjcamhookratio",
+    "iidxcamhookoffset": "iidxtdjcamhookoffset",
+    "iidxcamhooktop": "iidxtdjcamhooktop",
+    "iidxcamhookfront": "iidxtdjcamhookfront",
 }
 
 # Options that take a following value argument (so negative values like
@@ -251,6 +256,7 @@ VALUE_OPTIONS = {
     "popnwsubsize", "popnwsubpos", "audiobackend", "asiodriverid",
     "asioconvert", "asiobuffersize", "asiodownmix", "exclusivebuffer",
     "downmix", "resample", "iidxasio", "sdvxasio", "iidxsounddevice",
+    "iidxtdjcamhookratio", "iidxtdjcamhookoffset", "iidxtdjcamhooktop", "iidxtdjcamhookfront",
     "winedmo", "runas", "graphics-force-refresh", "graphics-force-refresh-sub",
 }
 
