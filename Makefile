@@ -9,6 +9,7 @@ PW_CFLAGS := $(shell pkg-config --cflags libpipewire-0.3 2>/dev/null)
 PW_LIBS := $(shell pkg-config --libs libpipewire-0.3 2>/dev/null)
 
 OUT := out
+PLUGIN_CACHE := $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/spice2tux-plugins
 PCSC_FILTER := $(OUT)/libspice2tux-pcsc-filter.so
 
 .PHONY: all pipewire pcsc-filter asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll subscreen-touch-dll wma-dll play-video-dll encoder plugins install test clean
@@ -74,6 +75,16 @@ wma-dll:
 
 play-video-dll:
 	bash plugins/play_video/build.sh
+
+# Optional Wine test of the GPU recording queue, with a pretend graphics card and encoder.
+.PHONY: test-gpu-video
+test-gpu-video: play-video-dll
+	mkdir -p $(OUT)/test-gpu-video
+	$(MINGW_CXX:g++=gcc) -std=c11 -O2 -Wall -Wextra -Werror -c tests/fake_d3d9.c -o $(OUT)/test-gpu-video/fake_d3d9.o
+	$(MINGW_CXX) $(CXXFLAGS) -static $(addprefix -I,$(wildcard $(PLUGIN_CACHE)/x264-* $(PLUGIN_CACHE)/ffmpeg-rec-*)) \
+		tests/test_gpu_video.cpp plugins/play_video/gpu_video.cpp $(OUT)/test-gpu-video/fake_d3d9.o \
+		-o $(OUT)/test-gpu-video/test_gpu_video.exe -lws2_32 -luuid
+	wine $(OUT)/test-gpu-video/test_gpu_video.exe
 
 encoder:
 	bash encoder/build.sh

@@ -28,6 +28,8 @@ namespace play_video {
     // Reads back D3D9 ARGB surfaces.
     class SurfaceReader {
         IDirect3DSurface9 *staging = nullptr;
+        IDirect3DQuery9 *copied = nullptr;
+        bool tracked = false;
 
     public:
         SurfaceReader() = default;
@@ -35,14 +37,19 @@ namespace play_video {
         SurfaceReader &operator=(const SurfaceReader &) = delete;
 
         ~SurfaceReader() {
+            if (copied) {
+                copied->Release();
+            }
             if (staging) {
                 staging->Release();
             }
         }
 
-        // Calls use(const uint8_t *bgra, int stride), and returns what it returns.
-        template<typename Use>
-        bool read(IDirect3DDevice9 *device, IDirect3DSurface9 *source, unsigned width, unsigned height, Use use) {
+        // Snapshot the source before the game reuses it. DXVK queues the transfer here
+        // and waits for it only when the staging surface is locked. Track it to use wait().
+        bool capture(IDirect3DDevice9 *device, IDirect3DSurface9 *source, unsigned width, unsigned height,
+                bool track = false) {
+            tracked = false;
             D3DSURFACE_DESC d {};
             if (!device || !source || FAILED(source->GetDesc(&d)) || d.Width != width || d.Height != height ||
                     (d.Format != D3DFMT_A8R8G8B8 && d.Format != D3DFMT_X8R8G8B8)) {
@@ -55,8 +62,25 @@ namespace play_video {
             if (FAILED(device->GetRenderTargetData(source, staging))) {
                 return false;
             }
+            tracked = track && (copied || SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_EVENT, &copied))) &&
+                      SUCCEEDED(copied->Issue(D3DISSUE_END));
+            return true;
+        }
+
+        // Call this before consume() on another thread. LockRect also waits for the transfer, but DXVK
+        // holds the device lock meanwhile, which stops the game at its next Direct3D call.
+        void wait() {
+            // Give up after a second or two, and let LockRect report what's wrong.
+            for (int i = 0; tracked && i < 1000 && copied->GetData(nullptr, 0, D3DGETDATA_FLUSH) == S_FALSE; ++i) {
+                Sleep(1);
+            }
+            tracked = false;
+        }
+
+        template<typename Use>
+        bool consume(Use use) {
             D3DLOCKED_RECT map {};
-            if (FAILED(staging->LockRect(&map, nullptr, D3DLOCK_READONLY))) {
+            if (!staging || FAILED(staging->LockRect(&map, nullptr, D3DLOCK_READONLY))) {
                 return false;
             }
             const bool ok = use(static_cast<const uint8_t *>(map.pBits), static_cast<int>(map.Pitch));
@@ -154,7 +178,7 @@ namespace play_video {
         }
 
         bool read(IDirect3DDevice9 *device, IDirect3DSurface9 *source) {
-            return reader.read(device, source, width, height,
+            return reader.capture(device, source, width, height) && reader.consume(
                     [this](const uint8_t *bgra, int stride) { return convert(bgra, stride); });
         }
 
