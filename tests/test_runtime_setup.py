@@ -145,7 +145,7 @@ class NvidiaDllTests(RuntimeTest):
             self.assertEqual((self.sys32 / "nvcuda.dll").resolve(), (self.runtime / "stubs64/nvcuda.dll").resolve())
             self.assertFalse((self.sys32 / "nvcuvid.dll").exists())
 
-    def test_play_links_the_recorder_unless_it_is_off(self):
+    def test_play_keeps_aac_with_video_disabled(self):
         write(self.game / "spice64.exe", pe())
         write(self.game / "prop/ea3-config.xml", b"<ea3><soft><model>LDJ</model></soft></ea3>")
         write(self.game / "modules/bm2dx.dll", pe_importing("nvEncodeAPI64.dll"))
@@ -181,7 +181,14 @@ class NvidiaDllTests(RuntimeTest):
                     self.assertEqual((self.sys32 / f"{name}.wine-orig").read_bytes(), b"Wine builtin DLL")
                     # Our own links are replaced even if Wine doesn't turn the DLL off.
                     registry.unlink()
+                    cli.recorder.find_encoder.reset_mock()
                     launch("-iidxnorec")
+                    self.assertEqual(link.resolve(), record.resolve())
+                    env = popen.call_args.kwargs["env"]
+                    self.assertEqual(env["SPICE_IIDX_RECORD"], "aac")
+                    self.assertNotIn("SPICE_RECORD_FRAMES", env)
+                    cli.recorder.find_encoder.assert_not_called()
+                    launch("-cfg")
                     self.assertEqual(link.resolve(), stub.resolve())
                     launch()
                     self.assertEqual(link.resolve(), record.resolve())

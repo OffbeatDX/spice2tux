@@ -717,9 +717,9 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             Path(*parts) if "record" in parts else None))
         with plugin:
             self.assertTrue(self.nvidia_check(["nvEncodeAPI64.dll"], {})[0])
-            # The launch turns the recorder off for -iidxnorec, so the game needs the stub again.
+            # The same DLL supplies AAC even with video disabled.
             with mock.patch.object(self, "info", self.info._replace(options={"iidxnorec": None})):
-                self.assertFalse(self.nvidia_check(["nvEncodeAPI64.dll"], {})[0])
+                self.assertTrue(self.nvidia_check(["nvEncodeAPI64.dll"], {})[0])
         self.assertFalse(self.nvidia_check(["nvEncodeAPI64.dll"], {})[0])
 
     def test_old_wine_and_local_dxvk_conflict_have_no_install_action(self):
