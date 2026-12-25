@@ -24,9 +24,9 @@ Launch options:
                           (default: $WINEPREFIX or per-game prefix)
   --controller-mode MODE  Set WineBus `Map Controllers` (`raw` or `mapped`) in prefix
   --audio MODE            `auto` (PipeWire ASIO if built, else WASAPI), `pipewire`, `wineasio`, or `wasapi`
-  --audio-preset PRESET   Set default PipeWire and ASIO buffers (`low`, `balanced`, or `safe`)
+  --audio-preset PRESET   Set default PipeWire and ASIO buffers (`ultra-low`, `low`, `balanced`, or `safe`)
   --pw-quantum N          PipeWire quantum request (16, 32, 64, 128, 256, 512, 1024)
-  --asio-buffer N         ASIO callback block size (32, 64, 128, 256, 512, 1024)
+  --asio-buffer N         ASIO callback block size (16, 32, 64, 128, 256, 512, 1024)
   --panel OUTPUT          XRandR output name for secondary touch panel
   --main-refresh RATE     Main screen rate the game expects: `auto`, `60`, or `120`
                           (default: `auto`; choose 60 if you use a 60 Hz patch)
@@ -106,7 +106,7 @@ def parse_cli(argv: list[str]) -> tuple[dict, list[str]]:
             if key == "audio" and val not in ("auto", "pipewire", "wineasio", "wasapi"):
                 raise ValueError("--audio expects auto, pipewire, wineasio, or wasapi")
             if key == "audio-preset" and val not in config.AUDIO_PRESETS:
-                raise ValueError("--audio-preset expects low, balanced, or safe")
+                raise ValueError("--audio-preset expects ultra-low, low, balanced, or safe")
             if key == "gpu-profile" and val not in ("auto", "standard", "peak"):
                 raise ValueError("--gpu-profile expects auto, standard, or peak")
             if key == "main-refresh" and val not in config.MAIN_REFRESH:

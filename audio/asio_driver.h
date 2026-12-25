@@ -221,8 +221,8 @@ namespace spice_pw_asio {
             if (!r) {
                 return nullptr;
             }
-            if (pcm_load(&r->magic) != PCM_MAGIC || r->reserve != PCM_DEFAULT_RESERVE ||
-                    !pcm_block_valid(r->block) || !pcm_rate_valid(r->rate)) {
+            if (pcm_load(&r->magic) != PCM_MAGIC || !pcm_block_valid(r->block) ||
+                    r->reserve != pcm_reserve(r->block) || !pcm_rate_valid(r->rate)) {
                 UnmapViewOfFile(r);
                 return nullptr;
             }

@@ -399,7 +399,8 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
         </label>
         <label>Audio buffer
           <select name="audio_preset">
-            <option value="" id="audio-default">Default</option><option value="low">Low latency (32 frames)</option>
+            <option value="" id="audio-default">Default</option>
+            <option value="ultra-low">Ultra low latency (16 frames)</option><option value="low">Low latency (32 frames)</option>
             <option value="balanced">Balanced (64 frames)</option><option value="safe">Safe (128 frames)</option>
           </select>
           <small>Lower it for less delay. Raise it if you hear crackling.</small>
