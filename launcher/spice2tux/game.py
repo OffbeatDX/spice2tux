@@ -245,7 +245,7 @@ ALIASES = {
 # Options that take a following value argument (so negative values like
 # `-windowpos -1920,0` are not misread as separate flags).
 VALUE_OPTIONS = {
-    "e", "exec", "modules", "cfgpath", "url", "p", "monitor",
+    "e", "exec", "modules", "cfgpath", "url", "p", "monitor", "forceres", "forceressub",
     "windowsize", "windowpos", "windowborder", "autoorientation",
     "iidxwsubsize", "iidxwsubpos", "sdvxwsubsize", "sdvxwsubpos",
     "popnwsubsize", "popnwsubpos", "audiobackend", "asiodriverid",

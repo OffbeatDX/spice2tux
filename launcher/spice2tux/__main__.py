@@ -191,6 +191,23 @@ def main_refresh(opts: dict, info: game.GameInfo) -> int | None:
     return info.refresh_hz if choice == "auto" else int(choice)
 
 
+def tdj_fullscreen_resolution(info: game.GameInfo, monitors: dict[str, display.Monitor]) -> str | None:
+    """Match the fullscreen back buffer to the desktop Wine sees, including Xwayland scaling."""
+    if (info.profile != "LDJ" or not info.is_tdj or not monitors
+            or not info.options.keys().isdisjoint({"w", "cfg", "mainmonitor", "changeres", "forceresswap",
+                                                   "autoorientation"})
+            or info.options.get("monitor", "0") != "0"):
+        return None
+    main = next(iter(monitors.values()))
+    # Keep TDJ's aspect ratio and avoid shrinking the 1080p playfield.
+    if main.height < 1080 or main.width * 9 != main.height * 16:
+        return None
+    resolution = f"{main.width},{main.height}"
+    if info.options.get("forceres", resolution) != resolution:
+        return None
+    return resolution
+
+
 def sub_refresh(opts: dict, info: game.GameInfo,
                 monitors: dict[str, display.Monitor]) -> tuple[str, int] | None:
     """The subscreen's monitor and the rate chosen for it, if it should change."""
@@ -236,6 +253,7 @@ def build_spice_args(
     monitors: dict[str, display.Monitor],
     *,
     panel: str | None = None,
+    fullscreen_resolution: str | None = None,
     asio_driver: str | None = None,
     use_wasapi_shared: bool = False,
     guest_fallback: bool = False,
@@ -299,6 +317,8 @@ def build_spice_args(
         elif use_wasapi_shared:
             add("wasapishared")
 
+        if not windowed and fullscreen_resolution:
+            add("forceres", fullscreen_resolution)
         if not windowed and info.model == "KFC" and monitors and given.isdisjoint(("forceresswap", "autoorientation")):
             mon = next(iter(monitors.values()))
             if mon.width > mon.height:  # The game stops if the screen has no portrait mode.
@@ -1375,12 +1395,14 @@ def run(opts: dict, spice_args: list[str]) -> int:
             and config.runtime_file(runtime, "plugins", "SpiceWMA.dll") is not None
         )
 
+        # At desktop size TDJ can sync the main display and present the touchscreen independently.
+        fullscreen_resolution = tdj_fullscreen_resolution(info, monitors) if synced_refresh else None
         env = build_environment(
             opts, prefix, log_dir, runtime, info,
             linked_dlls=linked,
             load_recorder_dll=load_recorder_dll,
             # Vsync runs slow while Wine scales a full screen game (58 FPS instead of 60 or 120).
-            synced_refresh=synced_refresh and windowed,
+            synced_refresh=synced_refresh and (windowed or fullscreen_resolution is not None),
             refresh_hz=refresh_hz,
             host_rotated=host_rotated,
             asio_ring_path=asio_ring_path,
@@ -1389,6 +1411,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
         final_args = build_spice_args(
             spice_args, info, monitors,
             panel=opts.get("panel"),
+            fullscreen_resolution=fullscreen_resolution,
             asio_driver=asio_driver,
             use_wasapi_shared=use_wasapi_shared,
             guest_fallback=bool(opts.get("guest")),

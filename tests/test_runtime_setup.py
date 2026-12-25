@@ -969,6 +969,47 @@ class DirectxInstallTests(RuntimeTest):
 
 
 class CliTests(RuntimeTest):
+    def test_tdj_fullscreen_syncs_only_at_desktop_resolution_and_refresh(self):
+        write(self.game / "spice64.exe", pe())
+        write(self.game / "prop/ea3-config.xml", b"<ea3><soft><model>LDJ</model></soft></ea3>")
+        write(self.game / "modules/bm2dx.dll", pe_importing("d3d9.dll"))
+        write(self.game / "modules/libaio.dll", pe())
+        opts = {"game": str(self.game), "runtime": str(self.runtime), "keep-refresh": True}
+        monitors = {"DP": cli.display.Monitor(3456, 1944, 0, 0, 119.95),
+                    "HDMI": cli.display.Monitor(1920, 1080, 786, 1944, 59.96)}
+        with (
+            mock.patch.dict(os.environ, {"HOME": str(self.home), "WINEPREFIX": str(self.home / "prefix")}, clear=True),
+            mock.patch.object(setup, "select_wine", return_value=("wine", "system PATH")),
+            mock.patch.object(cli, "prepare_prefix"),
+            mock.patch.object(cli, "emulate_display_modes"),
+            mock.patch.object(cli.display, "list_monitors", return_value=monitors),
+            mock.patch.object(cli.audio, "find_pipewire_daemon", return_value=None),
+            mock.patch.object(directx, "prepare", return_value={}),
+            mock.patch("shutil.which", return_value="/usr/bin/wine"),
+            mock.patch.object(sp, "Popen") as popen,
+        ):
+            popen.return_value.wait.return_value = 0
+
+            def launch(*args):
+                self.assertEqual(cli.run(opts, ["-iidxtdj", *args]), 0)
+                return popen.call_args.args[0], popen.call_args.kwargs["env"]["DXVK_CONFIG"]
+
+            args, dxvk = launch("-iidxnorec")
+            self.assertNotIn("-w", args)
+            self.assertEqual(args[args.index("-forceres") + 1], "3456,1944")
+            self.assertNotIn("-forceressub", args)
+            self.assertEqual(dxvk, "d3d9.maxFrameLatency = 1")
+            args, dxvk = launch("-forceres", "1920,1080")
+            self.assertEqual(args.count("-forceres"), 1)
+            self.assertIn("d3d9.presentInterval = 0", dxvk)
+            args, dxvk = launch("-w")
+            self.assertNotIn("-forceres", args)
+            self.assertEqual(dxvk, "d3d9.maxFrameLatency = 1")
+            monitors["DP"] = monitors["DP"]._replace(refresh_hz=165)
+            args, dxvk = launch()
+            self.assertNotIn("-forceres", args)
+            self.assertIn("d3d9.maxFrameRate = 120", dxvk)
+
     def test_spice2x_and_stubs_flags_separately_and_together(self):
         write(self.game / "bm2dx.dll", pe(0x014C))
         stubs = {name: self.runtime / "stubs64" / name for name in setup.NVIDIA_STUB_DLLS}
