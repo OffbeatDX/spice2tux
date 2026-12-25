@@ -110,15 +110,25 @@ static void test_flush_and_underrun(void) {
     assert(pcm_queued(&ring) == 0);
 }
 
+static void test_reserve(void) {
+    assert(pcm_reserve(16) == 64 && pcm_reserve(32) == 128 && pcm_reserve(1024) == 128);
+    memset(&ring, 0, sizeof(ring));
+    ring.block = 16;
+    ring.reserve = pcm_reserve(ring.block);
+    assert(pcm_target(&ring, 16) == 64);
+    assert(pcm_target(&ring, 128) == 144);
+}
+
 int main(void) {
     assert(pcm_quantum_valid(16) && pcm_quantum_valid(32) && pcm_quantum_valid(1024));
     assert(!pcm_quantum_valid(0) && !pcm_quantum_valid(24) && !pcm_quantum_valid(2048));
-    assert(pcm_block_valid(32) && pcm_block_valid(64) && pcm_block_valid(1024));
-    assert(!pcm_block_valid(16) && !pcm_block_valid(48));
+    assert(pcm_block_valid(16) && pcm_block_valid(32) && pcm_block_valid(64) && pcm_block_valid(1024));
+    assert(!pcm_block_valid(8) && !pcm_block_valid(48));
     assert(pcm_rate_valid(44100) && pcm_rate_valid(48000) && !pcm_rate_valid(96000));
 
     test_basic_push_pull();
     test_wraparound();
     test_flush_and_underrun();
+    test_reserve();
     return 0;
 }

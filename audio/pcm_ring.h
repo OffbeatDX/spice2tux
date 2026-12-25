@@ -12,7 +12,8 @@
 #define PCM_CAPACITY 4096u
 #define PCM_DEFAULT_BLOCK 64u
 #define PCM_DEFAULT_RESERVE 128u
-#define PCM_MIN_BLOCK 32u
+#define PCM_ULTRA_LOW_RESERVE 64u
+#define PCM_MIN_BLOCK 16u
 #define PCM_MAX_BLOCK 1024u
 #define PCM_DEFAULT_RATE 44100u
 #define PCM_MAGIC 0x53505702u
@@ -29,7 +30,12 @@ static inline bool pcm_block_valid(uint32_t n) {
 }
 
 static inline bool pcm_quantum_valid(uint32_t n) {
-    return n == 16u || pcm_block_valid(n);
+    return pcm_block_valid(n);
+}
+
+// Minimum queue depth. It outweighs small blocks, so 16-frame blocks get a shorter one to cut the delay.
+static inline uint32_t pcm_reserve(uint32_t block) {
+    return block < 32u ? PCM_ULTRA_LOW_RESERVE : PCM_DEFAULT_RESERVE;
 }
 
 static inline bool pcm_rate_valid(uint32_t rate) {

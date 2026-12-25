@@ -90,7 +90,7 @@ class ConfigTests(GameTestCase):
 
     def test_preset_defaults_and_cli_precedence(self):
         saved = config.GameConfig(audio_preset="safe")
-        for preset, frames in (("low", "32"), ("balanced", "64"), ("safe", "128")):
+        for preset, frames in (("ultra-low", "16"), ("low", "32"), ("balanced", "64"), ("safe", "128")):
             with self.subTest(preset=preset):
                 prefs = config.buffer_prefs(self.state, "KFC", {"audio-preset": preset}, saved)
                 self.assertEqual(prefs["pw-quantum"].requested, frames)

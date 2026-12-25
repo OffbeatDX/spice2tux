@@ -152,8 +152,8 @@ SETTINGS = {
     "controller-mode": Setting("Use mapped for Xbox and PlayStation controllers", ("raw", "mapped")),
     "audio": Setting("How the game plays sound", config._CHOICES["audio"]),
     "audio-preset": Setting("Lower for less delay, higher if you hear crackling", tuple(config.AUDIO_PRESETS)),
-    "pw-quantum": Setting("PipeWire buffer in frames", config.PW_SIZES),
-    "asio-buffer": Setting("ASIO buffer in frames", config.ASIO_SIZES),
+    "pw-quantum": Setting("PipeWire buffer in frames", config.BUFFER_SIZES),
+    "asio-buffer": Setting("ASIO buffer in frames", config.BUFFER_SIZES),
     "panel": Setting("Monitor for the touch panel, such as DP-2"),
     "main-refresh": Setting("Use 60 with a 60 Hz patch", config.MAIN_REFRESH),
     "sub-refresh": Setting("Second monitor's rate while you play", config.SUB_REFRESH),
@@ -466,8 +466,9 @@ def _ask_settings(folder: Path) -> None:
             ("default", "Arcade controller, or keyboard"), ("mapped", "Xbox or PlayStation controller")],
             "mapped" if saved.controller_mode == "mapped" else "default"),
         "audio-preset": pick("Audio buffer? Lower has less delay. Raise it if you hear crackling.", [
-            ("default", "Default for this game"), ("low", "Low, 32 frames"),
-            ("balanced", "Balanced, 64 frames"), ("safe", "Safe, 128 frames")], saved.audio_preset or "default"),
+            ("default", "Default for this game"), ("ultra-low", "Ultra low, 16 frames"),
+            ("low", "Low, 32 frames"), ("balanced", "Balanced, 64 frames"),
+            ("safe", "Safe, 128 frames")], saved.audio_preset or "default"),
         "main-refresh": pick("Refresh rate the game expects?", [
             ("auto", "Automatic"), ("60", "60 Hz, if you use a 60 Hz patch"), ("120", "120 Hz")], saved.main_refresh),
     }

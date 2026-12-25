@@ -134,7 +134,7 @@ static void usage(void) {
         "Usage: spice2tux-pipewire --fd FD [options]\n"
         "  --fd FD              Inherited ring buffer file descriptor (>= 3)\n"
         "  --quantum N          PipeWire quantum request (16..1024 power of 2, default 32)\n"
-        "  --block N            Producer block size (32..1024 power of 2, default 64)\n"
+        "  --block N            Producer block size (16..1024 power of 2, default 64)\n"
         "  --rate HZ            Stream sample rate (44100 or 48000, default 44100)\n"
         "  --latency-rate HZ    Denominator for node.latency (default 48000)\n"
         "  --name NAME          PipeWire node name (default spice2x.audio)\n"
@@ -208,7 +208,7 @@ int main(int argc, char **argv) {
     r->rate = rate;
     r->quantum = quantum;
     r->block = block;
-    r->reserve = PCM_DEFAULT_RESERVE;
+    r->reserve = pcm_reserve(block);
 
     pw_init(NULL, NULL);
     struct playback p = {

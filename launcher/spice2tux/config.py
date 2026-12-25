@@ -8,11 +8,10 @@ import tempfile
 
 from .game import default_name
 
-ASIO_SIZES = ("32", "64", "128", "256", "512", "1024")
-PW_SIZES = ("16", *ASIO_SIZES)
+BUFFER_SIZES = ("16", "32", "64", "128", "256", "512", "1024")
 SIZES = {
-    "pw-quantum": PW_SIZES,
-    "asio-buffer": ASIO_SIZES,
+    "pw-quantum": BUFFER_SIZES,
+    "asio-buffer": BUFFER_SIZES,
 }
 ASIO_DEFAULTS = {
     "LDJ": "32",
@@ -20,6 +19,7 @@ ASIO_DEFAULTS = {
     "M39": "64",
 }
 AUDIO_PRESETS = {
+    "ultra-low": ("16", "16"),
     "low": ("32", "32"),
     "balanced": ("64", "64"),
     "safe": ("128", "128"),

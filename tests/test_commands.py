@@ -211,7 +211,7 @@ class CommandTests(unittest.TestCase):
               mock.patch.object(commands, "ask_folder", side_effect=["", "/nope", str(self.iidx)]),
               mock.patch.object(commands, "run_fix", return_value=True) as fix):
             self.invoke("setup", answers=[
-                "Cab", "", "y", "2", "4", "2",  # Name, install DXVK, change settings
+                "Cab", "", "y", "2", "5", "2",  # Name, install DXVK, change settings
                 "", "n", "y", "y"])  # spicecfg, card reader, menu entry, play
         self.assertEqual([call.args[0] for call in fix.call_args_list], ["install-dxvk"])
         saved = self.saved()
