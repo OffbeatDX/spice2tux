@@ -485,6 +485,57 @@ class LauncherTests(unittest.TestCase):
                 pass
             problem.assert_not_called()
 
+    def test_log_is_copied_until_the_game_closes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "launcher.log"
+            read, write = os.pipe()
+            with open(read, "rb") as shown, open(write, "wb", buffering=0) as out, path.open("wb", buffering=0) as log:
+                log.write(b"starting\n")
+                with cli.copy_log(path, out.fileno(), interval=0.01):
+                    self.assertEqual(shown.readline(), b"starting\n")  # Shown while the game runs.
+                    log.write(b"\xff closing")
+                out.close()
+                self.assertEqual(shown.read(), b"\xff closing")
+
+    def test_paused_output_waits_unless_the_launcher_is_stopped(self):
+        text = bytes(range(256)) * 2048  # More than a pipe holds.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "launcher.log"
+            path.write_bytes(text)
+            read, write = os.pipe()
+            with open(read, "rb") as shown, open(write, "wb", buffering=0) as out:
+                closed = threading.Event()
+
+                def play():
+                    with cli.copy_log(path, out.fileno(), interval=0.01):
+                        pass
+                    closed.set()
+
+                threading.Thread(target=play, daemon=True).start()
+                self.assertFalse(closed.wait(0.1))
+                self.assertEqual(shown.read(len(text)), text)
+                self.assertTrue(closed.wait(3))
+
+                stopped = threading.Event()
+
+                def stop():
+                    with self.assertRaises(SystemExit), cli.copy_log(path, out.fileno(), interval=0.01):
+                        raise SystemExit(143)
+                    stopped.set()
+
+                threading.Thread(target=stop, daemon=True).start()
+                self.assertTrue(stopped.wait(3))
+                shown.read(len(text))  # Let the copy finish before the pipe closes.
+
+    def test_closed_output_does_not_stop_the_game(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "launcher.log"
+            path.write_bytes(b"starting\n")
+            read, write = os.pipe()
+            os.close(read)
+            with open(write, "wb", buffering=0) as out, cli.copy_log(path, out.fileno(), interval=0.01):
+                pass
+
     def test_fullscreen_games_emulate_display_modes_once(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(cli.sp, "run") as run:
             prefix = Path(tmp)

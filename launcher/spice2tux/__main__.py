@@ -646,6 +646,34 @@ def watch_iidx_mode(log_path: Path, *, interval: float = 1, limit: float = 120):
         done.set()
 
 
+@contextlib.contextmanager
+def copy_log(log_path: Path, fd: int, *, interval: float = 0.1):
+    """Copy the log to a file descriptor as it grows. A slow or closed terminal never holds up the game."""
+    done = threading.Event()
+
+    def copy() -> None:
+        stopped = False
+        with contextlib.suppress(OSError), log_path.open("rb") as log:  # Such as a closed pipe.
+            while not stopped:
+                stopped = done.wait(interval)  # Read once more after the game closes.
+                while chunk := log.read(65536):
+                    data = memoryview(chunk)
+                    while data:
+                        data = data[os.write(fd, data):]
+
+    thread = threading.Thread(target=copy, daemon=True)
+    thread.start()
+    timeout = None
+    try:
+        yield
+    except BaseException:
+        timeout = 0.5  # Being stopped can't wait for a paused terminal.
+        raise
+    finally:
+        done.set()
+        thread.join(timeout)
+
+
 def _has_lib(name: str) -> bool:
     try:
         ctypes.CDLL(name)
@@ -1090,7 +1118,7 @@ def app_version() -> str:
     return "dev"
 
 
-def run(opts: dict, spice_args: list[str]) -> int:
+def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
     if opts.get("help"):
         from . import commands
         print(commands.help_text(), end="")
@@ -1257,7 +1285,8 @@ def run(opts: dict, spice_args: list[str]) -> int:
     state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
     log_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
 
-    with contextlib.ExitStack() as stack:
+    # The output finishes last, so a paused terminal can't delay restoring the display or keep the game locked.
+    with contextlib.ExitStack() as output, contextlib.ExitStack() as stack:
         lock_file = stack.enter_context((state_dir / "launch.lock").open("a"))
         try:
             fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1265,6 +1294,9 @@ def run(opts: dict, spice_args: list[str]) -> int:
             raise RuntimeError(f"spice2x is already running for {game_dir}") from None
 
         log = stack.enter_context((log_dir / "launcher.log").open("w"))
+        if show_log and sys.stdout:  # There's none if it was closed, as in `>&-`.
+            sys.stdout.flush()
+            output.enter_context(copy_log(log_dir / "launcher.log", sys.stdout.fileno()))
         print(f"Game folder: {game_dir} ({info.display_name})", file=log, flush=True)
         print(f"Wine prefix: {prefix}", file=log, flush=True)
 
