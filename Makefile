@@ -94,5 +94,15 @@ test: pcsc-filter | $(OUT)
 	LD_PRELOAD=$(PCSC_FILTER):$(OUT)/mock_pcsc.so $(OUT)/test_pcsc_filter $(OUT)/mock_pcsc.so
 	PYTHONPATH=launcher $(PYTHON) -B -m unittest discover -s tests -v
 
+# Optional Wine smoke test. Keep the synthetic module out of the plugin directory.
+.PHONY: test-play-video
+test-play-video: play-video-dll
+	mkdir -p $(OUT)/test-play-video
+	$(MINGW_CXX) $(CXXFLAGS) -static -Iplugins/play_video/external/nvenc tests/test_play_video.cpp \
+		-o $(OUT)/test-play-video/bm2dx.dll -lmfplat -lmf -lmfuuid -lole32 -luuid
+	cp $(OUT)/plugins/record/nvEncodeAPI64.dll $(OUT)/test-play-video/
+	WINEDLLOVERRIDES=nvencodeapi64=n wine $(OUT)/test-play-video/bm2dx.dll aac
+	WINEDLLOVERRIDES=nvencodeapi64=n wine $(OUT)/test-play-video/bm2dx.dll 1
+
 clean:
 	rm -rf $(OUT) launcher/spice2tux/__pycache__ tests/__pycache__

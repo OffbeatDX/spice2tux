@@ -29,7 +29,7 @@ class LauncherTests(unittest.TestCase):
             def environment():
                 return cli.build_environment(
                     {}, root / "pfx", root / "logs", runtime, info,
-                    linked_dlls=[], software_recorder=False, synced_refresh=False, refresh_hz=120, host_rotated=False,
+                    linked_dlls=[], load_recorder_dll=False, synced_refresh=False, refresh_hz=120, host_rotated=False,
                 )
 
             with mock.patch.object(config, "install_root", return_value=root / "src"):
@@ -497,7 +497,7 @@ class LauncherTests(unittest.TestCase):
         def dxvk(hz, synced=False, **options):
             env = cli.build_environment(
                 {}, Path("/p"), Path("/l"), Path("/r"), game.GameInfo("J44", "A", None, Path("/m"), options, ""),
-                linked_dlls=[], software_recorder=False, synced_refresh=synced, refresh_hz=hz, host_rotated=False)
+                linked_dlls=[], load_recorder_dll=False, synced_refresh=synced, refresh_hz=hz, host_rotated=False)
             return env.get("DXVK_CONFIG")
 
         with mock.patch.dict(os.environ):
@@ -542,13 +542,13 @@ class LauncherTests(unittest.TestCase):
             info = game.GameInfo("LDJ", "D", "LDJ", root / "m", {"iidxtdj": ""}, "")
             env_default = cli.build_environment(
                 {}, root / "pfx", root / "logs", root / "rt", info,
-                linked_dlls=["d3d9", "dsdmo"], software_recorder=False,
+                linked_dlls=["d3d9", "dsdmo"], load_recorder_dll=False,
                 synced_refresh=True, refresh_hz=120, host_rotated=False,
             )
             self.assertIn("dsdmo=n,b", env_default["WINEDLLOVERRIDES"])
             env_builtin = cli.build_environment(
                 {"wine-effects": True}, root / "pfx", root / "logs", root / "rt", info,
-                linked_dlls=["d3d9"], software_recorder=False,
+                linked_dlls=["d3d9"], load_recorder_dll=False,
                 synced_refresh=True, refresh_hz=120, host_rotated=False,
             )
             self.assertIn("dsdmo=b", env_builtin["WINEDLLOVERRIDES"])
@@ -563,7 +563,7 @@ class LauncherTests(unittest.TestCase):
             info = game.GameInfo("LDJ", "D", None, root / "m", {}, "")
             env = cli.build_environment(
                 {}, root / "pfx", root / "logs", rt, info,
-                linked_dlls=[], software_recorder=True,
+                linked_dlls=[], load_recorder_dll=True,
                 synced_refresh=False, refresh_hz=120, host_rotated=False,
             )
             self.assertIn("stubs64", env["WINEPATH"])
@@ -583,7 +583,7 @@ class LauncherTests(unittest.TestCase):
 
             def env(on, frames):
                 return cli.build_environment(
-                    {}, root / "pfx", root / "logs", root / "rt", info, linked_dlls=[], software_recorder=on,
+                    {}, root / "pfx", root / "logs", root / "rt", info, linked_dlls=[], load_recorder_dll=on,
                     synced_refresh=False, refresh_hz=120, host_rotated=False, record_frames=frames)
 
             with mock.patch.dict(os.environ, {"SPICE_RECORD_FRAMES": "stale"}):
@@ -652,7 +652,7 @@ class LauncherTests(unittest.TestCase):
                 info = game.GameInfo("LDJ", "D", "LDJ", root / "m", {"iidxtdj": ""}, "")
                 env = cli.build_environment(
                     {}, root / "pfx", root / "logs", user_rt, info,
-                    linked_dlls=["dsdmo"], software_recorder=True,
+                    linked_dlls=["dsdmo"], load_recorder_dll=True,
                     synced_refresh=False, refresh_hz=120, host_rotated=False,
                 )
                 self.assertEqual(env.get("SPICE_IIDX_RECORD"), "1")

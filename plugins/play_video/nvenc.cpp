@@ -15,7 +15,7 @@
 #include <new>
 
 namespace play_video {
-    bool install_mf_hooks(HMODULE target, bool register_now);
+    bool install_mf_hooks(HMODULE target, bool register_now, bool audio_only = false);
 }
 
 namespace {
@@ -321,7 +321,11 @@ extern "C" __declspec(dllexport) void WINAPI SpiceEnableRecorder() {
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(inst);
-        if (env_enabled()) {
+        wchar_t mode[5] {};
+        // TDJ initializes AAC at stage start even when spice2x blocks NVENC.
+        if (GetEnvironmentVariableW(L"SPICE_IIDX_RECORD", mode, 5) == 3 && !wcscmp(mode, L"aac")) {
+            play_video::install_mf_hooks(nullptr, false, true);
+        } else if (env_enabled()) {
             // Patch bm2dx.dll MF IAT entries before MFStartup/MFTEnumEx run,
             // deferring MFT registration until outside the loader lock.
             play_video::install_mf_hooks(nullptr, false);

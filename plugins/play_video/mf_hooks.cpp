@@ -5,7 +5,7 @@
 //  - MFStartup: registers the local FFmpeg AAC-LC MFT after MF initializes.
 //  - MFTEnumEx: if enumerating AAC encoders returns S_OK with 0 transforms,
 //    attempts local AAC registration and otherwise returns MF_E_NOT_FOUND so
-//    the game skips recording cleanly instead of dereferencing null.
+//    callers can detect the missing transform.
 //  - MFCreateMPEG4MediaSink: routes to our FFmpeg MP4 sink when active.
 #include <windows.h>
 #include <mfapi.h>
@@ -130,7 +130,7 @@ namespace play_video {
     // Install generic Media Foundation hooks into the target module (e.g. bm2dx.dll).
     // When register_now is false (e.g. from DllMain under loader lock), only PE
     // IAT entries are patched and AAC MFT registration is deferred to MFStartup/MFTEnumEx.
-    bool install_mf_hooks(HMODULE target, bool register_now) {
+    bool install_mf_hooks(HMODULE target, bool register_now, bool audio_only) {
         std::lock_guard<std::mutex> lock(hook_mutex);
         if (!hooks_installed) {
             if (!target) {
@@ -140,7 +140,7 @@ namespace play_video {
                 return false;
             }
             // MFCreateMPEG4MediaSink is mandatory for Play Video muxing under Wine.
-            if (!patch_iat(target, "MFCreateMPEG4MediaSink",
+            if (!audio_only && !patch_iat(target, "MFCreateMPEG4MediaSink",
                     reinterpret_cast<void *>(MFCreateMPEG4MediaSink_hook),
                     reinterpret_cast<void **>(&MFCreateMPEG4MediaSink_orig))) {
                 return false;

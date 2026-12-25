@@ -407,7 +407,7 @@ def build_environment(
     info: game.GameInfo,
     *,
     linked_dlls: list[str],
-    software_recorder: bool,
+    load_recorder_dll: bool,
     synced_refresh: bool,
     refresh_hz: int | None,
     host_rotated: bool,
@@ -430,14 +430,13 @@ def build_environment(
         overrides.insert(0, f"{name}=n,b")
 
     winepath_parts: list[str] = []
-    if software_recorder:
+    env.pop("SPICE_IIDX_RECORD", None)
+    if load_recorder_dll:
         rec_dll = config.runtime_file(runtime, "plugins", "record", "nvEncodeAPI64.dll")
         if rec_dll:
-            env["SPICE_IIDX_RECORD"] = "1"
+            env["SPICE_IIDX_RECORD"] = "aac" if "iidxnorec" in info.options else "1"
             winepath_parts.append(_wine_path(rec_dll.parent))
             overrides.insert(0, "nvencodeapi64=n,b")
-    else:
-        env.pop("SPICE_IIDX_RECORD", None)
 
     for plugins_dir in config.runtime_plugin_dirs(runtime):
         winepath_parts.append(_wine_path(plugins_dir))
@@ -467,7 +466,7 @@ def build_environment(
     else:
         env.pop("SPICE_ASIO_RING", None)
 
-    if software_recorder and record_frames:
+    if load_recorder_dll and "iidxnorec" not in info.options and record_frames:
         env["SPICE_RECORD_FRAMES"] = record_frames
     else:
         env.pop("SPICE_RECORD_FRAMES", None)
@@ -683,9 +682,9 @@ def inspect_setup(
     notes: list[str] = []
     stubs, _ = runtime_setup.find_nvidia_stubs(runtime)
     needed_stubs = runtime_setup.missing_nvidia_dlls(info, game_dir, prefix)
-    if (info.model == "LDJ" and "iidxnorec" not in info.options
+    if (info.model == "LDJ" and "cfg" not in info.options
             and config.runtime_file(runtime, "plugins", "record", "nvEncodeAPI64.dll")):
-        # The IIDX recorder supplies its own copy. It stays off with -iidxnorec.
+        # The IIDX recorder supplies its own copy. Even -iidxnorec needs its AAC transform.
         needed_stubs = [name for name in needed_stubs if name != "nvEncodeAPI64.dll"]
     missing_stubs = [name for name in needed_stubs if name not in stubs]
     detected = game.detect_game_data(game_dir)
@@ -1271,11 +1270,11 @@ def run(opts: dict, spice_args: list[str]) -> int:
             for dll_path in directx.prepare(game_dir, runtime / "directx", opts.get("dx-redist"), log, xact=True).values():
                 directx.register_xact(wine, boot_env, dll_path, log)
         # Only the TDJ DLL can record. The LDJ one doesn't load the encoder, even with a patch that forces TDJ mode.
-        software_recorder = (info.model == "LDJ" and arch == "x64"
-                             and not {"cfg", "iidxnorec"} & info.options.keys()
+        load_recorder_dll = (info.model == "LDJ" and arch == "x64"
+                             and "cfg" not in info.options
                              and "nvencodeapi64.dll" in game.imported_dlls(info.modules_dir / game.GAMES["LDJ"].dll))
-        if software_recorder and any(p.name.casefold() == "nvencodeapi64.dll" for p in game_dir.iterdir() if p.is_file()):
-            software_recorder = False
+        if load_recorder_dll and any(p.name.casefold() == "nvencodeapi64.dll" for p in game_dir.iterdir() if p.is_file()):
+            load_recorder_dll = False
         rec_dll = config.runtime_file(runtime, "plugins", "record", "nvEncodeAPI64.dll")
         # Proton-based Wine has disabled NVIDIA DLLs in system32 that hide ours on WINEPATH.
         # Their names can be lowercase, so replace the file that's there instead of adding another.
@@ -1283,7 +1282,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
         sys32 = prefix / "drive_c/windows/system32"
         existing = {p.name.casefold(): p for p in sys32.iterdir()} if sys32.is_dir() else {}
         for name in runtime_setup.missing_nvidia_dlls(info, game_dir, prefix):
-            use_recorder = name == "nvEncodeAPI64.dll" and software_recorder and rec_dll
+            use_recorder = name == "nvEncodeAPI64.dll" and load_recorder_dll and rec_dll
             source = rec_dll if use_recorder else stubs.get(name)
             entry = existing.get(name.casefold())
             if source and entry:
@@ -1360,7 +1359,8 @@ def run(opts: dict, spice_args: list[str]) -> int:
                     use_wasapi_shared = True
 
         record_frames: str | None = None
-        if software_recorder and (encoder := recorder.find_encoder(runtime)):
+        if (load_recorder_dll and rec_dll and "iidxnorec" not in info.options
+                and (encoder := recorder.find_encoder(runtime))):
             try:
                 record_frames = stack.enter_context(recorder.run_encoder(encoder, log))
             except (OSError, RuntimeError) as err:
@@ -1378,7 +1378,7 @@ def run(opts: dict, spice_args: list[str]) -> int:
         env = build_environment(
             opts, prefix, log_dir, runtime, info,
             linked_dlls=linked,
-            software_recorder=software_recorder,
+            load_recorder_dll=load_recorder_dll,
             # Vsync runs slow while Wine scales a full screen game (58 FPS instead of 60 or 120).
             synced_refresh=synced_refresh and windowed,
             refresh_hz=refresh_hz,
