@@ -1,4 +1,5 @@
 """Preflight checks and support tools without real desktop or root operations."""
+import contextlib
 import io
 import os
 from pathlib import Path
@@ -867,6 +868,40 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             self.assertIn(message, err.getvalue())
             self.assertEqual(log, state / "logs/launcher.log")
             self.assertIn(str(log), err.getvalue())
+
+    def test_log_is_shown_after_cleanup_only_when_asked(self):
+        state = self.root / "state"
+        copying = []
+
+        @contextlib.contextmanager
+        def copy_log(path, fd):
+            copying.append(fd)
+            yield
+            with (state / "launch.lock").open("a") as lock:
+                cli.fcntl.flock(lock, cli.fcntl.LOCK_EX | cli.fcntl.LOCK_NB)  # Already released.
+            self.assertIn("Launching:", path.read_text())
+            copying.append("done")
+
+        with (
+            mock.patch.object(cli.config, "game_state_dir", return_value=state),
+            mock.patch.object(cli.display, "list_monitors", return_value={}),
+            mock.patch.object(cli, "prepare_prefix"),
+            mock.patch.object(cli, "emulate_display_modes"),
+            mock.patch.object(cli, "copy_log", copy_log),
+            mock.patch("shutil.which", return_value="/usr/bin/wine"),
+            mock.patch("subprocess.Popen") as popen,
+        ):
+            popen.return_value.wait.return_value = 0
+            opts = {"game": str(self.folder), "wine": "/usr/bin/wine", "runtime": str(self.root / "runtime")}
+            with mock.patch("sys.stdout") as out:
+                out.fileno.return_value = 7
+                self.assertEqual(cli.run(opts, []), 0)
+                self.assertEqual(copying, [])
+                self.assertEqual(cli.run(opts, [], show_log=True), 0)
+                self.assertEqual(copying, [7, "done"])
+            with mock.patch("sys.stdout", None):
+                self.assertEqual(cli.run(opts, [], show_log=True), 0)
+            self.assertEqual(copying, [7, "done"])
 
     def test_entrypoint_shows_error_dialog_on_prelaunch_failure(self):
         empty = self.root / "empty"

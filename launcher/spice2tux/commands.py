@@ -588,17 +588,17 @@ def launch_args(args: list[str]) -> tuple[str | None, dict, list[str]]:
     return query, opts, forwarded + theirs
 
 
-def _launch(args: list[str], *extra: str) -> int:
+def _launch(args: list[str], *extra: str, show_log: bool = False) -> int:
     query, opts, spice_args = launch_args(args)
     folder = find_game(query)
     exe = opts.get("exe") or config.load_game_config(config.game_state_dir(folder)).exe or game.default_exe(folder)
     if not (folder / exe).is_file():
         raise RuntimeError(f"{exe} isn't in {folder}. Run: spice2tux setup {reference(folder)}")
-    return cli.run(opts | {"game": str(folder)}, [*extra, *spice_args])
+    return cli.run(opts | {"game": str(folder)}, [*extra, *spice_args], show_log=show_log)
 
 
 def play(args: list[str]) -> int:
-    return _launch(args)
+    return _launch(args, show_log=True)
 
 
 def configure(args: list[str]) -> int:
@@ -797,6 +797,7 @@ You can stop at any point and run it again later.
     "play": Command(play, "play [GAME] [options] [spice2x flags]", "Start a game", _GAME_HELP + """
 Options apply to this launch only. To keep one, use `spice2tux settings`.
 spice2x flags such as -scard or -url also go here.
+The game's log is printed while it runs. `spice2tux log` shows it again later.
 """ + cli.LAUNCH_OPTIONS),
     "configure": Command(configure, "configure [GAME] [options]", "Open spicecfg for controls, patches and options",
                          _GAME_HELP + cli.LAUNCH_OPTIONS),
@@ -875,7 +876,8 @@ def _unknown_command(name: str) -> str:
 def main(argv: list[str]) -> int:
     try:
         status = _dispatch(argv)
-        sys.stdout.flush()
+        if sys.stdout:
+            sys.stdout.flush()
         return status
     except BrokenPipeError:  # Piped into something like head, which has seen enough.
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())

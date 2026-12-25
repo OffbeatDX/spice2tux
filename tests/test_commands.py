@@ -110,7 +110,7 @@ class CommandTests(unittest.TestCase):
         self.assertIn(str(other), output)
         self.stdin.isatty.return_value = True
         self.invoke("play", "ldj", answers=["5", "2"])
-        self.run_game.assert_called_once_with({"game": str(other)}, [])
+        self.run_game.assert_called_once_with({"game": str(other)}, [], show_log=True)
 
     def test_play_and_configure_pass_options_and_spice2x_flags(self):
         self.invoke("add", str(self.iidx))
@@ -123,7 +123,7 @@ class CommandTests(unittest.TestCase):
         ):
             with self.subTest(args=args):
                 self.invoke(*args)
-                self.run_game.assert_called_with(path | opts, flags)
+                self.run_game.assert_called_with(path | opts, flags, show_log=args[0] == "play")
         (self.iidx / "spice64.exe").unlink()
         self.run_game.reset_mock()
         self.assertIn("spice2tux setup iidx-main", self.invoke("play", status=1))
