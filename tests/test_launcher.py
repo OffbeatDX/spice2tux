@@ -148,6 +148,27 @@ class LauncherTests(unittest.TestCase):
             args = cli.build_spice_args([], info("KFC", "KFC", **options), screens)
             self.assertEqual("-sdvxlandscape" in args, expected, (screens, options))
 
+    def test_tdj_fullscreen_respects_display_and_spicecfg_choices(self):
+        main = display.Monitor(2560, 1440, 0, 0, 120.0)
+        screens = {"DP": main, "HDMI": display.Monitor(1920, 1080, 2560, 0, 60.0)}
+        info = game.GameInfo("LDJ", "A", "LDJ", Path("/m"), {"iidxtdjw": ""}, "")
+        self.assertEqual(cli.tdj_fullscreen_resolution(info, screens), "2560,1440")
+        self.assertIsNone(cli.tdj_fullscreen_resolution(info, {}))
+        self.assertIsNone(cli.tdj_fullscreen_resolution(info._replace(profile=None), screens))
+        self.assertIsNone(cli.tdj_fullscreen_resolution(info._replace(options={}), screens))
+        for width, height in ((1280, 720), (3440, 1440), (1080, 1920)):
+            with self.subTest(width=width, height=height):
+                other = {"DP": main._replace(width=width, height=height)}
+                self.assertIsNone(cli.tdj_fullscreen_resolution(info, other))
+        for option in ("cfg", "w", "monitor", "mainmonitor", "autoorientation", "forceresswap", "changeres"):
+            with self.subTest(option=option):
+                target = info._replace(options=info.options | {option: "1"})
+                self.assertIsNone(cli.tdj_fullscreen_resolution(target, screens))
+        saved = info._replace(options=info.options | {"forceres": "2560,1440"})
+        resolution = cli.tdj_fullscreen_resolution(saved, screens)
+        self.assertEqual(resolution, "2560,1440")
+        self.assertNotIn("-forceres", cli.build_spice_args([], saved, screens, fullscreen_resolution=resolution))
+
     def test_touch_plugin_loads_for_a_subscreen_on_a_second_monitor(self):
         one = {"A": display.Monitor(2560, 1440, 0, 0, 120.0)}
         two = one | {"B": display.Monitor(1920, 1080, 2560, 0, 60.0)}
