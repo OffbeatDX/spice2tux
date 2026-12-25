@@ -58,7 +58,7 @@ namespace play_video {
         template<typename Use>
         bool consume(Use use) {
             D3DLOCKED_RECT map {};
-            if (FAILED(staging->LockRect(&map, nullptr, D3DLOCK_READONLY))) {
+            if (!staging || FAILED(staging->LockRect(&map, nullptr, D3DLOCK_READONLY))) {
                 return false;
             }
             const bool ok = use(static_cast<const uint8_t *>(map.pBits), static_cast<int>(map.Pitch));

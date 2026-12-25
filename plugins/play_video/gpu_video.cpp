@@ -229,15 +229,17 @@ namespace play_video {
         // hold the queue lock across D3D calls, socket I/O or the full-frame copy.
         void send_frames() {
             std::unique_lock guard(lock);
+            bool send_failed = false;
             for (;;) {
                 changed.wait(guard, [this] { return stopping || sent < pending.size(); });
                 if (stopping) {
                     return;
                 }
                 const enc_frame request = pending[sent].request;
-                if (!failed) {
+                if (!failed && !send_failed) {
                     guard.unlock();
                     if ((multithreaded && !copy_pixels(request.slot)) || !send_all(&request, sizeof(request))) {
+                        send_failed = true;
                         // Wake the receiver so it completes all outstanding events.
                         shutdown(link, SD_BOTH);
                     }
@@ -253,7 +255,7 @@ namespace play_video {
             std::unique_lock guard(lock);
             for (;;) {
                 changed.wait(guard, [this] { return stopping || sent != 0; });
-                if (pending.empty()) {
+                if (sent == 0) {
                     return;
                 }
                 const Pending item = pending.front();
