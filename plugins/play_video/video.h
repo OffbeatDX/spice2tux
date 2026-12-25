@@ -28,6 +28,8 @@ namespace play_video {
     // Reads back D3D9 ARGB surfaces.
     class SurfaceReader {
         IDirect3DSurface9 *staging = nullptr;
+        IDirect3DQuery9 *copied = nullptr;
+        bool tracked = false;
 
     public:
         SurfaceReader() = default;
@@ -35,14 +37,19 @@ namespace play_video {
         SurfaceReader &operator=(const SurfaceReader &) = delete;
 
         ~SurfaceReader() {
+            if (copied) {
+                copied->Release();
+            }
             if (staging) {
                 staging->Release();
             }
         }
 
         // Snapshot the source before the game reuses it. DXVK queues the transfer here
-        // and waits for it only when the staging surface is locked.
-        bool capture(IDirect3DDevice9 *device, IDirect3DSurface9 *source, unsigned width, unsigned height) {
+        // and waits for it only when the staging surface is locked. Track it to use wait().
+        bool capture(IDirect3DDevice9 *device, IDirect3DSurface9 *source, unsigned width, unsigned height,
+                bool track = false) {
+            tracked = false;
             D3DSURFACE_DESC d {};
             if (!device || !source || FAILED(source->GetDesc(&d)) || d.Width != width || d.Height != height ||
                     (d.Format != D3DFMT_A8R8G8B8 && d.Format != D3DFMT_X8R8G8B8)) {
@@ -52,7 +59,22 @@ namespace play_video {
                     width, height, d.Format, D3DPOOL_SYSTEMMEM, &staging, nullptr))) {
                 return false;
             }
-            return SUCCEEDED(device->GetRenderTargetData(source, staging));
+            if (FAILED(device->GetRenderTargetData(source, staging))) {
+                return false;
+            }
+            tracked = track && (copied || SUCCEEDED(device->CreateQuery(D3DQUERYTYPE_EVENT, &copied))) &&
+                      SUCCEEDED(copied->Issue(D3DISSUE_END));
+            return true;
+        }
+
+        // Call this before consume() on another thread. LockRect also waits for the transfer, but DXVK
+        // holds the device lock meanwhile, which stops the game at its next Direct3D call.
+        void wait() {
+            // Give up after a second or two, and let LockRect report what's wrong.
+            for (int i = 0; tracked && i < 1000 && copied->GetData(nullptr, 0, D3DGETDATA_FLUSH) == S_FALSE; ++i) {
+                Sleep(1);
+            }
+            tracked = false;
         }
 
         template<typename Use>

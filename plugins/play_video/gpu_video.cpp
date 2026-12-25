@@ -122,6 +122,7 @@ namespace play_video {
             uint64_t pts;
             HANDLE event;
             enc_frame request;
+            bool repeated = false; // Readback failed, so this shows the previous picture.
         };
 
         SharedFile file;
@@ -210,6 +211,7 @@ namespace play_video {
         bool copy_pixels(unsigned slot) {
             const size_t row = static_cast<size_t>(width) * 4;
             auto *pixels = static_cast<uint8_t *>(file.view) + slot * (row * height);
+            readers[slot].wait();
             return readers[slot].consume([&](const uint8_t *bgra, int stride) {
                 if (!bgra || stride < static_cast<int>(row)) {
                     return false;
@@ -225,11 +227,18 @@ namespace play_video {
             });
         }
 
+        // An empty frame makes the MP4 writer give up on the whole recording. Show the last picture again.
+        void repeat_previous(unsigned slot) {
+            const size_t bytes = static_cast<size_t>(width) * 4 * height;
+            auto *pixels = static_cast<uint8_t *>(file.view);
+            std::memcpy(pixels + slot * bytes, pixels + (slot + ENC_SLOTS - 1) % ENC_SLOTS * bytes, bytes);
+        }
+
         // Keep readback in flight while the helper encodes earlier frames. Never
         // hold the queue lock across D3D calls, socket I/O or the full-frame copy.
         void send_frames() {
             std::unique_lock guard(lock);
-            bool send_failed = false;
+            bool send_failed = false, read_failed = false;
             for (;;) {
                 changed.wait(guard, [this] { return stopping || sent < pending.size(); });
                 if (stopping) {
@@ -238,12 +247,21 @@ namespace play_video {
                 const enc_frame request = pending[sent].request;
                 if (!failed && !send_failed) {
                     guard.unlock();
-                    if ((multithreaded && !copy_pixels(request.slot)) || !send_all(&request, sizeof(request))) {
+                    const bool repeated = multithreaded && !copy_pixels(request.slot);
+                    if (repeated) {
+                        repeat_previous(request.slot);
+                        if (!read_failed) {
+                            read_failed = true;
+                            std::fprintf(stderr, "Play Video: couldn't read a frame back, so the last one is repeated\n");
+                        }
+                    }
+                    if (!send_all(&request, sizeof(request))) {
                         send_failed = true;
                         // Wake the receiver so it completes all outstanding events.
                         shutdown(link, SD_BOTH);
                     }
                     guard.lock();
+                    pending[sent].repeated = repeated;
                 }
                 ++sent;
                 changed.notify_all();
@@ -277,12 +295,12 @@ namespace play_video {
                 item.frame->pts = item.pts;
                 item.frame->idr = packet.idr != 0;
                 guard.lock();
-                if (!ok) {
+                if (!ok || item.repeated) {
                     ++failed_frames;
-                    if (!failed) {
-                        failed = true;
-                        std::fprintf(stderr, "Play Video: the GPU encoder stopped, so this recording is incomplete\n");
-                    }
+                }
+                if (!ok && !failed) {
+                    failed = true;
+                    std::fprintf(stderr, "Play Video: the GPU encoder stopped, so this recording is incomplete\n");
                 }
                 pending.pop_front();
                 --sent;
@@ -365,7 +383,7 @@ namespace play_video {
             }
         }
         const unsigned slot = s.next_slot;
-        if (!s.readers[slot].capture(device, source, s.width, s.height) ||
+        if (!s.readers[slot].capture(device, source, s.width, s.height, s.multithreaded) ||
                 (!s.multithreaded && !s.copy_pixels(slot))) {
             return false;
         }
