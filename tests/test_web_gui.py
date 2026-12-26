@@ -708,7 +708,8 @@ class ServerTests(IsolatedLibrary):
         updated = self.post_game("config", config=settings)
         settings["extra_spice_args"] = ["-scard", "-k", "Driver file.dll", "-windowpos", "-1920,0"]
         self.assertEqual(shlex.split(updated["flags"]), settings["extra_spice_args"])
-        self.assertEqual(updated["config"], settings | {"wine": "/opt/Wine runner", "wine_prefix": "", "exe": ""})
+        self.assertEqual(updated["config"], settings | {"wine": "/opt/Wine runner", "wine_prefix": "", "exe": "",
+                                                        "pre_launch": "", "post_exit": ""})
         self.assertEqual(json.loads((self.state / "config.json").read_text()), updated["config"])
         self.assertEqual(config.load_registry()[0].name, settings["name"])
         self.assertEqual(self.request("/api/state")["games"], [updated])
@@ -725,6 +726,7 @@ class ServerTests(IsolatedLibrary):
             {"controller_mode": 1}, {"gpu_profile": []}, {"main_refresh": "75"}, {"sub_refresh": "auto"}, {"guest": 1}, {"panel": "DP-\0"},
             {"extra_spice_args": ["-k", 7]}, {"extra_spice_args": "'unclosed"},
             {"extra_spice_args": ["\0"]}, {"wine": "/bin/false"}, {"exe": "../file.exe"}, {"wine_prefix": "/tmp"},
+            {"pre_launch": "/bin/true"}, {"post_exit": "/bin/true"},
         ):
             with self.subTest(invalid=invalid):
                 response = self.post_game("config", status=400, config=invalid)
@@ -751,6 +753,53 @@ class ServerTests(IsolatedLibrary):
         with mock.patch.object(sp, "Popen") as popen:
             self.post_game("launch", status=400)
             popen.assert_not_called()
+
+    def test_saved_scripts_are_kept_and_cannot_be_changed_here(self):
+        script = self.root / "script"
+        script.touch()
+        scripts = {"pre_launch": str(script), "post_exit": "/opt/after"}
+        self.post_game("add")
+        config.save_game_config(self.state, config.GameConfig(**scripts))
+        route = "/api/games/fingerprint?" + urlencode({"path": self.path})
+        before = self.request(route)
+        script.chmod(0o755)
+        self.assertNotEqual(self.request(route), before)
+        self.post_game("config", config={"fps": True})
+        self.post_game("config", config={"guest": True, **scripts})
+        for key in scripts:
+            for value in ("", "/bin/true", None):
+                self.post_game("config", status=400, config={"fps": False, key: value})
+        self.assertEqual(config.load_game_config(self.state), config.GameConfig(fps=True, guest=True, **scripts))
+
+    @unittest.skipUnless(NODE, "Node.js is needed to show the scripts")
+    def test_scripts_are_shown_as_text(self):
+        _, page = self.request("/")
+        self.assertRegex(page, r'<p id="hook-scripts" class="muted" hidden></p>')
+        show = (page[page.index("function updateAdvancedBadge()"):page.index("const wineLabel")]
+                + page[page.index("function updateSettings("):page.index("function selectGame(")])
+        result = sp.run([NODE, "--input-type=module"], input="""
+            import assert from "node:assert/strict";
+            const nodes = {}, monitors = [], hasAmdgpu = false;
+            const parseFlags = () => [], syncFlagControls = () => {};
+            const $ = id => nodes[id] ??= {querySelector: () => null};
+            const control = value => ({value, checked: false, closest: () => ({})});
+            $("settings").elements = Object.fromEntries(["audio", "wine", "gpu_profile", "sub_refresh", "guest", "fps",
+                "wine_effects", "wine_keysounds"].map(name => [name, control({audio: "auto", gpu_profile: "auto"}[name] ?? "")]));
+        """ + show + """
+            const shown = config => {
+                updateSettings({model: "KFC", config: {wine_prefix: "", pre_launch: "", post_exit: "", ...config}});
+                assert.equal($("customized").hidden, $("hook-scripts").hidden);
+                return $("hook-scripts").hidden ? "" : $("hook-scripts").textContent;
+            };
+            const change = "You can change this with spice2tux settings in a terminal.";
+            assert.equal(shown({}), "");
+            assert.equal(shown({pre_launch: "/a <b>"}), "Before this game starts, it runs /a <b>. " + change);
+            assert.equal(shown({post_exit: "/c"}), "After this game exits, it runs /c. " + change);
+            assert.equal(shown({pre_launch: "/a", post_exit: "/c"}),
+                         "Before this game starts, it runs /a. After this game exits, it runs /c. " + change);
+            assert.equal(shown({}), "");
+        """, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_wine_choice_is_limited_to_found_versions(self):
         route = "/api/wine/versions?" + urlencode({"path": self.path})

@@ -140,6 +140,31 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.saved(), config.GameConfig(main_refresh="60"))
         self.assertEqual(config.load_registry()[0].name, "beatmania IIDX")
 
+    def test_launch_scripts_are_checked_saved_and_cleared(self):
+        self.invoke("add", str(self.iidx))
+        script = self.root / "my script.sh"
+        script.touch()
+        for bad, hint in ((script, "chmod +x"), (self.root / "nope", "Can't find the post-exit script"), (self.root, "is a folder")):
+            with self.subTest(bad=bad):
+                self.assertIn(hint, self.invoke("settings", "fps=on", f"post-exit={bad}", status=1))
+                self.assertEqual(self.saved(), config.GameConfig())
+        script.chmod(0o755)
+        self.assertRegex(self.invoke("settings"), r"(?m)^  pre-launch +none ")
+        for clear in ("default", "none", ""):
+            self.invoke("settings", "pre-launch=my script.sh", "post-exit=~/my script.sh")
+            self.assertEqual(self.saved(), config.GameConfig(pre_launch=str(script), post_exit=str(script)))
+            shown = self.invoke("settings")
+            self.assertIn(f"* pre-launch        {script} ", shown)
+            self.assertIn(f"* post-exit         {script} ", shown)
+            self.invoke("settings", f"pre-launch={clear}", f"post-exit={clear}")
+            self.assertEqual(self.saved(), config.GameConfig())
+        self.invoke("play", "iidx-main", "--pre-launch", "none")
+        self.assertEqual(self.run_game.call_args.args[0]["pre-launch"], "none")
+        for topic in ("play", "settings"):
+            text = self.invoke("help", topic)
+            for var in ("SPICE2TUX_GAME_DIR", "SPICE2TUX_HOOK", "SPICE2TUX_EXIT_CODE"):
+                self.assertIn(var, text)
+
     def test_one_bad_setting_saves_nothing(self):
         self.invoke("add", str(self.iidx))
         for bad in ("audio=loud", "guest=maybe", "wine=nope", "exe=nope.exe", "flags='", "pw-quantum=7", "asio-buffer=64",

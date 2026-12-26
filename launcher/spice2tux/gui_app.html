@@ -184,7 +184,7 @@ input[type=checkbox], input[type=radio] { margin: 2px 0 0; width: 16px; height: 
 #audio-fallbacks legend { padding: 0; font-weight: 560 }
 #audio-fallbacks .checks { margin-top: 12px }
 #advanced-settings > label { margin-top: 20px }
-#own-prefix { margin-top: 20px; font-size: 12.5px; overflow-wrap: anywhere }
+#own-prefix, #hook-scripts { margin-top: 20px; font-size: 12.5px; overflow-wrap: anywhere }
 #flags { font-family: ui-monospace, monospace; font-size: 13px }
 #logs summary { display: flex; align-items: center; gap: 10px; width: 100%; color: inherit }
 #logs summary::-webkit-details-marker { display: none }
@@ -487,6 +487,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
           <small id="flags-error" class="warning" hidden>These flags aren’t saved yet. Close the open quote or remove the backslash at the end.</small>
         </label>
         <p id="own-prefix" class="muted" hidden>This game uses your own Wine prefix, <span id="wine-prefix"></span>. You can change it with --wine-prefix in a terminal.</p>
+        <p id="hook-scripts" class="muted" hidden></p>
       </details>
       <small>Changes save automatically and apply next time you launch. Controls, card readers, patches and other game options are in Configure.</small>
     </form>
@@ -908,7 +909,7 @@ function updateAdvancedBadge() {
     arg.key === "autoorientation" && !["0", "1", "2", "3"].includes(arg.rotation)
   ));
   $("customized").hidden = controls.audio.value === "auto" && !controls.wine.value && controls.gpu_profile.value === "auto" &&
-    $("own-prefix").hidden &&
+    $("own-prefix").hidden && $("hook-scripts").hidden &&
     !$("advanced-settings").querySelector("input:checked") && !hasExtraFlags;
 }
 
@@ -978,6 +979,10 @@ function updateSettings(game) {
   $("audio-fallbacks").hidden = !$("audio-fallbacks").querySelector("label:not([hidden])");
   $("wine-prefix").textContent = game.config.wine_prefix;
   $("own-prefix").hidden = !game.config.wine_prefix;
+  const {pre_launch: before, post_exit: after} = game.config;
+  $("hook-scripts").textContent = (before ? "Before this game starts, it runs " + before + ". " : "") +
+    (after ? "After this game exits, it runs " + after + ". " : "") + "You can change this with spice2tux settings in a terminal.";
+  $("hook-scripts").hidden = !before && !after;
   syncFlagControls();
   updateAdvancedBadge();
 }

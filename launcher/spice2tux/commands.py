@@ -11,7 +11,7 @@ import sys
 from typing import Callable, NamedTuple
 
 from . import __main__ as cli
-from . import config, diagnostics, display, game, lights, pcsc, runtime_setup, shortcuts, uninstall, web_gui
+from . import config, diagnostics, display, game, hooks, lights, pcsc, runtime_setup, shortcuts, uninstall, web_gui
 
 LAUNCHER_BIN = Path(__file__).resolve().parents[2] / "bin/spice2tux"
 MARKS = {"ok": "✓", "recommended": "!", "blocking": "✗"}
@@ -161,6 +161,8 @@ SETTINGS = {
     "gpu-profile": Setting("Fixed AMD GPU clocks, if the game stutters", config._CHOICES["gpu_profile"]),
     "wine": Setting("A name from `spice2tux wine`, a path, or auto"),
     "wine-prefix": Setting("Your own Wine prefix, or auto"),
+    "pre-launch": Setting("Script to run before the game starts"),
+    "post-exit": Setting("Script to run after the game exits"),
     "exe": Setting("spice2x program in the game folder"),
     "guest": Setting("Play as a guest without a server", ("on", "off")),
     "fps": Setting("Show DXVK's FPS counter", ("on", "off")),
@@ -204,6 +206,8 @@ def _parse_setting(key: str, value: str, saved: config.GameConfig, folder: Path)
         prefix = Path(value).expanduser().resolve()
         cli.check_own_prefix(prefix, folder)
         return str(prefix)
+    if key in hooks.LABELS:
+        return "" if value == "none" else str(hooks.validate_script(value, hooks.LABELS[key]))
     if key == "exe" and not (folder / value).is_file():
         raise ValueError(f"Can't find {value} in {folder}")
     if key == "panel" and (monitors := display.list_monitors()) and value not in monitors:
@@ -256,7 +260,7 @@ def show_settings(entry: config.GameEntry) -> None:
             changed = value != getattr(defaults, _field(key))
             text = (entry.name if key == "name" else shlex.join(value) if key == "flags" else
                     ("on" if value else "off") if isinstance(value, bool) else value or
-                    ("auto" if key in ("wine", "wine-prefix") else "default"))
+                    ("auto" if key in ("wine", "wine-prefix") else "none" if key in hooks.LABELS else "default"))
         choices = f" ({', '.join(setting.choices)})" if setting.choices else ""
         print(f"{'*' if changed else ' '} {key:<18}{text or 'none':<16} {setting.help}{choices}")
     print(f"\n* is a setting you've changed. To change one: spice2tux settings {reference(Path(entry.path))} fps=on")
@@ -813,6 +817,9 @@ Examples:
   spice2tux settings iidx fps=on audio-preset=low
   spice2tux settings iidx flags="-scard -ea"     Always use these spice2x flags
   spice2tux settings iidx wine=default           Undo a change
+
+pre-launch and post-exit scripts run in the game folder with SPICE2TUX_GAME_DIR,
+SPICE2TUX_GAME_NAME, SPICE2TUX_GAME_MODEL, SPICE2TUX_HOOK and (for post-exit) SPICE2TUX_EXIT_CODE.
 """),
     "check": Command(check, "check [GAME]", "Check that a game has everything it needs", _GAME_HELP),
     "install": Command(install, "install COMPONENT... [GAME]", "Download spice2x, DXVK, DirectX or NVIDIA stubs", """
