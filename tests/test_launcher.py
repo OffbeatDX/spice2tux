@@ -1,7 +1,9 @@
 """Unit tests verifying improved spice2tux launcher behavior and bug fixes."""
+import contextlib
 import io
 import os
 from pathlib import Path
+import signal
 import tempfile
 import threading
 import unittest
@@ -797,6 +799,180 @@ class LauncherTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "didn't start"), camera.run_camera_daemon(daemon, None):
                 pass
             self.assertEqual(list(root.glob("spice2x-camera-*")), [])
+
+
+class LaunchScriptTests(unittest.TestCase):
+    """Runs real scripts around a stand-in for Wine. Each step adds a line to `trace`."""
+
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        self.game = self.root / "game"
+        self.game.mkdir()
+        (self.game / "spice.exe").touch()
+        self.trace = self.root / "trace"
+        self.trace.touch()
+        self.wine = self.script("wine", "echo game >> trace\n")
+        self.pre = self.script("pre", 'echo "$SPICE2TUX_HOOK ${SPICE2TUX_EXIT_CODE-unset}" >> trace\n')
+        self.post = self.script("post", 'echo "$SPICE2TUX_HOOK [$SPICE2TUX_EXIT_CODE] ${LC_ALL-unset} ${WINEPREFIX-unset}" >> trace\n')
+        self.info = game.GameInfo("L44", "F", None, self.root, {"autoorientation": "1"}, "")
+        self.monitors = {"A": display.Monitor(1920, 1080, 0, 0, 60.0)}
+
+        @contextlib.contextmanager
+        def rotate(monitors, *_):
+            self.note(f"rotate {','.join(monitors)}")
+            try:
+                yield monitors, True
+            finally:
+                self.note("restore")
+
+        env = {"XDG_DATA_HOME": str(self.root / "data"), "PATH": os.environ["PATH"], "HOME": str(self.root)}
+        stack.enter_context(mock.patch.dict(os.environ, env, clear=True))
+        for target, name, options in (
+            (cli.runtime_setup, "select_wine", {"return_value": (str(self.wine), "test")}),
+            (cli.game, "resolve_game", {"side_effect": lambda *_, **__: self.info}),
+            (display, "list_monitors", {"side_effect": lambda: self.monitors}),
+            (display, "temporary_orientation", {"side_effect": rotate}),
+            (cli, "finish_previous_wine", {}), (cli, "share_user_folder", {}),
+            (cli, "set_controller_lights", {}), (cli, "emulate_display_modes", {}),
+        ):
+            stack.enter_context(mock.patch.object(target, name, **options))
+        self.prepare = stack.enter_context(mock.patch.object(cli, "prepare_prefix"))
+        self.dialog = stack.enter_context(mock.patch.object(cli.diagnostics, "show_error_dialog"))
+        self.stderr = stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+        self.stdout = stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+
+    def note(self, line):
+        with self.trace.open("a") as trace:
+            trace.write(line + "\n")
+
+    def script(self, name, body):
+        path = self.root / name
+        path.write_text(f"#!/bin/sh\ncd '{self.root}'\n{body}")
+        path.chmod(0o755)
+        return path
+
+    def launch(self, *args, pre=True, post=True):
+        opts, spice_args = cli.parse_cli(["--game", str(self.game), "--exe", "spice.exe", *args])
+        scripts = {"pre-launch": str(self.pre)} if pre else {}
+        scripts |= {"post-exit": str(self.post)} if post else {}
+        return cli.run(scripts | opts, spice_args)
+
+    def steps(self):
+        lines = self.trace.read_text().splitlines()
+        self.trace.write_text("")
+        return lines
+
+    def saved(self):
+        return config.load_game_config(config.game_state_dir(self.game))
+
+    def test_scripts_run_around_everything_else(self):
+        real = cli.hooks.run_script
+
+        def run_script(path, **kwargs):
+            status = real(path, **kwargs)
+            self.monitors = {"B": display.Monitor(1920, 1080, 0, 0, 60.0)}  # The script switched monitors.
+            return status
+
+        with mock.patch.object(cli.hooks, "run_script", side_effect=run_script):
+            self.assertEqual(self.launch(), 0)
+        self.assertEqual(self.steps(), ["pre-launch unset", "rotate B", "game", "restore", "post-exit [0] unset unset"])
+        log = (config.game_state_dir(self.game) / "logs/launcher.log").read_text()
+        self.assertLess(log.index("Running pre-launch script"), log.index("Launching:"))
+        self.assertLess(log.index("Launching:"), log.index("Running post-exit script"))
+        self.dialog.assert_not_called()
+
+    def test_each_script_works_alone(self):
+        self.assertEqual(self.launch(post=False), 0)
+        self.assertEqual(self.steps(), ["pre-launch unset", "rotate A", "game", "restore"])
+        self.assertEqual(self.launch(pre=False), 0)
+        self.assertEqual(self.steps(), ["rotate A", "game", "restore", "post-exit [0] unset unset"])
+
+    def test_post_exit_runs_after_a_crash(self):
+        self.script("wine", "exit 7\n")
+        self.script("post", 'echo "[$SPICE2TUX_EXIT_CODE]" >> trace; exit 2\n')
+        self.assertEqual(self.launch(), 7)
+        self.assertEqual(self.steps()[-2:], ["restore", "[7]"])
+        self.assertIn("spice2x exited with status 7", self.stderr.getvalue())
+        self.dialog.assert_called_once()  # The game's own problem matters more.
+
+    def test_post_exit_runs_when_setup_fails(self):
+        self.prepare.side_effect = RuntimeError("no prefix")
+        with self.assertRaisesRegex(RuntimeError, "no prefix"):
+            self.launch()
+        self.assertEqual(self.steps(), ["pre-launch unset", "post-exit [] unset unset"])
+        self.post.write_text("no interpreter\n")
+        with self.assertRaisesRegex(RuntimeError, "no prefix"):
+            self.launch()
+        self.assertIn("Exec format error", self.stderr.getvalue())
+
+    def test_post_exit_runs_when_the_launcher_is_stopped(self):
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.signal(signal.SIGTERM, cli._on_signal))
+        self.script("wine", "echo game >> trace\nkill -TERM $PPID\nexec sleep 30\n")
+        with self.assertRaises(SystemExit) as stopped:
+            self.launch()
+        self.assertEqual(stopped.exception.code, 143)
+        self.assertEqual(self.steps(), ["pre-launch unset", "rotate A", "game", "restore", "post-exit [-15] unset unset"])
+
+    def test_failed_pre_launch_stops_everything(self):
+        self.script("pre", "echo pre >> trace; exit 4\n")
+        with self.assertRaisesRegex(RuntimeError, r"^Pre-launch script exited with status 4\.$"):
+            self.launch()
+        self.assertEqual(self.steps(), ["pre"])
+        self.prepare.assert_not_called()
+
+    def test_both_scripts_are_checked_before_either_runs(self):
+        self.post.chmod(0o644)
+        with self.assertRaisesRegex(RuntimeError, "chmod"):
+            self.launch()
+        self.assertEqual(self.steps(), [])
+
+    def test_failed_post_exit_is_reported(self):
+        for body, status, message in (("exit 5\n", 5, "status 5"), ("kill -KILL $$\n", 137, "status -9")):
+            with self.subTest(status=status):
+                self.script("post", body)
+                self.assertEqual(self.launch(), status)
+                self.assertIn("Post-exit script exited with " + message, self.stderr.getvalue())
+                self.dialog.assert_called_once()
+                self.dialog.reset_mock()
+        self.post.write_text("no interpreter\n")
+        self.assertEqual(self.launch(), 1)
+        self.dialog.assert_called_once()
+        self.assertIn("Exec format error", self.dialog.call_args.args[1])
+        self.assertNotIn("exited with status 1", self.stderr.getvalue())
+        self.assertIn("Exec format error", self.stderr.getvalue())
+        self.assertIn("Exec format error", (config.game_state_dir(self.game) / "logs/launcher.log").read_text())
+        self.script("post", "")
+        self.assertEqual(self.launch(), 0)  # The game isn't left locked.
+
+    def test_spicecfg_never_runs_scripts(self):
+        self.info.options["cfg"] = ""
+        self.post.unlink()
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual(self.steps(), ["game"])
+
+    def test_options_save_override_and_clear(self):
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.root)
+        self.assertEqual(self.launch("--save-config", "--pre-launch", "pre", "--post-exit=./post", pre=False, post=False), 0)
+        self.assertEqual((self.saved().pre_launch, self.saved().post_exit), (str(self.pre), str(self.post)))
+        os.chdir("/")
+        self.assertEqual(self.launch(pre=False, post=False), 0)
+        self.assertEqual(self.steps()[0], "pre-launch unset")
+        self.assertEqual(self.launch("--pre-launch", "none", pre=False, post=False), 0)
+        self.assertEqual(self.steps()[0], "rotate A")
+        self.assertEqual(self.saved().pre_launch, str(self.pre))
+        with self.assertRaisesRegex(ValueError, "Can't find the pre-launch script"):
+            self.launch("--save-config", "--pre-launch", "/nope", pre=False, post=False)
+        self.assertEqual(self.saved().pre_launch, str(self.pre))
+        # Saving an unrelated option still works even if a previously saved script was removed.
+        self.pre.unlink()
+        self.assertEqual(self.launch("--save-config", "--fps", pre=False, post=False), 0)
+        self.assertTrue(self.saved().fps)
+        self.assertEqual(self.saved().pre_launch, str(self.pre))
+        self.launch("--save-config", "--pre-launch", "none", "--post-exit", "none", pre=False, post=False)
+        self.assertEqual((self.saved().pre_launch, self.saved().post_exit), ("", ""))
 
 
 if __name__ == "__main__":

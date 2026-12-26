@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from . import amdgpu, audio, camera, config, diagnostics, directx, display, game, lights, pcsc, recorder, runtime_setup, shortcuts
+from . import amdgpu, audio, camera, config, diagnostics, directx, display, game, hooks, lights, pcsc, recorder, runtime_setup, shortcuts
 
 LAUNCH_OPTIONS = """
 Launch options:
@@ -41,6 +41,12 @@ Launch options:
   --guest                 Enable spice2x's local guest server (`-ea`) even without `-url`
   --fps                   Show DXVK FPS HUD
   --no-profile            Skip automatic game-specific window/audio defaults
+  --pre-launch PATH       Script to run before the game starts, or `none` to ignore a saved one.
+                          The game doesn't start if the script fails.
+  --post-exit PATH        Script to run after the game exits, or `none` to ignore a saved one
+
+Scripts run in the game folder with SPICE2TUX_GAME_DIR, SPICE2TUX_GAME_NAME,
+SPICE2TUX_GAME_MODEL, SPICE2TUX_HOOK and (for post-exit) SPICE2TUX_EXIT_CODE.
 """
 
 # From before there were commands. Shortcuts and Steam entries use these, so they need to keep working.
@@ -75,7 +81,7 @@ VALUE_FLAGS = {
     "--game", "--exe", "--runtime", "--wine", "--wine-prefix",
     "--controller-mode", "--audio", "--audio-preset", "--pw-quantum", "--asio-buffer",
     "--panel", "--dx-redist", "--gpu-profile", "--spice2x-channel",
-    "--main-refresh", "--sub-refresh",
+    "--main-refresh", "--sub-refresh", "--pre-launch", "--post-exit",
 }
 BOOL_FLAGS = {
     "--save-config", "--list-games", "--list-wine", "--add-game",
@@ -1095,6 +1101,15 @@ def inspect_setup(
     if any(item["id"] == "controller_lights" and item["status"] != "ok" for item in checks.items):
         notes.append("Run `spice2tux fix-lights` to use your controller's lights.")
 
+    for flag, label in hooks.LABELS.items():
+        if script := opts.get(flag):
+            try:
+                script = hooks.validate_script(script, label)
+            except (OSError, RuntimeError, ValueError) as err:
+                errors.append(str(err))
+                checks.add(flag.replace("-", "_"), label, "blocking", str(err))
+            lines.append(f"{label:<17} {script}")
+
     if info.ea3_service_url:
         lines.append("EA3 service URL   configured in prop/" + ("" if gui else " (not overridden unless --guest or -url)"))
 
@@ -1207,6 +1222,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
 
     state_dir = config.game_state_dir(game_dir)
     saved = config.load_game_config(state_dir)
+    explicit_opts = set(opts)
     opts = merge_config_opts(saved, opts)
     spice_args = merge_spice_args(saved.extra_spice_args, spice_args)
     exe_name = opts.get("exe") or game.default_exe(game_dir)
@@ -1225,6 +1241,11 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
     if opts.get("save-config") and opts.get("wine-prefix"):
         check_own_prefix(prefix, game_dir)
         opts["wine-prefix"] = str(prefix)
+    for flag, label in hooks.LABELS.items():
+        if opts.get(flag) == "none":
+            opts[flag] = ""
+        if opts.get("save-config") and flag in explicit_opts and opts.get(flag):
+            opts[flag] = str(hooks.validate_script(opts[flag], label))
     default_prefix = (state_dir / "prefix").resolve()
 
     info = game.resolve_game(game_dir, prefix, spice_args, use_profiles=not opts.get("no-profile"))
@@ -1286,8 +1307,37 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         raise RuntimeError(f"Cannot find Wine executable: {wine}. See --list-wine.")
     wine = os.path.abspath(resolved_wine)
 
+    # Check both scripts first, so a wrong post-exit path can't leave the pre-launch script's changes in place.
+    scripts: dict[str, Path] = {}
+    if "cfg" not in info.options:
+        for flag, label in hooks.LABELS.items():
+            if opts.get(flag):
+                try:
+                    scripts[flag] = hooks.validate_script(opts[flag], label)
+                except ValueError as err:
+                    raise RuntimeError(str(err)) from None
+
     state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
     log_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+
+    rc = post_rc = 0
+    post_error = ""
+    game_rc: int | None = None  # Stays None if the game never ran.
+
+    def run_script(phase: str) -> int:
+        return hooks.run_script(scripts[phase], phase=phase, game_dir=game_dir, model=info.model, log=log,
+                                game_name=saved.name or game.default_name(game_dir, info.model), exit_code=game_rc)
+
+    def run_post_exit() -> None:
+        nonlocal post_rc, post_error
+        try:
+            post_rc = run_script("post-exit")
+        except (OSError, sp.SubprocessError) as err:
+            post_rc = 1
+            post_error = f"Could not run post-exit script: {err}"
+            print(post_error, file=log, flush=True)
+            if rc or sys.exc_info()[0] is not None:
+                print(post_error, file=sys.stderr, flush=True)
 
     # The output finishes last, so a paused terminal can't delay restoring the display or keep the game locked.
     with contextlib.ExitStack() as output, contextlib.ExitStack() as stack:
@@ -1303,6 +1353,14 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             output.enter_context(copy_log(log_dir / "launcher.log", sys.stdout.fileno()))
         print(f"Game folder: {game_dir} ({info.display_name})", file=log, flush=True)
         print(f"Wine prefix: {prefix}", file=log, flush=True)
+
+        if "pre-launch" in scripts:
+            if status := run_script("pre-launch"):
+                raise RuntimeError(f"Pre-launch script exited with status {status}.")
+            monitors = display.list_monitors() or monitors  # The script may have changed them.
+        if "post-exit" in scripts:
+            # Everything set up after this is undone before the script runs, even if the launch fails or is stopped.
+            stack.callback(run_post_exit)
 
         # Prepare prefix first so system32 exists for non-destructive DLL symlinking.
         boot_env = os.environ | {"LC_ALL": GAME_LOCALE}
@@ -1511,6 +1569,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
                     except sp.TimeoutExpired:
                         proc.kill()
                         proc.wait()
+                game_rc = proc.returncode
             if not attempts_left or not crashed_while_starting(rc, log_dir / "launcher.log"):
                 break
             print("spice2x crashed while starting; trying again.", file=log, flush=True)
@@ -1519,6 +1578,11 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         message = f"spice2x exited with status {rc}."
         print(f"{message} See {log_dir / 'launcher.log'}", file=sys.stderr)
         diagnostics.show_error_dialog("Spice2Tux", message, log_dir / "launcher.log")
+    elif post_rc:
+        message = post_error or f"Post-exit script exited with status {post_rc}."
+        print(f"{message} See {log_dir / 'launcher.log'}", file=sys.stderr)
+        diagnostics.show_error_dialog("Spice2Tux", message, log_dir / "launcher.log")
+        rc = post_rc
     return rc if rc >= 0 else 128 - rc
 
 

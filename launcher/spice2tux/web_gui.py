@@ -155,7 +155,8 @@ def _edit_config(saved: config.GameConfig, changes: dict) -> None:
     for key, value in changes.items():
         # Preserve CLI overrides without exposing a way to choose a host executable or folder over HTTP.
         # The launcher may only pick a Wine version that it found itself.
-        if (key not in vars(saved) or key in ("exe", "wine_prefix") and value != getattr(saved, key)
+        if (key not in vars(saved)
+                or key in ("exe", "wine_prefix", "pre_launch", "post_exit") and value != getattr(saved, key)
                 or key == "wine" and value not in ("", saved.wine) and value not in _wine_paths()):
             raise ValueError(f"You can’t change {key} in the launcher.")
         if key == "extra_spice_args":
@@ -273,7 +274,10 @@ def _fingerprint(folder: Path) -> str:
         return stat.st_mtime_ns if directory else (stat.st_mtime_ns, stat.st_size)
 
     markers = ([stamp(path, directory=True) for path in directories],
-               [stamp(path) for path in files], pcsc.default_socket().is_socket(), _hidraw_devices())
+               [stamp(path) for path in files],
+               # Unlike stamp, this also changes after chmod +x.
+               [_file_version(Path(script).expanduser()) for script in (saved.pre_launch, saved.post_exit) if script],
+               pcsc.default_socket().is_socket(), _hidraw_devices())
     return hashlib.blake2s(repr(markers).encode()).hexdigest()
 
 

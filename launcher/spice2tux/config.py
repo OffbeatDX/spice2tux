@@ -123,6 +123,8 @@ class GameConfig:
     controller_mode: str = ""
     wine: str = ""
     wine_prefix: str = ""
+    pre_launch: str = ""
+    post_exit: str = ""
     wine_effects: bool = False
     wine_keysounds: bool = False
     exe: str = ""

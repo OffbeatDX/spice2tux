@@ -382,6 +382,27 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             return check(self.folder, exe, self.root / "runtime", self.root / "state",
                          self.info, "wine", self.root / "prefix", "test", monitors or {}, opts or {}, {})
 
+    def test_launch_scripts_are_only_listed_when_set(self):
+        report, _, checks = self.check_setup({}, gui=True)
+        self.assertNotIn("script", report)
+        self.assertFalse({"pre_launch", "post_exit"} & {item["id"] for item in checks.items})
+        script = self.root / "my script"
+        script.touch()
+        opts = {"pre-launch": str(script), "post-exit": str(self.root / "nope")}
+        report, ok, checks = self.check_setup({}, gui=True, opts=opts)
+        self.assertFalse(ok)
+        self.assertIn(f"Pre-launch script {script}\n", report)
+        self.assertIn(f"Post-exit script  {self.root / 'nope'}\n", report)
+        items = {item["id"]: item for item in checks.items}
+        self.assertEqual((items["pre_launch"]["label"], items["pre_launch"]["status"]), ("Pre-launch script", "blocking"))
+        self.assertIn(f"chmod +x '{script}'", items["pre_launch"]["detail"])
+        self.assertEqual((items["post_exit"]["label"], items["post_exit"]["status"]), ("Post-exit script", "blocking"))
+        self.assertIn("Fix   Can't find the post-exit script", self.check_setup({}, opts=opts)[0])
+        script.chmod(0o755)
+        report, _, checks = self.check_setup({}, gui=True, opts={"pre-launch": str(script)})
+        self.assertIn(f"Pre-launch script {script}\n", report)
+        self.assertNotIn("pre_launch", {item["id"] for item in checks.items})
+
     def test_blocking_checks_take_priority_and_packages_are_copyable(self):
         (self.folder / "spice64.exe").unlink()
         report, ok, checks = self.check_setup({}, video=(False, ["h264parse"]), vulkan=False, gui=True)
