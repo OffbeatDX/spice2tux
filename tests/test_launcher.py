@@ -13,10 +13,11 @@ from spice2tux import __main__ as cli
 from spice2tux import audio, camera, config, directx, display, game, pcsc, recorder
 
 def setUpModule():
-    # Don't depend on what's plugged into this computer.
-    patch = mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent"))
-    patch.start()
-    unittest.addModuleCleanup(patch.stop)
+    # Don't depend on what's plugged into this computer, or keep its screen on.
+    for patch in (mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent")),
+                  mock.patch.object(cli.inhibit, "inhibit_idle", lambda *_, **__: contextlib.nullcontext())):
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
 
 
 
@@ -461,6 +462,57 @@ class LauncherTests(unittest.TestCase):
                     self.assertEqual(cli.run(args, ["-autoorientation", "1"]), 0)
                 self.assertEqual(rotation.call_args.args[1], "1")
                 self.assertNotIn("-autoorientation", popen.call_args.args[0])
+
+    def test_computer_stays_awake_only_while_a_game_runs(self):
+        for options, wait, awake in (
+            ({}, 0, True), ({}, 3, True), ({}, OSError("gone"), True), ({}, SystemExit(143), True),
+            ({"cfg": ""}, 0, False),
+        ):
+            with self.subTest(options=options, wait=wait), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "game").mkdir()
+                (root / "game/spice.exe").touch()
+                info = game.GameInfo("L44", "F", None, Path("/m"), options, "")
+                events = []
+
+                @contextlib.contextmanager
+                def inhibit_idle(reason, log=None):
+                    self.assertEqual(reason, f"Playing {info.display_name}")
+                    self.assertFalse(log.closed)
+                    events.append("awake")
+                    try:
+                        yield
+                    finally:
+                        events.append("released")
+
+                def play():
+                    events.append("game")
+                    if isinstance(wait, BaseException):
+                        raise wait
+                    return wait
+
+                with (
+                    mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(root / "data")}),
+                    mock.patch("shutil.which", return_value="/usr/bin/wine"),
+                    mock.patch.object(cli.runtime_setup, "select_wine", return_value=("wine", "test")),
+                    mock.patch.object(cli.game, "resolve_game", return_value=info),
+                    mock.patch.object(display, "list_monitors", return_value={}),
+                    mock.patch.object(cli, "prepare_prefix"),
+                    mock.patch.object(cli, "emulate_display_modes"),
+                    mock.patch.object(cli.diagnostics, "show_error_dialog"),
+                    mock.patch.object(cli.inhibit, "inhibit_idle", inhibit_idle),
+                    mock.patch.object(cli.sp, "Popen") as popen,
+                    contextlib.redirect_stderr(io.StringIO()),
+                ):
+                    popen.return_value.wait.side_effect = play
+                    popen.return_value.poll.return_value = 0
+                    args = {"game": str(root / "game"), "exe": "spice.exe"}
+                    if isinstance(wait, BaseException):
+                        with self.assertRaises(type(wait)):
+                            cli.run(args, [])
+                    else:
+                        self.assertEqual(cli.run(args, []), wait)
+                self.assertEqual(events, ["awake", "game", "released"] if awake else ["game"])
 
     def test_only_the_startup_race_is_retried(self):
         with tempfile.TemporaryDirectory() as tmp:

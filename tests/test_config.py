@@ -1,5 +1,5 @@
 """Per-game settings, saved library and CLI integration."""
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -12,10 +12,11 @@ from spice2tux import __main__ as cli
 from spice2tux import config, game
 
 def setUpModule():
-    # Don't depend on what's plugged into this computer.
-    patch = mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent"))
-    patch.start()
-    unittest.addModuleCleanup(patch.stop)
+    # Don't depend on what's plugged into this computer, or keep its screen on.
+    for patch in (mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent")),
+                  mock.patch.object(cli.inhibit, "inhibit_idle", lambda *_, **__: nullcontext())):
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
 
 
 

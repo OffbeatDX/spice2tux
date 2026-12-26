@@ -1,6 +1,6 @@
 """Desktop launcher integration tests. Use a real loopback socket and isolated XDG data."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, nullcontext, redirect_stdout
 from http.client import HTTPConnection
 import hashlib
 import io
@@ -25,10 +25,11 @@ from spice2tux import __main__ as cli
 from spice2tux import amdgpu, commands, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts, web_gui
 
 def setUpModule():
-    # Don't depend on what's plugged into this computer.
-    patch = mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent"))
-    patch.start()
-    unittest.addModuleCleanup(patch.stop)
+    # Don't depend on what's plugged into this computer, or keep its screen on.
+    for patch in (mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent")),
+                  mock.patch.object(cli.inhibit, "inhibit_idle", lambda *_, **__: nullcontext())):
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
 
 
 NODE = shutil.which("node")
