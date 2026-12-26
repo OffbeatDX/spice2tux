@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from . import amdgpu, audio, camera, config, diagnostics, directx, display, game, hooks, lights, pcsc, recorder, runtime_setup, shortcuts
+from . import amdgpu, audio, camera, config, diagnostics, directx, display, game, hooks, inhibit, lights, pcsc, recorder, runtime_setup, shortcuts
 
 LAUNCH_OPTIONS = """
 Launch options:
@@ -1445,6 +1445,9 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
                 stack.enter_context(amdgpu.hold_pstate(gpu_profile, log))
             except (OSError, AttributeError, RuntimeError) as err:
                 print(f"AMDGPU: {err}; continuing with default clocks.", file=log, flush=True)
+
+        if "cfg" not in info.options:
+            stack.enter_context(inhibit.inhibit_idle(f"Playing {info.display_name}", log=log))
 
         # Optional PipeWire ASIO bridge or WineASIO (talks to unmodified spice64.exe via standard ASIO flags).
         audio_mode = opts.get("audio", "auto")

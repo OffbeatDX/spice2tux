@@ -1,5 +1,6 @@
 """Offline tests for local runtime discovery, downloads and CLI wiring."""
 from contextlib import redirect_stdout
+import contextlib
 import hashlib
 import io
 import json
@@ -18,10 +19,11 @@ from spice2tux import __main__ as cli
 from spice2tux import config, directx, game, runtime_setup as setup
 
 def setUpModule():
-    # Don't depend on what's plugged into this computer.
-    patch = mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent"))
-    patch.start()
-    unittest.addModuleCleanup(patch.stop)
+    # Don't depend on what's plugged into this computer, or keep its screen on.
+    for patch in (mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent")),
+                  mock.patch.object(cli.inhibit, "inhibit_idle", lambda *_, **__: contextlib.nullcontext())):
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
 
 
 

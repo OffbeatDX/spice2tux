@@ -13,10 +13,11 @@ from spice2tux import __main__ as cli
 from spice2tux import diagnostics, directx, display, game, pcsc
 
 def setUpModule():
-    # Don't depend on what's plugged into this computer.
-    patch = mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent"))
-    patch.start()
-    unittest.addModuleCleanup(patch.stop)
+    # Don't depend on what's plugged into this computer, or keep its screen on.
+    for patch in (mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent")),
+                  mock.patch.object(cli.inhibit, "inhibit_idle", lambda *_, **__: contextlib.nullcontext())):
+        patch.start()
+        unittest.addModuleCleanup(patch.stop)
 
 
 
