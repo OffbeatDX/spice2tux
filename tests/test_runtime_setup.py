@@ -1200,6 +1200,7 @@ class CliTests(RuntimeTest):
         write(self.game / "bm2dx.dll", pe(0x014C))
         for name in ("SpiceWMA.dll", "dsdmo.dll"):
             write(self.runtime / "plugins" / name, pe())
+        dsdmo = write(self.runtime / "plugins/x32/dsdmo.dll", pe(0x014C))
         write(self.runtime / "dxvk/d3d9.dll", pe())
         dxvk = write(self.runtime / "dxvk/x32/d3d9.dll", pe(0x014C))
         info = game.GameInfo("LDJ", "A", None, self.game, {}, "")
@@ -1218,8 +1219,9 @@ class CliTests(RuntimeTest):
         self.assertEqual(popen.call_args.args[0][1], "spice.exe")
         self.assertNotIn("SpiceWMA.dll", popen.call_args.args[0])
         self.assertEqual(list((windows / "system32").iterdir()), [])
-        self.assertEqual([(link.name, link.resolve()) for link in (windows / "syswow64").iterdir()],
-                         [("d3d9.dll", dxvk)])
+        self.assertEqual({link.name: link.resolve() for link in (windows / "syswow64").iterdir()},
+                         {"d3d9.dll": dxvk, "dsdmo.dll": dsdmo})
+        self.assertIn("dsdmo=n,b", popen.call_args.kwargs["env"]["WINEDLLOVERRIDES"].split(";"))
 
     def test_launching_pan_uses_microsoft_shader_dlls(self):
         prefix = self.home / "prefix"
