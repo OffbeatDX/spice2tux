@@ -41,9 +41,9 @@ Launch options:
   --guest                 Enable spice2x's local guest server (`-ea`) even without `-url`
   --fps                   Show DXVK FPS HUD
   --no-profile            Skip automatic game-specific window/audio defaults
-  --pre-launch PATH       Script to run before the game starts, or `none` to ignore a saved one.
+  --pre-launch CMD        Script (and optional arguments) to run before the game starts, or `none` to ignore a saved one.
                           The game doesn't start if the script fails.
-  --post-exit PATH        Script to run after the game exits, or `none` to ignore a saved one
+  --post-exit CMD         Script (and optional arguments) to run after the game exits, or `none` to ignore a saved one
 
 Scripts run in the game folder with SPICE2TUX_GAME_DIR, SPICE2TUX_GAME_NAME,
 SPICE2TUX_GAME_MODEL, SPICE2TUX_HOOK and (for post-exit) SPICE2TUX_EXIT_CODE.
@@ -1104,7 +1104,7 @@ def inspect_setup(
     for flag, label in hooks.LABELS.items():
         if script := opts.get(flag):
             try:
-                script = hooks.validate_script(script, label)
+                script = hooks.format_command(*hooks.validate_command(script, label))
             except (OSError, RuntimeError, ValueError) as err:
                 errors.append(str(err))
                 checks.add(flag.replace("-", "_"), label, "blocking", str(err))
@@ -1245,7 +1245,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         if opts.get(flag) == "none":
             opts[flag] = ""
         if opts.get("save-config") and flag in explicit_opts and opts.get(flag):
-            opts[flag] = str(hooks.validate_script(opts[flag], label))
+            opts[flag] = hooks.format_command(*hooks.validate_command(opts[flag], label))
     default_prefix = (state_dir / "prefix").resolve()
 
     info = game.resolve_game(game_dir, prefix, spice_args, use_profiles=not opts.get("no-profile"))
@@ -1308,12 +1308,12 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
     wine = os.path.abspath(resolved_wine)
 
     # Check both scripts first, so a wrong post-exit path can't leave the pre-launch script's changes in place.
-    scripts: dict[str, Path] = {}
+    scripts: dict[str, tuple[Path, list[str]]] = {}
     if "cfg" not in info.options:
         for flag, label in hooks.LABELS.items():
             if opts.get(flag):
                 try:
-                    scripts[flag] = hooks.validate_script(opts[flag], label)
+                    scripts[flag] = hooks.validate_command(opts[flag], label)
                 except ValueError as err:
                     raise RuntimeError(str(err)) from None
 
@@ -1325,7 +1325,8 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
     game_rc: int | None = None  # Stays None if the game never ran.
 
     def run_script(phase: str) -> int:
-        return hooks.run_script(scripts[phase], phase=phase, game_dir=game_dir, model=info.model, log=log,
+        script, args = scripts[phase]
+        return hooks.run_script(script, args=args, phase=phase, game_dir=game_dir, model=info.model, log=log,
                                 game_name=saved.name or game.default_name(game_dir, info.model), exit_code=game_rc)
 
     def run_post_exit() -> None:

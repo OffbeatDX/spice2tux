@@ -464,7 +464,7 @@ class ServerTests(IsolatedLibrary):
         ])
         self.assertCountEqual(re.findall(r'name="(\w+)"', advanced), [
             "audio", "gpu_profile", "keep_refresh", "guest", "fps",
-            "wine_effects", "wine_keysounds", "extra_spice_args", "wine",
+            "wine_effects", "wine_keysounds", "extra_spice_args", "pre_launch", "post_exit", "wine",
         ])
         self.assertIn('<small id="save-status" role="status">', common)
         self.assertIn("save automatically", actions)
@@ -727,7 +727,7 @@ class ServerTests(IsolatedLibrary):
             {"controller_mode": 1}, {"gpu_profile": []}, {"main_refresh": "75"}, {"sub_refresh": "auto"}, {"guest": 1}, {"panel": "DP-\0"},
             {"extra_spice_args": ["-k", 7]}, {"extra_spice_args": "'unclosed"},
             {"extra_spice_args": ["\0"]}, {"wine": "/bin/false"}, {"exe": "../file.exe"}, {"wine_prefix": "/tmp"},
-            {"pre_launch": "/bin/true"}, {"post_exit": "/bin/true"},
+            {"pre_launch": "'unclosed"}, {"post_exit": "/bin/true\0"}, {"pre_launch": 1},
         ):
             with self.subTest(invalid=invalid):
                 response = self.post_game("config", status=400, config=invalid)
@@ -755,50 +755,76 @@ class ServerTests(IsolatedLibrary):
             self.post_game("launch", status=400)
             popen.assert_not_called()
 
-    def test_saved_scripts_are_kept_and_cannot_be_changed_here(self):
-        script = self.root / "script"
+    def test_scripts_can_be_edited_picked_and_fingerprinted_with_args(self):
+        script = self.root / "my script.sh"
         script.touch()
-        scripts = {"pre_launch": str(script), "post_exit": "/opt/after"}
         self.post_game("add")
-        config.save_game_config(self.state, config.GameConfig(**scripts))
+        cmd = f"'{script}' --mode 'high res'"
+        updated = self.post_game("config", config={"pre_launch": f"  {cmd}  ", "post_exit": "/opt/after --reset"})
+        self.assertEqual(updated["config"]["pre_launch"], cmd)
+        self.assertEqual(updated["config"]["post_exit"], "/opt/after --reset")
         route = "/api/games/fingerprint?" + urlencode({"path": self.path})
         before = self.request(route)
         script.chmod(0o755)
         self.assertNotEqual(self.request(route), before)
-        self.post_game("config", config={"fps": True})
-        self.post_game("config", config={"guest": True, **scripts})
-        for key in scripts:
-            for value in ("", "/bin/true", None):
-                self.post_game("config", status=400, config={"fps": False, key: value})
-        self.assertEqual(config.load_game_config(self.state), config.GameConfig(fps=True, guest=True, **scripts))
+        for bad in ("'unclosed", "/bin/true\0", 7, None):
+            self.post_game("config", status=400, config={"fps": True, "pre_launch": bad})
+        self.post_game("config", config={"pre_launch": "   ", "post_exit": ""})
+        self.assertEqual(config.load_game_config(self.state), config.GameConfig())
 
-    @unittest.skipUnless(NODE, "Node.js is needed to show the scripts")
-    def test_scripts_are_shown_as_text(self):
+        # Native picker tries kdialog, zenity, qarma, and falls back when none are available.
+        with mock.patch.object(web_gui.shutil, "which", return_value=None):
+            self.assertEqual(self.request("/api/games/pick-script", {"start": cmd}),
+                             {"unsupported": True, "start": str(self.root)})
+        with (mock.patch.object(web_gui.shutil, "which", side_effect=lambda name: "/usr/bin/" + name if name == "zenity" else None),
+              mock.patch.object(sp, "run") as run):
+            run.return_value = sp.CompletedProcess([], 0, str(script) + "\n")
+            self.assertEqual(self.request("/api/games/pick-script", {"start": cmd}), {"path": str(script)})
+            self.assertEqual(run.call_args.args[0], ["/usr/bin/zenity", "--file-selection", f"--filename={self.root}/"])
+            run.return_value = sp.CompletedProcess([], 1)
+            self.assertEqual(self.request("/api/games/pick-script", {"start": ""}), {"path": ""})
+
+        # Built-in DE-agnostic file browser lists folders and files with executable status.
+        plain = self.root / "notes.txt"
+        plain.touch()
+        listing = self.request("/api/fs/files?" + urlencode({"path": str(self.root)}))
+        self.assertEqual(listing["path"], str(self.root))
+        files = {item["name"]: item for item in listing["files"]}
+        self.assertTrue(files["my script.sh"]["executable"])
+        self.assertFalse(files["notes.txt"]["executable"])
+        self.assertEqual(self.request("/api/fs/files?" + urlencode({"path": str(script)})), {"file": str(script)})
+        self.request("/api/fs/files?" + urlencode({"path": str(self.root / "missing")}), status=400)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to test script fields")
+    def test_script_fields_and_quoting_in_gui(self):
         _, page = self.request("/")
-        self.assertRegex(page, r'<p id="hook-scripts" class="muted" hidden></p>')
-        show = (page[page.index("function updateAdvancedBadge()"):page.index("const wineLabel")]
-                + page[page.index("function updateSettings("):page.index("function selectGame(")])
+        for marker in ('id="pre-launch"', 'id="post-exit"', 'id="pick-pre-launch"', 'id="pick-post-exit"', 'id="script-picker"'):
+            self.assertIn(marker, page)
+        code = page[page.index("function parseFlags("):page.index("const wineLabel")]
         result = sp.run([NODE, "--input-type=module"], input="""
             import assert from "node:assert/strict";
-            const nodes = {}, monitors = [], hasAmdgpu = false;
-            const parseFlags = () => [], syncFlagControls = () => {};
-            const $ = id => nodes[id] ??= {querySelector: () => null};
-            const control = value => ({value, checked: false, closest: () => ({})});
-            $("settings").elements = Object.fromEntries(["audio", "wine", "gpu_profile", "sub_refresh", "guest", "fps",
-                "wine_effects", "wine_keysounds"].map(name => [name, control({audio: "auto", gpu_profile: "auto"}[name] ?? "")]));
-        """ + show + """
-            const shown = config => {
-                updateSettings({model: "KFC", config: {wine_prefix: "", pre_launch: "", post_exit: "", ...config}});
-                assert.equal($("customized").hidden, $("hook-scripts").hidden);
-                return $("hook-scripts").hidden ? "" : $("hook-scripts").textContent;
+            const nodes = {}, selected = {model: "KFC"};
+            const $ = id => nodes[id] ??= {value: "", checked: false, hidden: false, querySelector: () => null, closest: () => ({})};
+            $("own-prefix").hidden = true;
+            $("settings").elements = {
+                audio: {value: "auto"}, wine: {value: ""}, gpu_profile: {value: "auto"},
+                pre_launch: $("pre-launch"), post_exit: $("post-exit"),
             };
-            const change = "You can change this with spice2tux settings in a terminal.";
-            assert.equal(shown({}), "");
-            assert.equal(shown({pre_launch: "/a <b>"}), "Before this game starts, it runs /a <b>. " + change);
-            assert.equal(shown({post_exit: "/c"}), "After this game exits, it runs /c. " + change);
-            assert.equal(shown({pre_launch: "/a", post_exit: "/c"}),
-                         "Before this game starts, it runs /a. After this game exits, it runs /c. " + change);
-            assert.equal(shown({}), "");
+        """ + code + """
+            assert.equal(quoteScriptPath("/opt/hook.sh"), "/opt/hook.sh");
+            assert.equal(quoteScriptPath("/opt/my hook.sh"), "'/opt/my hook.sh'");
+            assert.equal(quoteScriptPath("/opt/it's.sh"), "'/opt/it'\\\\''s.sh'");
+            updateAdvancedBadge();
+            assert.equal($("customized").hidden, true);
+            $("pre-launch").value = "/opt/before.sh --mode 1";
+            syncFlagControls();
+            updateAdvancedBadge();
+            assert.equal($("pre-launch-error").hidden, true);
+            assert.equal($("customized").hidden, false);
+            $("post-exit").value = "'unclosed";
+            syncFlagControls();
+            assert.equal($("post-exit-error").hidden, false);
+            assert.equal(invalidCommandField().input, $("post-exit"));
         """, capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
 

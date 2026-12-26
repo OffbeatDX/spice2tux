@@ -11,8 +11,7 @@ def resolve_script(value: str) -> Path:
     return Path(value).expanduser().resolve()
 
 
-def validate_script(value: str, label: str = "Script") -> Path:
-    path = resolve_script(value)
+def _check_executable(path: Path, label: str) -> Path:
     if not path.exists():
         raise ValueError(f"Can't find the {label.lower()} {path}.")
     if path.is_dir():
@@ -22,6 +21,48 @@ def validate_script(value: str, label: str = "Script") -> Path:
     if not os.access(path, os.X_OK):
         raise ValueError(f"{path} isn't executable. Run: chmod +x {shlex.quote(str(path))}")
     return path
+
+
+def validate_script(value: str, label: str = "Script") -> Path:
+    return _check_executable(resolve_script(value), label)
+
+
+def parse_command(value: str, label: str = "Script") -> tuple[Path, list[str]]:
+    """Split a script path and optional launch arguments, without invoking a shell."""
+    text = value.strip()
+    if not text:
+        raise ValueError(f"Enter a path for the {label.lower()}.")
+    # Keep unquoted paths with spaces or special characters working when no arguments follow.
+    try:
+        direct = resolve_script(text)
+        if direct.exists():
+            return direct, []
+    except OSError:
+        pass
+    try:
+        tokens = shlex.split(text)
+    except ValueError:
+        raise ValueError(f"Check the quotes and backslashes in {label.lower()}.") from None
+    if not tokens:
+        raise ValueError(f"Enter a path for the {label.lower()}.")
+    return resolve_script(tokens[0]), tokens[1:]
+
+
+def validate_command(value: str, label: str = "Script") -> tuple[Path, list[str]]:
+    path, args = parse_command(value, label)
+    return _check_executable(path, label), args
+
+
+def format_command(path: Path, args: list[str] | tuple[str, ...] = ()) -> str:
+    return shlex.join([str(path), *args]) if args else str(path)
+
+
+def script_path(value: str) -> Path | None:
+    """Return the script path without its arguments, or None if the text can't be parsed."""
+    try:
+        return parse_command(value)[0]
+    except (OSError, RuntimeError, ValueError):
+        return None
 
 
 def hook_env(game_dir: Path, game_name: str, model: str, phase: str, *, exit_code: int | None = None) -> dict[str, str]:
@@ -38,10 +79,11 @@ def hook_env(game_dir: Path, game_name: str, model: str, phase: str, *, exit_cod
     return env
 
 
-def run_script(path: Path, *, phase: str, game_dir: Path, game_name: str, model: str, log,
-               exit_code: int | None = None) -> int:
-    print(f"Running {phase} script: {path}", file=log, flush=True)
-    proc = sp.Popen([str(path)], cwd=game_dir, env=hook_env(game_dir, game_name, model, phase, exit_code=exit_code),
+def run_script(path: Path, args: list[str] | tuple[str, ...] = (), *, phase: str, game_dir: Path, game_name: str,
+               model: str, log, exit_code: int | None = None) -> int:
+    cmd = [str(path), *args]
+    print(f"Running {phase} script: {shlex.join(cmd) if args else path}", file=log, flush=True)
+    proc = sp.Popen(cmd, cwd=game_dir, env=hook_env(game_dir, game_name, model, phase, exit_code=exit_code),
                     stdin=sp.DEVNULL, stdout=log, stderr=sp.STDOUT)
     try:
         proc.wait()

@@ -207,7 +207,7 @@ def _parse_setting(key: str, value: str, saved: config.GameConfig, folder: Path)
         cli.check_own_prefix(prefix, folder)
         return str(prefix)
     if key in hooks.LABELS:
-        return "" if value == "none" else str(hooks.validate_script(value, hooks.LABELS[key]))
+        return "" if value == "none" else hooks.format_command(*hooks.validate_command(value, hooks.LABELS[key]))
     if key == "exe" and not (folder / value).is_file():
         raise ValueError(f"Can't find {value} in {folder}")
     if key == "panel" and (monitors := display.list_monitors()) and value not in monitors:

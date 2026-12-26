@@ -44,6 +44,25 @@ class HookTests(unittest.TestCase):
         self.assertEqual(hooks.validate_script("~/my script.sh"), script)
         self.assertEqual(hooks.validate_script(os.path.relpath(script)), script)
 
+    def test_validate_command_and_arguments(self):
+        script = self.script("my script.sh", 'printf "%s|" "$#"; printf "%s|" "$@"; echo\n')
+        self.assertEqual(hooks.validate_command("~/my script.sh"), (script, []))
+        self.assertEqual(hooks.validate_command(f"'{script}' --mode 'high res' 120"),
+                         (script, ["--mode", "high res", "120"]))
+        long_arg = "x" * 300
+        self.assertEqual(hooks.validate_command(f"'{script}' {long_arg}"), (script, [long_arg]))
+        self.assertEqual(hooks.format_command(script, []), str(script))
+        self.assertEqual(hooks.format_command(script, ["--mode", "high res"]), f"'{script}' --mode 'high res'")
+        self.assertEqual(hooks.script_path(f"'{script}' --mode 1"), script)
+        self.assertIsNone(hooks.script_path("'unclosed"))
+        with self.assertRaisesRegex(ValueError, "quotes and backslashes"):
+            hooks.validate_command(f"'{script}' 'unclosed", "Pre-launch script")
+        with self.assertRaisesRegex(ValueError, "Can't find the pre-launch script"):
+            hooks.validate_command(f"{self.root}/nope --flag", "Pre-launch script")
+        status, log = self.run_script(script, args=["--mode", "a $HOME; b", "120"])
+        self.assertEqual(status, 0)
+        self.assertIn("3|--mode|a $HOME; b|120|\n", log)
+
     def test_environment_is_the_players_own(self):
         with mock.patch.dict(os.environ, {"LC_ALL": "es_ES.UTF-8", "SPICE2TUX_EXIT_CODE": "9"}):
             original = dict(os.environ)

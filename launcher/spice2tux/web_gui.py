@@ -19,7 +19,7 @@ import webbrowser
 import xml.etree.ElementTree as ET
 
 from . import __main__ as cli
-from . import amdgpu, config, display, game, lights, pcsc
+from . import amdgpu, config, display, game, hooks, lights, pcsc
 
 try:
     from . import runtime_setup
@@ -101,6 +101,53 @@ def _pick_folder() -> dict:
     return {"unsupported": True}
 
 
+def _start_dir(start: str = "") -> Path:
+    if start and (candidate := hooks.script_path(start)):
+        try:
+            if candidate.is_dir():
+                return candidate
+            if candidate.parent.is_dir():
+                return candidate.parent
+        except OSError:
+            pass
+    return Path.home()
+
+
+def _pick_file(start: str = "") -> dict:
+    folder = _start_dir(start)
+    for program, args in (("kdialog", ["--getopenfilename", str(folder)]),
+                          ("zenity", ["--file-selection", f"--filename={folder}/"]),
+                          ("qarma", ["--file-selection", f"--filename={folder}/"])):
+        if executable := shutil.which(program):
+            try:
+                result = sp.run([executable, *args], capture_output=True, text=True)
+            except OSError:
+                continue
+            if result.returncode == 0:
+                return {"path": result.stdout.rstrip("\n")}
+            if result.returncode == 1:  # Cancel
+                return {"path": ""}
+    return {"unsupported": True, "start": str(folder)}
+
+
+def _list_files(folder: Path) -> dict:
+    if folder.is_file():
+        return {"file": str(folder)}
+    dirs, files = [], []
+    for child in folder.iterdir():
+        try:
+            if child.is_dir():
+                dirs.append({"name": child.name, "path": str(child)})
+            elif child.is_file():
+                files.append({"name": child.name, "path": str(child), "executable": os.access(child, os.X_OK)})
+        except OSError:
+            continue  # Inaccessible mount or broken link
+    key = lambda item: (item["name"].startswith("."), item["name"].casefold())
+    dirs.sort(key=key)
+    files.sort(key=key)
+    return {"path": str(folder), "parent": str(folder.parent), "dirs": dirs, "files": files}
+
+
 def _list_folders(folder: Path) -> dict:
     def describe(path: Path) -> dict:
         detected = game.detect_game_data(path)
@@ -153,10 +200,10 @@ def _prefix(state_dir: Path, saved: config.GameConfig) -> Path:
 
 def _edit_config(saved: config.GameConfig, changes: dict) -> None:
     for key, value in changes.items():
-        # Preserve CLI overrides without exposing a way to choose a host executable or folder over HTTP.
+        # Preserve CLI overrides without exposing a way to choose a game binary or prefix folder over HTTP.
         # The launcher may only pick a Wine version that it found itself.
         if (key not in vars(saved)
-                or key in ("exe", "wine_prefix", "pre_launch", "post_exit") and value != getattr(saved, key)
+                or key in ("exe", "wine_prefix") and value != getattr(saved, key)
                 or key == "wine" and value not in ("", saved.wine) and value not in _wine_paths()):
             raise ValueError(f"You can’t change {key} in the launcher.")
         if key == "extra_spice_args":
@@ -167,6 +214,12 @@ def _edit_config(saved: config.GameConfig, changes: dict) -> None:
                     raise ValueError("Check the quotes and backslashes in Extra spice2x flags.") from err
             if not isinstance(value, list) or not all(isinstance(s, str) and "\0" not in s for s in value):
                 raise ValueError("Enter spice2x flags as text, separated by spaces.")
+        elif key in ("pre_launch", "post_exit"):
+            if not isinstance(value, str) or "\0" in value:
+                raise ValueError(f"Check the value for {key.replace('_', ' ')}.")
+            value = value.strip()
+            if value:
+                hooks.parse_command(value, hooks.LABELS[key.replace("_", "-")])
         elif (not isinstance(value, type(getattr(saved, key)))
               or isinstance(value, str) and "\0" in value
               or key in config._CHOICES and value not in config._CHOICES[key]):
@@ -276,7 +329,8 @@ def _fingerprint(folder: Path) -> str:
     markers = ([stamp(path, directory=True) for path in directories],
                [stamp(path) for path in files],
                # Unlike stamp, this also changes after chmod +x.
-               [_file_version(Path(script).expanduser()) for script in (saved.pre_launch, saved.post_exit) if script],
+               [_file_version(path) for script in (saved.pre_launch, saved.post_exit)
+                if script and (path := hooks.script_path(script))],
                pcsc.default_socket().is_socket(), _hidraw_devices())
     return hashlib.blake2s(repr(markers).encode()).hexdigest()
 
@@ -557,6 +611,9 @@ class LauncherState:
             return _action(route.removeprefix("/api/actions/"), data)
         if route == "/api/games/pick-folder":
             return _pick_folder()
+        if route == "/api/games/pick-script":
+            start = data.get("start")
+            return _pick_file(start if isinstance(start, str) else "")
         if route not in ("/api/games/add", "/api/games/config", "/api/games/remove",
                          "/api/games/check", "/api/games/launch", "/api/games/stop"):
             raise RequestError(404, "Unknown endpoint.")
@@ -667,6 +724,13 @@ class LauncherHandler(BaseHTTPRequestHandler):
                 return _list_folders(_path(path) if path else Path.home())
             except (FileNotFoundError, NotADirectoryError) as err:
                 raise ValueError("Can’t find that folder. Check the path and try again.") from err
+            except PermissionError as err:
+                raise ValueError("You don’t have permission to open this folder.") from err
+        if self.route == "/api/fs/files":
+            try:
+                return _list_files(_path(path) if path else Path.home())
+            except (FileNotFoundError, NotADirectoryError) as err:
+                raise ValueError("Can’t find that path. Check it and try again.") from err
             except PermissionError as err:
                 raise ValueError("You don’t have permission to open this folder.") from err
         if self.route == "/api/games/log":
