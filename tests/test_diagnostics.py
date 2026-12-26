@@ -561,6 +561,29 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         plugin.touch()
         self.assertEqual(check(), (True, None, None))
 
+    def test_check_reports_matching_dsdmo_for_each_architecture(self):
+        (self.folder / "spice.exe").touch()
+        dsdmo64 = self.root / "runtime/plugins/dsdmo.dll"
+        dsdmo64.parent.mkdir(parents=True)
+        dsdmo64.touch()
+
+        with mock.patch.object(cli.config, "bundled_runtime_dir", return_value=self.root / "bundled"):
+            report, _ = self.check_setup(DIRECTX, tools=("wine",), exe="spice64.exe")
+            self.assertIn(f"DirectSound FX    {dsdmo64} (prefix-linked)", report)
+
+            report, _ = self.check_setup(DIRECTX, tools=("wine",), exe="spice.exe")
+            self.assertIn("DirectSound FX    Wine built-in", report)
+
+            dsdmo32 = self.root / "runtime/plugins/x32/dsdmo.dll"
+            dsdmo32.parent.mkdir(parents=True)
+            dsdmo32.touch()
+
+            report, _ = self.check_setup(DIRECTX, tools=("wine",), exe="spice.exe")
+            self.assertIn(f"DirectSound FX    {dsdmo32} (prefix-linked)", report)
+
+            report, _ = self.check_setup(DIRECTX, tools=("wine",), exe="spice.exe", opts={"wine-effects": True})
+            self.assertIn("DirectSound FX    Wine built-in", report)
+
     def test_64_bit_mdx_needs_a_sound_engine_it_can_load(self):
         def machine(value):
             return b"MZ".ljust(0x3C, b"\0") + (64).to_bytes(4, "little") + b"PE\0\0" + value.to_bytes(2, "little")

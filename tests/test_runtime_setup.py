@@ -1223,6 +1223,46 @@ class CliTests(RuntimeTest):
                          {"d3d9.dll": dxvk, "dsdmo.dll": dsdmo})
         self.assertIn("dsdmo=n,b", popen.call_args.kwargs["env"]["WINEDLLOVERRIDES"].split(";"))
 
+    def test_32_bit_game_uses_wine_dsdmo_when_32_bit_plugin_is_missing_or_disabled(self):
+        prefix = self.home / "prefix"
+        windows = prefix / "drive_c/windows"
+        for folder in ("system32", "syswow64"):
+            (windows / folder).mkdir(parents=True)
+        write(prefix / "user.reg", b'"EmulateModeset"="Y"')
+        write(self.game / "spice.exe")
+        write(self.game / "bm2dx.dll", pe(0x014C))
+        write(self.runtime / "plugins/dsdmo.dll", pe())
+        info = game.GameInfo("LDJ", "A", None, self.game, {}, "")
+        base_opts = {"game": str(self.game), "runtime": str(self.runtime), "wine-prefix": str(prefix), "wine": "wine"}
+
+        def launch(extra_opts=None):
+            with (
+                mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_DATA_HOME": str(self.home / "data")},
+                                clear=True),
+                mock.patch.object(cli.config, "bundled_runtime_dir", return_value=self.home / "bundled"),
+                mock.patch.object(cli.game, "resolve_game", return_value=info),
+                mock.patch.object(cli.directx, "prepare", return_value={}),
+                mock.patch.object(cli.display, "list_monitors", return_value={}),
+                mock.patch("shutil.which", side_effect=lambda exe: exe),
+                mock.patch("subprocess.Popen") as popen,
+            ):
+                popen.return_value.wait.return_value = 0
+                self.assertEqual(cli.run(base_opts | (extra_opts or {}), []), 0)
+            return popen.call_args.kwargs["env"]["WINEDLLOVERRIDES"].split(";")
+
+        # Without plugins/x32/dsdmo.dll, never link the 64-bit dsdmo.dll into syswow64.
+        overrides = launch()
+        self.assertEqual(list((windows / "system32").iterdir()), [])
+        self.assertEqual(list((windows / "syswow64").iterdir()), [])
+        self.assertNotIn("dsdmo=n,b", overrides)
+
+        # With plugins/x32/dsdmo.dll present, --wine-effects still forces Wine's built-in DLL.
+        write(self.runtime / "plugins/x32/dsdmo.dll", pe(0x014C))
+        overrides = launch({"wine-effects": True})
+        self.assertEqual(list((windows / "syswow64").iterdir()), [])
+        self.assertIn("dsdmo=b", overrides)
+        self.assertNotIn("dsdmo=n,b", overrides)
+
     def test_launching_pan_uses_microsoft_shader_dlls(self):
         prefix = self.home / "prefix"
         system32 = prefix / "drive_c/windows/system32"
