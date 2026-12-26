@@ -184,8 +184,11 @@ input[type=checkbox], input[type=radio] { margin: 2px 0 0; width: 16px; height: 
 #audio-fallbacks legend { padding: 0; font-weight: 560 }
 #audio-fallbacks .checks { margin-top: 12px }
 #advanced-settings > label { margin-top: 20px }
-#own-prefix, #hook-scripts { margin-top: 20px; font-size: 12.5px; overflow-wrap: anywhere }
-#flags { font-family: ui-monospace, monospace; font-size: 13px }
+#own-prefix { margin-top: 20px; font-size: 12.5px; overflow-wrap: anywhere }
+#flags, .script-field input { font-family: ui-monospace, monospace; font-size: 13px }
+.script-field { flex-wrap: nowrap; gap: 8px; margin-top: 7px }
+.script-field input { flex: 1; margin-top: 0 }
+.script-field button { flex: none; height: 40px; padding-inline: 14px }
 #logs summary { display: flex; align-items: center; gap: 10px; width: 100%; color: inherit }
 #logs summary::-webkit-details-marker { display: none }
 .chevron { margin-left: auto }
@@ -201,22 +204,22 @@ dialog { background: var(--card); border: 1px solid #4d353c; border-radius: 16px
 #admin .spread { margin-top: 16px }
 #admin pre { margin: 5px 0; overflow-wrap: anywhere }
 dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
-#browse { margin: 15px auto 10px; flex-wrap: nowrap; gap: 6px }
-#browse input { flex: 1; margin: 0 }
-#folders { padding: 6px; background: var(--field); border-radius: 8px; overflow: auto; height: min(40vh, 330px) }
-#folders .row { flex-wrap: nowrap; gap: 6px; padding: 2px 4px }
-#folders .row + .row { border-top: 1px solid #ffffff0b }
-#folders .browse-folder { flex: 1; display: grid; grid-template-columns: auto 1fr auto; text-align: left;
+#browse, #script-browse { margin: 15px auto 10px; flex-wrap: nowrap; gap: 6px }
+#browse input, #script-browse input { flex: 1; margin: 0 }
+#folders, #script-files { padding: 6px; background: var(--field); border-radius: 8px; overflow: auto; height: min(40vh, 330px) }
+#folders .row, #script-files .row { flex-wrap: nowrap; gap: 6px; padding: 2px 4px }
+#folders .row + .row, #script-files .row + .row { border-top: 1px solid #ffffff0b }
+#folders .browse-folder, #script-files .browse-folder { flex: 1; display: grid; grid-template-columns: auto 1fr auto; text-align: left;
                   overflow-wrap: anywhere; background: none; border: none; font-weight: 450; padding: 10px 8px }
 #folders .add-folder { flex: none; font-size: 13px; padding: 5px 12px; color: #ffb5b0 }
-#folders button:hover { background: #332227 }
-#folders svg { color: var(--accent) }
-#folders small { font-size: 12px; text-align: right }
-#folders small:not(.warning) { color: var(--green) }
-#folders p { text-align: center; margin: 32px 0; color: var(--muted) }
-#folder-status { font-size: 13px; margin: 14px 0; min-height: 2.9em; overflow-wrap: anywhere }
-#folder-status:empty, #folder-error:empty { display: none }
-#folder-error, #message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 15px 0 }
+#folders button:hover, #script-files button:hover { background: #332227 }
+#folders svg, #script-files svg { color: var(--accent) }
+#folders small, #script-files small { font-size: 12px; text-align: right }
+#folders small:not(.warning), #script-files small:not(.warning) { color: var(--green) }
+#folders p, #script-files p { text-align: center; margin: 32px 0; color: var(--muted) }
+#folder-status, #script-status { font-size: 13px; margin: 14px 0; min-height: 2.9em; overflow-wrap: anywhere }
+#folder-status:empty, #folder-error:empty, #script-status:empty, #script-error:empty { display: none }
+#folder-error, #script-error, #message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 15px 0 }
 #version-status { font-size: 13px; margin: 8px 0 14px }
 #version-list { display: grid; gap: 8px; margin-bottom: 18px }
 #version-list label { display: flex; align-items: start; gap: 11px; padding: 13px 15px; cursor: pointer;
@@ -309,6 +312,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
   </symbol>
   <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
   <symbol id="folder" viewBox="0 0 24 24"><path d="M2 7V5a1 1 0 0 1 1-1h6l3 3h9a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"/><path d="M14 3v5h5"/></symbol>
   <symbol id="pad" viewBox="0 0 24 24"><path d="M8 6h8c3 0 4 2 5 6l1 5c.5 3-2.5 4-4.5 2L15 16H9l-2.5 3c-2 2-5 1-4.5-2l1-5c1-4 2-6 5-6Z"/><path d="M6 11h4m-2-2v4m7-1h.1m2-2h.1"/></symbol>
   <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
   <symbol id="refresh-icon" viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M5 9a8 8 0 0 1 15 1m-1 5a8 8 0 0 1-15-1"/></symbol>
@@ -486,8 +490,23 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
           <small>Separate flags with spaces. Configure can’t edit an option while its flag is here.</small>
           <small id="flags-error" class="warning" hidden>These flags aren’t saved yet. Close the open quote or remove the backslash at the end.</small>
         </label>
+        <label>Pre-launch script
+          <div class="row script-field">
+            <input id="pre-launch" name="pre_launch" spellcheck="false" autocomplete="off" placeholder="/path/to/script.sh --arg">
+            <button type="button" id="pick-pre-launch">Browse…</button>
+          </div>
+          <small>Runs before the game starts, with any arguments you add after the path. Leave empty to turn off.</small>
+          <small id="pre-launch-error" class="warning" hidden>This script isn’t saved yet. Close the open quote or remove the backslash at the end.</small>
+        </label>
+        <label>Post-exit script
+          <div class="row script-field">
+            <input id="post-exit" name="post_exit" spellcheck="false" autocomplete="off" placeholder="/path/to/script.sh --arg">
+            <button type="button" id="pick-post-exit">Browse…</button>
+          </div>
+          <small>Runs after the game exits, even if it crashes. Leave empty to turn off.</small>
+          <small id="post-exit-error" class="warning" hidden>This script isn’t saved yet. Close the open quote or remove the backslash at the end.</small>
+        </label>
         <p id="own-prefix" class="muted" hidden>This game uses your own Wine prefix, <span id="wine-prefix"></span>. You can change it with --wine-prefix in a terminal.</p>
-        <p id="hook-scripts" class="muted" hidden></p>
       </details>
       <small>Changes save automatically and apply next time you launch. Controls, card readers, patches and other game options are in Configure.</small>
     </form>
@@ -526,6 +545,20 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
   <p id="folder-status" role="status"></p>
   <p class="warning" id="folder-error" role="alert"></p>
   <div class="spread"><button class="quiet" id="cancel">Cancel</button><button id="select" class="primary">Add This Folder</button></div>
+</dialog>
+<dialog id="script-picker" aria-labelledby="script-pick-title">
+  <h2 id="script-pick-title">Choose a script</h2>
+  <form id="script-browse">
+    <div class="row" style="flex-wrap:nowrap">
+      <button type="button" id="script-up" title="Go up one folder">Up</button>
+      <input id="script-location" aria-label="Folder or script path" placeholder="Enter a folder or script path" autocomplete="off">
+      <button>Go</button>
+    </div>
+  </form>
+  <div id="script-files"></div>
+  <p id="script-status" role="status"></p>
+  <p class="warning" id="script-error" role="alert"></p>
+  <div class="spread"><button class="quiet" id="script-cancel">Cancel</button></div>
 </dialog>
 <dialog id="versions" aria-labelledby="versions-title">
   <h2 id="versions-title">Choose a spice2x version</h2>
@@ -571,7 +604,7 @@ const fixes = {
 };
 const installActions = ["install-spice2x", "install-nvidia-stubs", "install-dxvk", "install-directx"];
 const launchModes = new Map();
-const flagsUnsaved = "Flags not saved. Check Advanced.";
+const flagsUnsaved = "Not saved. Check Advanced.";
 
 async function api(route, body, options) {
   const response = await fetch("/api/" + route, {
@@ -607,6 +640,7 @@ async function perform(button, task) {
     await task();
   } catch (error) {
     if ($("picker").open) $("folder-error").textContent = error.message;
+    else if ($("script-picker").open) $("script-error").textContent = error.message;
     else {
       const title = {
         play: "Couldn’t start the game", cfg: "Couldn’t open spicecfg",
@@ -850,7 +884,7 @@ function showTitle(game) {
 
 // Match shlex.split quoting, keeping each original spelling for edits. An unfinished
 // quote or escape must never absorb a flag appended by another control.
-function parseFlags(text) {
+function parseFlags(text = "") {
   const args = [];
   const space = /[ \t\r\n]/;
   let i = 0;
@@ -891,9 +925,27 @@ function setFlag(args, key, value) {
   return result.join(" ");
 }
 
+function quoteScriptPath(path) {
+  return /[\s"'\\$`!;&|<>()#*?[\]{}~]/.test(path) ? "'" + path.replaceAll("'", "'\\''") + "'" : path;
+}
+
+function commandFields() {
+  return [
+    {input: $("flags"), error: $("flags-error"), label: "extra spice2x flags"},
+    {input: $("pre-launch"), error: $("pre-launch-error"), label: "pre-launch script"},
+    {input: $("post-exit"), error: $("post-exit-error"), label: "post-exit script"},
+  ];
+}
+
+function invalidCommandField() {
+  return commandFields().find(({input}) => input && !parseFlags(input.value)) || null;
+}
+
 function syncFlagControls() {
+  for (const {input, error} of commandFields()) {
+    if (input && error) error.hidden = Boolean(parseFlags(input.value));
+  }
   const args = parseFlags($("flags").value);
-  $("flags-error").hidden = Boolean(args);
   $("autoorientation").disabled = !args;
   if (!args) return;
   const orientation = args.find(arg => arg.key === "autoorientation");
@@ -909,7 +961,7 @@ function updateAdvancedBadge() {
     arg.key === "autoorientation" && !["0", "1", "2", "3"].includes(arg.rotation)
   ));
   $("customized").hidden = controls.audio.value === "auto" && !controls.wine.value && controls.gpu_profile.value === "auto" &&
-    $("own-prefix").hidden && $("hook-scripts").hidden &&
+    $("own-prefix").hidden && !(controls.pre_launch?.value || "").trim() && !(controls.post_exit?.value || "").trim() &&
     !$("advanced-settings").querySelector("input:checked") && !hasExtraFlags;
 }
 
@@ -979,10 +1031,6 @@ function updateSettings(game) {
   $("audio-fallbacks").hidden = !$("audio-fallbacks").querySelector("label:not([hidden])");
   $("wine-prefix").textContent = game.config.wine_prefix;
   $("own-prefix").hidden = !game.config.wine_prefix;
-  const {pre_launch: before, post_exit: after} = game.config;
-  $("hook-scripts").textContent = (before ? "Before this game starts, it runs " + before + ". " : "") +
-    (after ? "After this game exits, it runs " + after + ". " : "") + "You can change this with spice2tux settings in a terminal.";
-  $("hook-scripts").hidden = !before && !after;
   syncFlagControls();
   updateAdvancedBadge();
 }
@@ -1135,8 +1183,8 @@ async function browse(path, fromNativePicker = false) {
 }
 
 async function pickFolder() {
-  // Opening the picker can be cancelled. Ask about unfinished flags only on Add.
-  if ($("flags-error").hidden && !await flushSettings()) return;
+  // Opening the picker can be cancelled. Ask about unfinished quotes only on Add.
+  if (!invalidCommandField() && !await flushSettings()) return;
   const result = await api("games/pick-folder", {});
   if (result.unsupported) {
     $("picker").showModal();
@@ -1152,6 +1200,98 @@ $("browse").onsubmit = event => {
 $("picker").onclose = () => { browseRequest++; };
 $("cancel").onclick = () => $("picker").close();
 onClick("select", () => addGame($("location").value));
+
+let scriptBrowseRequest = 0, scriptTarget = null;
+async function applyPickedScript(input, path) {
+  input.value = quoteScriptPath(path);
+  syncFlagControls();
+  updateAdvancedBadge();
+  dirty = true;
+  await flushSettings();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+async function browseScripts(path) {
+  const request = ++scriptBrowseRequest;
+  $("script-files").replaceChildren();
+  $("script-error").textContent = "";
+  $("script-status").className = "muted";
+  $("script-status").textContent = "Loading…";
+  $("script-up").disabled = true;
+  try {
+    const folder = await api("fs/files?path=" + encodeURIComponent(path));
+    if (request !== scriptBrowseRequest) return;
+    if (folder.file) {
+      $("script-picker").close();
+      if (scriptTarget) await applyPickedScript(scriptTarget, folder.file);
+      return;
+    }
+    $("script-location").value = $("script-location").title = folder.path;
+    $("script-up").disabled = folder.parent === folder.path;
+    $("script-up").onclick = () => browseScripts(folder.parent);
+    $("script-status").textContent = "Choose a script, or open a folder to keep looking.";
+    for (const dir of folder.dirs) {
+      const row = document.createElement("div");
+      row.className = "row";
+      const button = document.createElement("button");
+      button.className = "browse-folder";
+      button.append(icon("folder"), document.createTextNode(dir.name));
+      button.onclick = () => browseScripts(dir.path);
+      row.append(button);
+      $("script-files").append(row);
+    }
+    for (const file of folder.files) {
+      const row = document.createElement("div");
+      row.className = "row";
+      const button = document.createElement("button");
+      button.className = "browse-folder";
+      button.append(icon("file"), document.createTextNode(file.name));
+      if (file.executable) {
+        const badge = document.createElement("small");
+        badge.textContent = "executable";
+        button.append(badge);
+      }
+      button.onclick = () => {
+        $("script-picker").close();
+        if (scriptTarget) perform(button, () => applyPickedScript(scriptTarget, file.path));
+      };
+      row.append(button);
+      $("script-files").append(row);
+    }
+    if (!folder.dirs.length && !folder.files.length) {
+      const empty = document.createElement("p");
+      empty.textContent = "Empty folder";
+      $("script-files").append(empty);
+    }
+    $("script-files").scrollTop = 0;
+  } catch (error) {
+    if (request !== scriptBrowseRequest) return;
+    if (!$("script-picker").open) throw error;
+    $("script-status").textContent = "";
+    $("script-error").textContent = error.message;
+  }
+}
+
+async function pickScript(input, title) {
+  const result = await api("games/pick-script", {start: input.value});
+  if (result.unsupported) {
+    scriptTarget = input;
+    $("script-pick-title").textContent = title;
+    $("script-picker").showModal();
+    await browseScripts(result.start || "");
+  } else if (result.path) {
+    await applyPickedScript(input, result.path);
+  }
+}
+onClick("pick-pre-launch", () => pickScript($("pre-launch"), "Choose a pre-launch script"));
+onClick("pick-post-exit", () => pickScript($("post-exit"), "Choose a post-exit script"));
+$("script-browse").onsubmit = event => {
+  event.preventDefault();
+  browseScripts($("script-location").value);
+};
+$("script-picker").onclose = () => { scriptBrowseRequest++; };
+$("script-cancel").onclick = () => $("script-picker").close();
 onClick("remove", async () => {
   const game = selected;
   if (!confirm("Remove " + game.name + " from your library? Your files and saved settings will stay where they are.")) return;
@@ -1182,8 +1322,9 @@ function editSettings(target) {
   }
   syncFlagControls();
   updateAdvancedBadge();
-  // Unfinished flags wait for a fix. Every other setting still saves.
-  if (target !== $("flags") || $("flags-error").hidden) dirty = true;
+  // Unfinished quotes wait for a fix. Every other setting still saves.
+  const isCommand = commandFields().some(({input}) => input === target);
+  if (!isCommand || parseFlags(target.value)) dirty = true;
   clearTimeout(saveTimer);
   if (!dirty) {
     saveStatus(flagsUnsaved, true);
@@ -1202,7 +1343,9 @@ function pendingConfig(game) {
   }
   config.name = config.name.trim();
   if (config.name === game.name) delete config.name;
-  if (!parseFlags(config.extra_spice_args)) delete config.extra_spice_args;
+  for (const {input} of commandFields()) {
+    if (input && !parseFlags(input.value)) delete config[input.name];
+  }
   return config;
 }
 
@@ -1227,7 +1370,7 @@ async function saveSettings(game) {
   if (!dirty) {
     const name = $("settings").elements.name;
     if (document.activeElement !== name) name.value = game.name;
-    if (parseFlags($("flags").value)) saveStatus("Saved");
+    if (!invalidCommandField()) saveStatus("Saved");
     else saveStatus(flagsUnsaved, true);
   }
   if (!fixProgress) checkSetup({silent: true});
@@ -1248,11 +1391,12 @@ async function flushSettings({leaving = false, automatic = false} = {}) {
     // A newer text edit starts its own debounce unless an action needs it now.
     if (automatic && saveTimer) break;
   }
-  if (game && game === selected && !automatic && !parseFlags($("flags").value)) {
+  const broken = !automatic ? invalidCommandField() : null;
+  if (game && game === selected && broken) {
     saveStatus(flagsUnsaved, true);
-    if (leaving) return confirm("Your extra spice2x flags have an unfinished quote or backslash. Discard them?");
+    if (leaving) return confirm("Your " + broken.label + " has an unfinished quote or backslash. Discard it?");
     $("advanced-settings").open = true;
-    $("flags").focus();
+    broken.input.focus();
     return false;
   }
   return game === selected;

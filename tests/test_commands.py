@@ -158,6 +158,9 @@ class CommandTests(unittest.TestCase):
             self.assertIn(f"* post-exit         {script} ", shown)
             self.invoke("settings", f"pre-launch={clear}", f"post-exit={clear}")
             self.assertEqual(self.saved(), config.GameConfig())
+        self.invoke("settings", "pre-launch='my script.sh' --mode 'high res'")
+        self.assertEqual(self.saved().pre_launch, f"'{script}' --mode 'high res'")
+        self.invoke("settings", "pre-launch=none")
         self.invoke("play", "iidx-main", "--pre-launch", "none")
         self.assertEqual(self.run_game.call_args.args[0]["pre-launch"], "none")
         for topic in ("play", "settings"):

@@ -1026,6 +1026,18 @@ class LaunchScriptTests(unittest.TestCase):
         self.launch("--save-config", "--pre-launch", "none", "--post-exit", "none", pre=False, post=False)
         self.assertEqual((self.saved().pre_launch, self.saved().post_exit), ("", ""))
 
+    def test_scripts_receive_launch_arguments(self):
+        self.script("pre", 'echo "pre:$#:$1:$2" >> trace\n')
+        self.script("post", 'echo "post:$#:$1:$SPICE2TUX_EXIT_CODE" >> trace\n')
+        self.assertEqual(self.launch(
+            "--pre-launch", f"'{self.pre}' --mode 'high res'",
+            "--post-exit", f"{self.post} restore",
+            pre=False, post=False,
+        ), 0)
+        steps = self.steps()
+        self.assertEqual(steps[0], "pre:2:--mode:high res")
+        self.assertEqual(steps[-1], "post:1:restore:0")
+
 
 if __name__ == "__main__":
     unittest.main()
