@@ -4,9 +4,10 @@
 // C:\windows\system32\dsdmo.dll, whose built-in Wine implementation negotiates
 // formats yet returns E_NOTIMPL from IMediaObjectInPlace::Process.
 //
-// Symlinking this DLL into a prefix's system32 with WINEDLLOVERRIDES="dsdmo=n,b"
-// enables full in-place DirectSound FX processing for IIDX, SDVX, and any other
-// DirectSound DMO consumer under Wine with zero spice2x hooks or registry edits.
+// Symlinking this DLL into a prefix's system32 (or syswow64 for 32-bit games)
+// with WINEDLLOVERRIDES="dsdmo=n,b" enables full in-place DirectSound FX
+// processing for IIDX, SDVX, and any other DirectSound DMO consumer under Wine
+// with zero spice2x hooks or registry edits.
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif

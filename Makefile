@@ -1,6 +1,7 @@
 CC ?= cc
 CXX ?= g++
 MINGW_CXX ?= x86_64-w64-mingw32-g++
+MINGW32_CXX ?= i686-w64-mingw32-g++
 PYTHON ?= python3
 
 CFLAGS := -std=gnu11 -O2 -Wall -Wextra -Werror
@@ -36,11 +37,17 @@ $(OUT)/plugins/SpicePipeWireASIO.dll: audio/asio_dll.cpp audio/asio_driver.h aud
 	$(MINGW_CXX) -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s -Iaudio \
 		audio/asio_dll.cpp -o $@ -luuid -lole32
 
-dsdmo-dll: $(OUT)/plugins/dsdmo.dll
+dsdmo-dll: $(OUT)/plugins/dsdmo.dll $(OUT)/plugins/x32/dsdmo.dll
 
 $(OUT)/plugins/dsdmo.dll: plugins/dsdmo/dsdmo.cpp plugins/dsdmo/dsdmo_dsp.h
 	mkdir -p $(OUT)/plugins
 	$(MINGW_CXX) -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s -Iplugins/dsdmo \
+		plugins/dsdmo/dsdmo.cpp -o $@ -luuid -lole32 -ldmoguids -lstrmiids
+
+# 32-bit exports get an @ suffix unless it's removed, and Windows programs look them up without it.
+$(OUT)/plugins/x32/dsdmo.dll: plugins/dsdmo/dsdmo.cpp plugins/dsdmo/dsdmo_dsp.h
+	mkdir -p $(OUT)/plugins/x32
+	$(MINGW32_CXX) -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s -Wl,--kill-at -Iplugins/dsdmo \
 		plugins/dsdmo/dsdmo.cpp -o $@ -luuid -lole32 -ldmoguids -lstrmiids
 
 d3d10warp-dll: $(OUT)/plugins/d3d10warp.dll

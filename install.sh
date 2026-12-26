@@ -37,7 +37,7 @@ elif (( ${#uninstall_args[@]} )); then
 fi
 
 mkdir -p "$install_root/bin" "$install_root/launcher" "$runtime_dir/bin" "$runtime_dir/lib" \
-         "$runtime_dir/plugins/record" "$runtime_dir/dxvk" \
+         "$runtime_dir/plugins/record" "$runtime_dir/plugins/x32" "$runtime_dir/dxvk" \
          "$runtime_dir/directx" "$runtime_dir/stubs64" "$bin_dir"
 
 # Copy Python launcher package & CLI entry point
@@ -86,7 +86,7 @@ if copy_if_present "$src_dir/runtime/alsa.conf" "$runtime_dir/alsa.conf" 644 || 
     installed+=("alsa.conf")
 fi
 
-for dll in SpicePipeWireASIO.dll dsdmo.dll d3d10warp.dll SpiceWMA.dll SpiceXIF.dll SpiceREC.dll SpiceTouch.dll SpiceCamera.dll; do
+for dll in SpicePipeWireASIO.dll dsdmo.dll x32/dsdmo.dll d3d10warp.dll SpiceWMA.dll SpiceXIF.dll SpiceREC.dll SpiceTouch.dll SpiceCamera.dll; do
     if copy_if_present "$src_dir/runtime/plugins/$dll" "$runtime_dir/plugins/$dll" 755 || \
        copy_if_present "$src_dir/out/plugins/$dll" "$runtime_dir/plugins/$dll" 755; then
         installed+=("$dll")

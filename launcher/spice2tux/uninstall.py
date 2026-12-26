@@ -18,12 +18,12 @@ PROGRAM_FILES = (
     "runtime/bin/spice2tux-camera",
     "runtime/lib/libspice2tux-pcsc-filter.so",
     *(f"runtime/plugins/{name}" for name in (
-        "SpicePipeWireASIO.dll", "dsdmo.dll", "d3d10warp.dll", "SpiceWMA.dll", "SpiceXIF.dll", "SpiceREC.dll",
-        "SpiceTouch.dll", "SpiceCamera.dll",
+        "SpicePipeWireASIO.dll", "dsdmo.dll", "x32/dsdmo.dll", "d3d10warp.dll", "SpiceWMA.dll", "SpiceXIF.dll",
+        "SpiceREC.dll", "SpiceTouch.dll", "SpiceCamera.dll",
         "record/nvEncodeAPI64.dll")),
 )
-PROGRAM_FOLDERS = ("runtime/plugins/record", "runtime/plugins", "runtime/bin", "runtime/lib", "runtime/dxvk",
-                   "runtime/directx", "runtime/stubs64", "runtime", "assets", "launcher", "bin", "")
+PROGRAM_FOLDERS = ("runtime/plugins/record", "runtime/plugins/x32", "runtime/plugins", "runtime/bin", "runtime/lib",
+                   "runtime/dxvk", "runtime/directx", "runtime/stubs64", "runtime", "assets", "launcher", "bin", "")
 BLACKLIST = Path("/etc/modprobe.d/blacklist-pn533.conf")
 
 

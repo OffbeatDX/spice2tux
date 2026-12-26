@@ -404,6 +404,10 @@ def _link_prefix_dlls(prefix: Path, dlls: dict[str, Path], log, arch: str = "x64
     return linked
 
 
+def _dsdmo_path(runtime: Path, arch: str) -> Path | None:
+    return config.runtime_file(runtime, "plugins", *(["x32"] if arch == "x86" else []), "dsdmo.dll")
+
+
 def _pcsc_filter_path(runtime: Path) -> str | None:
     filename = "libspice2tux-pcsc-filter.so"
     lib = config.runtime_file(runtime, "lib", filename) or config.install_root() / "out" / filename
@@ -988,7 +992,7 @@ def inspect_setup(
             folders = dict.fromkeys(str(stubs[name].parent) for name in needed_stubs)
             lines.append(f"NVIDIA stubs      {', '.join(needed_stubs)} ({', '.join(folders)})")
             checks.add("nvidia_stubs", "NVIDIA stubs", "ok", "Shared across your games")
-        dsdmo = config.runtime_file(runtime, "plugins", "dsdmo.dll")
+        dsdmo = _dsdmo_path(runtime, arch)
         lines.append(
             f"DirectSound FX    {dsdmo} (prefix-linked)"
             if dsdmo and not opts.get("wine-effects")
@@ -1323,9 +1327,8 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             dxvk, _ = runtime_setup.find_dxvk(game_dir, runtime, name, arch=arch)
             if dxvk and not (game_dir / name).exists():
                 prefix_dlls[name.removesuffix(".dll")] = dxvk
-        dsdmo = config.runtime_file(runtime, "plugins", "dsdmo.dll")
-        # Spice2Tux's own plugins are 64-bit.
-        if not opts.get("wine-effects") and dsdmo and arch == "x64":
+        dsdmo = _dsdmo_path(runtime, arch)
+        if not opts.get("wine-effects") and dsdmo:
             prefix_dlls["dsdmo"] = dsdmo
         if info.model == "UJK" and (warp := config.runtime_file(runtime, "plugins", "d3d10warp.dll")):
             prefix_dlls["d3d10warp"] = warp
