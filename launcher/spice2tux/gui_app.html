@@ -463,9 +463,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
         </div>
         <div class="checks">
           <label><input type="checkbox" name="guest"><span>Offline guest mode
-            <small>Saved earlier. Turn this off to manage it in Configure.
-              <span id="ea3-note" hidden>Your server in prop/ still takes priority.</span>
-            </small>
+            <small>Saved earlier. Turn this off to manage it in Configure.</small>
           </span></label>
           <label><input type="checkbox" name="fps"><span>Show DXVK’s FPS counter
             <small>Saved earlier. Configure has its own FPS display.</small>
@@ -1016,7 +1014,6 @@ function showSettings(game) {
 
 // Refresh profile-dependent hints without replacing the draft, cursor or selection.
 function updateSettings(game) {
-  $("ea3-note").hidden = !game.has_ea3_server;
   $("audio-default").textContent = game.profile ? "Default (" + game.default_audio_buffer + " frames)" : "Default";
   const controls = $("settings").elements;
   $("refresh-default").textContent = "Automatic (" + (game.auto_refresh ? game.auto_refresh + " Hz" : "desktop rate") + ")";

@@ -38,7 +38,8 @@ Launch options:
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
   --software-recorder     Not needed anymore: IIDX Play Video records unless `-iidxnorec` is on
   --gpu-profile MODE      AMDGPU clock policy during play (`auto`, `standard`, or `peak`)
-  --guest                 Enable spice2x's local guest server (`-ea`) even without `-url`
+  --guest                 Enable spice2x's local guest server (`-ea`) instead of the server in prop/.
+                          `-url`, `-smartea` and `-ea` in your spice2x options take priority.
   --fps                   Show DXVK FPS HUD
   --no-profile            Skip automatic game-specific window/audio defaults
   --pre-launch CMD        Script (and optional arguments) to run before the game starts, or `none` to ignore a saved one.
@@ -178,11 +179,9 @@ def check_own_prefix(prefix: Path, game_dir: Path) -> None:
                            "or an empty folder to start a new one.")
 
 
-def has_configured_server(info: game.GameInfo) -> bool:
-    if not info.options.keys().isdisjoint({"url", "smartea", "ea"}):
-        return True
-    url = info.ea3_service_url.strip().lower()
-    return bool(url) and not url.startswith(("http://localhost", "http://127.0.0.1"))
+def has_server_option(info: game.GameInfo) -> bool:
+    """Whether spice2x's own options already choose the server. The URL in prop/ doesn't count."""
+    return not info.options.keys().isdisjoint({"url", "smartea", "ea"})
 
 
 def resolve_gpu_profile(opts: dict, state_dir: Path) -> str:
@@ -270,7 +269,7 @@ def build_spice_args(
     inject_rec_fixes: bool = False,
     inject_sub_touch: bool = False,
 ) -> list[str]:
-    """Compose spice2x arguments without clobbering user settings or ea3-config.xml servers."""
+    """Compose spice2x arguments without clobbering user settings."""
     given = info.options.keys()
     windowed = "w" in given  # spice2x's own option decides. Without it, the game runs in full screen.
     defaults: list[str] = []
@@ -279,7 +278,8 @@ def build_spice_args(
         if flag not in given:
             defaults.extend(("-" + flag, *values))
 
-    if guest_fallback and not has_configured_server(info):
+    # Most game data comes with a server URL in prop/, so guest mode has to win over it.
+    if guest_fallback and not has_server_option(info):
         add("ea")
 
     # Wine 11+ split-token UAC makes is_running_as_admin() return false, which
@@ -1112,7 +1112,13 @@ def inspect_setup(
             lines.append(f"{label:<17} {script}")
 
     if info.ea3_service_url:
-        lines.append("EA3 service URL   configured in prop/" + ("" if gui else " (not overridden unless --guest or -url)"))
+        detail = ""
+        if not has_server_option(info):
+            if opts.get("guest"):
+                detail = " (not used in guest mode)"
+            elif not gui:
+                detail = " (not overridden unless --guest or -url)"
+        lines.append("EA3 service URL   configured in prop/" + detail)
 
     if gui:
         lines.append("")
