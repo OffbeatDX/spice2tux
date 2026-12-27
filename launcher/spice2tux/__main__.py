@@ -432,6 +432,15 @@ def _pcsc_filter_path(runtime: Path) -> str | None:
 GAME_LOCALE = "C.UTF-8"
 
 
+def _game_d3dx9_24(info: game.GameInfo, game_dir: Path, arch: str) -> list[str]:
+    """`["d3dx9_24"]` if the game ships a copy it can load. Wine's own can't load meshes, which stops JDZ."""
+    for folder in dict.fromkeys((info.modules_dir, game_dir)):
+        with contextlib.suppress(OSError):
+            if any(p.name.casefold() == "d3dx9_24.dll" and game.pe_machine(p) == arch for p in folder.iterdir()):
+                return ["d3dx9_24"]
+    return []
+
+
 def build_environment(
     opts: dict,
     prefix: Path,
@@ -1531,7 +1540,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         fullscreen_resolution = tdj_fullscreen_resolution(info, monitors) if synced_refresh else None
         env = build_environment(
             opts, prefix, log_dir, runtime, info,
-            linked_dlls=linked,
+            linked_dlls=[*linked, *_game_d3dx9_24(info, game_dir, arch)],
             load_recorder_dll=load_recorder_dll,
             # Vsync runs slow while Wine scales a full screen game (58 FPS instead of 60 or 120).
             synced_refresh=synced_refresh and (windowed or fullscreen_resolution is not None),

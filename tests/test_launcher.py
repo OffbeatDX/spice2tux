@@ -4,6 +4,7 @@ import io
 import os
 from pathlib import Path
 import signal
+import struct
 import tempfile
 import threading
 import unittest
@@ -687,6 +688,68 @@ class LauncherTests(unittest.TestCase):
                 synced_refresh=True, refresh_hz=120, host_rotated=False,
             )
             self.assertIn("dsdmo=b", env_builtin["WINEDLLOVERRIDES"])
+
+    def _launch_overrides(self, files, *, exe="spice.exe", spice_args=(), existing=""):
+        """The DLL overrides a launch uses, for a game folder holding `files` (path: PE machine, or None for empty)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game_dir, prefix = root / "game", root / "pfx"
+            (prefix / "drive_c/windows/system32").mkdir(parents=True)
+            (prefix / "user.reg").write_text('"EmulateModeset"="Y"')
+            for name, machine in {exe: None, **files}.items():
+                path = game_dir / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"" if machine is None else
+                                 b"MZ".ljust(0x3C, b"\0") + struct.pack("<I4sH", 0x40, b"PE\0\0", machine))
+            before = {p: p.read_bytes() for p in game_dir.rglob("*") if p.is_file()}
+            environ = {"HOME": tmp, "XDG_DATA_HOME": str(root / "data")}
+            if existing:
+                environ["WINEDLLOVERRIDES"] = existing
+            opts = {"game": str(game_dir), "runtime": str(root / "rt"), "wine-prefix": str(prefix),
+                    "wine": "wine", "exe": exe}
+            with (
+                mock.patch.dict(os.environ, environ, clear=True),
+                mock.patch.object(config, "bundled_runtime_dir", return_value=root / "none"),
+                mock.patch.object(directx, "prepare", return_value={}),
+                mock.patch.object(display, "list_monitors", return_value={}),
+                mock.patch("shutil.which", side_effect=lambda name: name),
+                mock.patch("subprocess.Popen") as popen,
+            ):
+                popen.return_value.wait.return_value = 0
+                self.assertEqual(cli.run(opts, list(spice_args)), 0)
+            self.assertEqual({p: p.read_bytes() for p in game_dir.rglob("*") if p.is_file()}, before)
+            return popen.call_args.kwargs["env"]["WINEDLLOVERRIDES"].split(";")
+
+    def test_uses_the_d3dx9_24_a_game_ships(self):
+        x86, x64 = 0x014C, 0x8664
+        game_dll = {"modules/bm2dx.dll": x86}
+        for path in ("modules/d3dx9_24.dll", "modules/D3DX9_24.DLL", "d3dx9_24.dll"):
+            with self.subTest(path=path):
+                overrides = self._launch_overrides(game_dll | {path: x86})
+                self.assertEqual(overrides.count("d3dx9_24=n,b"), 1)
+
+        # Files the game can't load don't count, and neither do other versions.
+        for files in ({}, {"modules/d3dx9_24.dll": x64}, {"modules/d3dx9_24.dll": None},
+                      {"modules/d3dx9d_24.dll": x86, "modules/d3dx9_41.dll": x86}):
+            with self.subTest(files=files):
+                self.assertNotIn("d3dx9_24", ";".join(self._launch_overrides(game_dll | files)))
+
+    def test_64_bit_ldj_gets_no_d3dx9_24_override(self):
+        overrides = self._launch_overrides({"modules/bm2dx.dll": 0x8664}, exe="spice64.exe")
+        self.assertEqual(overrides, ["winemenubuilder.exe=d", "mscoree,mshtml="])
+
+    def test_d3dx9_24_override_keeps_existing_overrides(self):
+        overrides = self._launch_overrides({"modules/d3dx9_24.dll": 0x014C}, existing="foo=n;bar=b")
+        self.assertIn("d3dx9_24=n,b", overrides)
+        self.assertEqual(overrides[-2:], ["foo=n", "bar=b"])
+
+    def test_d3dx9_24_is_found_in_a_custom_modules_folder(self):
+        files = {"other/d3dx9_24.dll": 0x014C}
+        self.assertIn("d3dx9_24=n,b", self._launch_overrides(files, spice_args=["-modules", "other"]))
+        self.assertNotIn("d3dx9_24=n,b", self._launch_overrides(files))
+        # The default folder isn't used when another is chosen.
+        files = {"modules/d3dx9_24.dll": 0x014C, "other/bm2dx.dll": 0x014C}
+        self.assertNotIn("d3dx9_24=n,b", self._launch_overrides(files, spice_args=["-modules", "other"]))
 
     def test_generic_ldj_still_gets_stubs_recorder_and_wma_hook(self):
         with tempfile.TemporaryDirectory() as tmp:
