@@ -20,7 +20,7 @@
 
 Spice2Tux is a Linux launcher and runtime for official [spice2x](https://github.com/spice2x/spice2x.github.io).
 
-- **Guided setup:** installs spice2x, DXVK, DirectX and NVIDIA stubs when a game needs them.
+- **Guided setup:** installs spice2x, DXVK, DirectX, LAV Filters and NVIDIA stubs when a game needs them.
 - **Low-latency sound:** supported games play straight to PipeWire, down to 16-frame buffers.
 - **Stay awake:** keeps the screen from sleeping, blanking or locking while a game is running.
 - **Per-game setup:** choose a Wine or Proton version, add pre-launch and post-exit scripts, or create menu and Steam shortcuts.

@@ -59,6 +59,7 @@ def capabilities() -> dict:
         "can_install_nvidia_stubs": runtime_setup is not None,
         "can_install_dxvk": runtime_setup is not None,
         "can_install_directx": runtime_setup is not None,
+        "can_install_lavfilters": runtime_setup is not None,
         "can_fix_card_reader": diagnostics is not None,
         "can_fix_lights": diagnostics is not None,
         "can_diagnostics": diagnostics is not None,
@@ -307,7 +308,8 @@ def _fingerprint(folder: Path) -> str:
                                     _file_version(state_dir / "config.json"))
     prefix = _prefix(state_dir, saved)
     runtime = config.runtime_dir()
-    directories = (folder, folder / "modules", folder / "prop", runtime / "directx", runtime / "stubs64")
+    directories = (folder, folder / "modules", folder / "prop", runtime / "directx", runtime / "lavfilters",
+                   runtime / "stubs64")
     files = [
         folder / "spice64.exe", folder / "spice.exe", folder / "d3d9.dll",
         prefix / "user.reg", prefix / "system.reg", game.spicecfg_path(folder, prefix, cfgpath),
@@ -402,7 +404,7 @@ def _check(folder: Path) -> dict:
 
 
 def _action(action: str, data: dict) -> dict:
-    if action in ("install-dxvk", "install-directx", "install-nvidia-stubs"):
+    if action in ("install-dxvk", "install-directx", "install-lavfilters", "install-nvidia-stubs"):
         if runtime_setup is None:
             raise RequestError(501, "This version of Spice2Tux can’t install runtime components.")
         runtime = config.runtime_dir()
@@ -410,10 +412,13 @@ def _action(action: str, data: dict) -> dict:
             _outside_games(runtime / "stubs64")
             _, tag = runtime_setup.install_nvidia_stubs(runtime)
             return {"ok": True, "message": f"NVIDIA stubs installed (spice2x {tag})."}
-        _outside_games(runtime / "dxvk", runtime / "directx")
+        _outside_games(runtime / "dxvk", runtime / "directx", runtime / "lavfilters")
         if action == "install-dxvk":
             runtime_setup.install_dxvk(runtime)
             return {"ok": True, "message": "DXVK installed."}
+        if action == "install-lavfilters":
+            runtime_setup.install_lavfilters(runtime)
+            return {"ok": True, "message": "LAV Filters installed."}
         runtime_setup.install_directx(runtime)
         return {"ok": True, "message": "DirectX installed."}
     if action == "fix-card-reader":

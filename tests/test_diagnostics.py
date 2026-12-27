@@ -551,6 +551,23 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         # Older 32-bit versions are not known to need them, so they stay optional.
         self.assertEqual(check("LDJ", "x86", "spice.exe"), ("recommended", "recommended"))
 
+    def test_lav_filters_are_recommended_for_32_bit_iidx_only(self):
+        def check(model, arch="x86", exe="spice.exe"):
+            self.info = self.info._replace(model=model, profile=None, options={})
+            data = game.DetectedGameData("game.dll", self.folder / "game.dll", self.folder, arch, exe, "Game")
+            with mock.patch.object(game, "detect_game_data", return_value=data):
+                _, _, checks = self.check_setup({}, tools=("wine", "bsdtar"), gui=True, exe=exe)
+                report, _ = self.check_setup({}, tools=("wine", "bsdtar"), exe=exe)
+            item = next((item for item in checks.items if item["id"] == "lavfilters"), {})
+            return item.get("status"), item.get("action"), "--install-lavfilters" in report
+
+        for model in ("LDJ", "JDZ", "KDZ"):
+            self.assertEqual(check(model), ("recommended", "install-lavfilters", True))
+            with mock.patch.object(cli.lavfilters, "find", return_value=self.folder / "lavfilters"):
+                self.assertEqual(check(model), ("ok", None, False))
+        self.assertEqual(check("L44"), (None, None, False))
+        self.assertEqual(check("LDJ", "x64", "spice64.exe"), (None, None, False))
+
     def test_ujk_needs_dxvk_and_the_dll_wine_lacks(self):
         self.info = game.GameInfo("UJK", "A", None, self.folder / "modules", {}, "")
 

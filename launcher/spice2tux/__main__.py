@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 
-from . import amdgpu, audio, camera, config, diagnostics, directx, display, fonts, game, hooks, inhibit, lights, pcsc, recorder, runtime_setup, shortcuts
+from . import amdgpu, audio, camera, config, diagnostics, directx, display, fonts, game, hooks, inhibit, lavfilters, lights, pcsc, recorder, runtime_setup, shortcuts
 
 LAUNCH_OPTIONS = """
 Launch options:
@@ -69,6 +69,7 @@ Options:
   --install-nvidia-stubs  Download official 64-bit NVIDIA stub DLLs into the Linux runtime (stubs64/) and exit
   --install-dxvk          Download the latest DXVK (64-bit and 32-bit) into the runtime and exit
   --install-directx       Download and verify DirectX June 2010 libraries (64-bit and 32-bit) and exit
+  --install-lavfilters    Download LAV Filters, which 32-bit IIDX needs for its videos, into the runtime and exit
   --check                 Print detected setup and diagnostics without launching
   --gui                   Open the desktop launcher (default with no arguments on a desktop)
   --diagnostics           Print setup, desktop details and recent logs with home paths shortened
@@ -88,7 +89,7 @@ VALUE_FLAGS = {
 BOOL_FLAGS = {
     "--save-config", "--list-games", "--list-wine", "--add-game",
     "--refresh-120", "--keep-refresh", "--wine-effects", "--wine-keysounds",
-    "--software-recorder", "--guest", "--fps", "--install-dxvk", "--install-directx",
+    "--software-recorder", "--guest", "--fps", "--install-dxvk", "--install-directx", "--install-lavfilters",
     "--install-spice2x", "--install-nvidia-stubs",
     "--no-profile", "--check", "--diagnostics", "--fix-card-reader", "--gui",
     "--create-shortcut", "--add-to-steam", "--version", "--help",
@@ -1104,6 +1105,17 @@ def inspect_setup(
             lines.append("XACT sound        64-bit, from DirectX June 2010")
             checks.add("directx", "DirectX June 2010", "ok", "64-bit XACT sound engine")
 
+    if lavfilters.needed(info, arch):
+        if lavfilters.find(runtime) or lavfilters.ready(prefix):
+            lines.append("LAV Filters       available")
+            checks.add("lavfilters", "LAV Filters", "ok", "Videos play inside the game")
+        else:
+            notes.append("LAV Filters is missing, so videos open in a separate window instead of in the game. "
+                         "Run --install-lavfilters to install it.")
+            checks.add("lavfilters", "LAV Filters", "recommended",
+                       "Without it, videos open in a separate window instead of in the game.",
+                       action="install-lavfilters")
+
     sc = pcsc.inspect(filter_available=_pcsc_filter_path(runtime) is not None)
     missing_pcscd = not sc.socket_present and not shutil.which("pcscd")
     checks.card_reader(sc, "scard" in info.options, missing_pcscd)
@@ -1222,7 +1234,8 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             game_dir = Path(entry.path).resolve()
     if opts.get("spice2x-channel") and not opts.get("install-spice2x"):
         raise ValueError("--spice2x-channel needs --install-spice2x")
-    components = {"install-dxvk": "dxvk", "install-directx": "directx", "install-nvidia-stubs": "stubs64"}
+    components = {"install-dxvk": "dxvk", "install-directx": "directx", "install-lavfilters": "lavfilters",
+                  "install-nvidia-stubs": "stubs64"}
     if opts.get("install-spice2x") or any(opts.get(flag) for flag in components):
         runtime = Path(opts["runtime"]).expanduser().resolve() if opts.get("runtime") else config.runtime_dir()
         exe_name = opts.get("exe") or game.default_exe(game_dir)
@@ -1256,6 +1269,9 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             print("Downloading and verifying DirectX June 2010...", flush=True)
             installed = runtime_setup.install_directx(runtime)
             print("Installed DirectX June 2010 libraries:", ", ".join(map(str, installed.values())))
+        if opts.get("install-lavfilters"):
+            print("Downloading LAV Filters...", flush=True)
+            print(f"Installed LAV Filters {lavfilters.VERSION} at {runtime_setup.install_lavfilters(runtime)}")
         return 0
     if opts.get("gui"):
         from . import web_gui
@@ -1446,6 +1462,8 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         if directx.needs_xact(info, game_dir, arch) and not runtime_setup.native_dll(prefix, "xactengine2_10.dll"):
             for dll_path in directx.prepare(game_dir, runtime / "directx", opts.get("dx-redist"), log, xact=True).values():
                 directx.register_xact(wine, boot_env, dll_path, log)
+        if lavfilters.needed(info, arch) and (folder := lavfilters.find(runtime)):
+            lavfilters.register(wine, boot_env, prefix, folder, log)
         # Only the TDJ DLL can record. The LDJ one doesn't load the encoder, even with a patch that forces TDJ mode.
         load_recorder_dll = (info.model == "LDJ" and arch == "x64"
                              and "cfg" not in info.options

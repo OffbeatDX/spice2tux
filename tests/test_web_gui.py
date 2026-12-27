@@ -966,7 +966,8 @@ class ServerTests(IsolatedLibrary):
                 os.utime(path.parent, ns=(parent_time, parent_time))
                 self.assertEqual(fingerprint(), initial)
 
-        for path in (self.game, self.game / "modules", self.game / "prop", runtime / "directx", runtime / "stubs64"):
+        for path in (self.game, self.game / "modules", self.game / "prop", runtime / "directx",
+                     runtime / "lavfilters", runtime / "stubs64"):
             with self.subTest(path=path):
                 path.mkdir(exist_ok=True)
                 before = fingerprint()
@@ -1474,8 +1475,8 @@ class ServerTests(IsolatedLibrary):
             popen.assert_called_once()
 
     def test_capabilities_and_all_actions_when_absent_and_present(self):
-        actions = ["install-dxvk", "install-directx", "fix-card-reader", "create-shortcut", "add-to-steam"]
-        caps = ["can_install_dxvk", "can_install_directx", "can_install_spice2x", "can_install_nvidia_stubs",
+        actions = ["install-dxvk", "install-directx", "install-lavfilters", "fix-card-reader", "create-shortcut", "add-to-steam"]
+        caps = ["can_install_dxvk", "can_install_directx", "can_install_lavfilters", "can_install_spice2x", "can_install_nvidia_stubs",
                 "can_fix_card_reader", "can_fix_lights", "can_diagnostics", "can_shortcuts", "can_choose_wine"]
         self.assertEqual(self.request("/api/state")["capabilities"],
                          dict.fromkeys(caps, False))
@@ -1497,6 +1498,7 @@ class ServerTests(IsolatedLibrary):
                 self.assertNotIn("--check", result["message"])
             runtime.install_dxvk.assert_called_once_with(config.runtime_dir())
             runtime.install_directx.assert_called_once_with(config.runtime_dir())
+            runtime.install_lavfilters.assert_called_once_with(config.runtime_dir())
             diagnostics.apply_card_reader_fix.assert_called_once_with(inspect.return_value, [])
             shortcuts.create_desktop_shortcut.assert_called_once_with(
                 self.game, "My Cabinet", web_gui.LAUNCHER_BIN, desktop_copy=True)

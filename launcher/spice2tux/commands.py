@@ -16,7 +16,7 @@ from . import config, diagnostics, display, game, hooks, lights, pcsc, runtime_s
 LAUNCHER_BIN = Path(__file__).resolve().parents[2] / "bin/spice2tux"
 MARKS = {"ok": "✓", "recommended": "!", "blocking": "✗"}
 INSTALLERS = {"spice2x": "install-spice2x", "dxvk": "install-dxvk", "directx": "install-directx",
-              "nvidia-stubs": "install-nvidia-stubs"}
+              "lavfilters": "install-lavfilters", "nvidia-stubs": "install-nvidia-stubs"}
 
 
 # --- Finding a game -------------------------------------------------------------------------------
@@ -822,11 +822,12 @@ pre-launch and post-exit scripts run in the game folder with SPICE2TUX_GAME_DIR,
 SPICE2TUX_GAME_NAME, SPICE2TUX_GAME_MODEL, SPICE2TUX_HOOK and (for post-exit) SPICE2TUX_EXIT_CODE.
 """),
     "check": Command(check, "check [GAME]", "Check that a game has everything it needs", _GAME_HELP),
-    "install": Command(install, "install COMPONENT... [GAME]", "Download spice2x, DXVK, DirectX or NVIDIA stubs", """
+    "install": Command(install, "install COMPONENT... [GAME]", "Download spice2x, DXVK, DirectX, LAV Filters or NVIDIA stubs", """
 Components:
   spice2x        Goes in the game folder, and needs a GAME. Add --stable or --prerelease to choose a version.
   dxvk           Shared by all games
   directx        DirectX June 2010, shared by all games
+  lavfilters     LAV Filters, for videos in 32-bit IIDX
   nvidia-stubs   Shared by all games
 """),
     "wine": Command(wine, "wine", "Show the Wine and Proton versions you can use"),

@@ -24,7 +24,7 @@ GAMES = {
 }
 
 # Older IIDX model codes. spice2x keeps their settings under the same name as LDJ's.
-_OLD_IIDX = ("JDZ", "KDZ")
+OLD_IIDX = ("JDZ", "KDZ")
 
 # Match the order of check_dll calls in spice2x launcher.cpp, including
 # the markers for games that load system.dll. Profiles are a separate concern.
@@ -310,7 +310,7 @@ def spicecfg_path(game_dir: Path, prefix: Path, override: str | None) -> Path:
 
 
 def saved_options(xml_path: Path, model: str) -> dict[str, str]:
-    title = GAMES.get("LDJ" if model in _OLD_IIDX else model)
+    title = GAMES.get("LDJ" if model in OLD_IIDX else model)
     if not title:
         return {}
     try:
@@ -427,7 +427,7 @@ class GameInfo(NamedTuple):
 
         Patches can change it, so players can override this.
         """
-        always_60 = self.old_ldj or self.model in ("MDX", "PAN", "REC", *_OLD_IIDX)
+        always_60 = self.old_ldj or self.model in ("MDX", "PAN", "REC", *OLD_IIDX)
         if not self.profile and not always_60:
             return None
         forced = self.options.get("graphics-force-refresh", "")

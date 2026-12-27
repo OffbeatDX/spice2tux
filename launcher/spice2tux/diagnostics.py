@@ -272,6 +272,7 @@ _ACTION_LABELS = {
     "install-nvidia-stubs": "Install NVIDIA Stubs",
     "install-dxvk": "Install DXVK",
     "install-directx": "Install DirectX",
+    "install-lavfilters": "Install LAV Filters",
     "fix-card-reader": "Fix Card Reader",
     "fix-lights": "Fix Lights",
 }
@@ -289,7 +290,8 @@ class SetupChecklist:
             package: str | None = None, admin: dict | None = None) -> None:
         item = {
             "id": key, "label": label, "status": status, "detail": detail,
-            "shared": key in ("wine", "locale", "vulkan", "dxvk", "directx", "nvidia_stubs", "gstreamer", "card_reader"),
+            "shared": key in ("wine", "locale", "vulkan", "dxvk", "directx", "lavfilters", "nvidia_stubs", "gstreamer",
+                              "card_reader"),
         }
         if action:
             item.update(action=action, action_label=action_label or _ACTION_LABELS[action])
