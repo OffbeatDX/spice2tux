@@ -800,6 +800,16 @@ def inspect_setup(
         checks.add("spice_exe", "spice2x", "ok", f"{exe_name} is in the game folder.",
                    action="install-spice2x" if can_change else None, action_label="Change version")
 
+    if name := game.unused_ea3_default(game_dir, info.options):
+        detail = f"{name} is missing from the game’s prop folder. Copy it there from prop/defaults."
+        notes.append(detail.replace("’", "'"))
+        checks.add("ea3_config", "EA3 config", "recommended", detail)
+    if paths := game.cabinet_paths(game_dir):
+        detail = (f"prop/avs-config.xml uses folders from an arcade cabinet: {', '.join(paths)}. The game can crash at "
+                  "startup without them. Change them to folders inside the game, such as ./dev/nvram and ./dev/raw.")
+        notes.append(detail)
+        checks.add("avs_config", "AVS config", "recommended", detail)
+
     wine_exe = shutil.which(wine)
     if not wine_exe and opts.get("wine"):
         errors.append(f"Cannot find {wine}. Choose another with --wine NAME, or --wine auto. "
