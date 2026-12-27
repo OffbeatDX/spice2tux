@@ -18,7 +18,7 @@ import urllib.request
 import zipfile
 import zlib
 
-from . import config, directx, game
+from . import config, directx, game, lavfilters
 
 _MIB = 1024 * 1024
 _OPT_ROOT = Path("/opt")
@@ -222,7 +222,7 @@ def _download_verified(url: str, sha256: str, name: str, timeout: int) -> io.Byt
     archive = io.BytesIO()
     _download(url, archive, 64 * _MIB, timeout)
     if hashlib.sha256(archive.getvalue()).hexdigest() != sha256:
-        raise RuntimeError(f"The {name} download doesn't match GitHub's SHA-256 checksum. "
+        raise RuntimeError(f"The {name} download doesn't match the expected SHA-256 checksum. "
                            "Nothing was installed. Try again.")
     archive.seek(0)
     return archive
@@ -561,3 +561,29 @@ def install_directx(runtime: Path, *, url: str = _DIRECTX_URL, timeout: int = 60
             if missing:
                 raise RuntimeError(f"Failed to install {', '.join(sorted(missing))}: {log.getvalue().strip()}")
         return installed
+
+
+def install_lavfilters(runtime: Path, *, url: str = lavfilters.URL, sha256: str = lavfilters.SHA256,
+                       timeout: int = 60) -> Path:
+    folder = runtime / "lavfilters"
+    if folder.is_symlink():
+        raise ValueError(f"Refusing to install LAV Filters through a symlink at {folder}")
+    files = {}
+    with _download_verified(url, sha256, "LAV Filters", timeout) as archive:
+        try:
+            with zipfile.ZipFile(archive) as release:
+                for name in (*lavfilters.FILTERS, *lavfilters.DLLS, *lavfilters.OTHER_FILES):
+                    if release.getinfo(name).file_size > 64 * _MIB:
+                        raise RuntimeError(f"LAV Filters {name} is too large")
+                    files[name] = release.read(name)
+                    if name not in lavfilters.OTHER_FILES and game.pe_machine(files[name]) != "x86":
+                        raise RuntimeError(f"LAV Filters {name} is not a valid x86 binary")
+        except (KeyError, zipfile.BadZipFile, EOFError, zlib.error) as err:
+            raise RuntimeError(f"Invalid LAV Filters archive: {err}") from err
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        for name, data in files.items():
+            (Path(tmp) / name).write_bytes(data)
+        for name in files:
+            (Path(tmp) / name).replace(folder / name)
+    return folder

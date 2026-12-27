@@ -23,7 +23,8 @@ PROGRAM_FILES = (
         "record/nvEncodeAPI64.dll")),
 )
 PROGRAM_FOLDERS = ("runtime/plugins/record", "runtime/plugins/x32", "runtime/plugins", "runtime/bin", "runtime/lib",
-                   "runtime/dxvk", "runtime/directx", "runtime/stubs64", "runtime", "assets", "launcher", "bin", "")
+                   "runtime/dxvk", "runtime/directx", "runtime/lavfilters", "runtime/stubs64", "runtime",
+                   "assets", "launcher", "bin", "")
 BLACKLIST = Path("/etc/modprobe.d/blacklist-pn533.conf")
 
 
