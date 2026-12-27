@@ -1334,6 +1334,7 @@ class ServerTests(IsolatedLibrary):
             mock.patch.object(cli, "inspect_setup", return_value=("", True, checks)) as check,
             mock.patch.object(cli, "prepare_prefix"),
             mock.patch.object(cli, "emulate_display_modes"),
+            mock.patch.object(cli, "replace_japanese_fonts"),
             mock.patch("shutil.which", return_value="/usr/bin/wine"),
             mock.patch.object(sp, "Popen") as popen,
         ):

@@ -306,6 +306,7 @@ class CliTests(GameTestCase):
             mock.patch.object(cli.shutil, "which", return_value="/opt/my-wine"),
             mock.patch.object(cli, "prepare_prefix") as prepare,
             mock.patch.object(cli, "emulate_display_modes"),
+            mock.patch.object(cli, "replace_japanese_fonts"),
             mock.patch.object(cli.sp, "Popen") as popen,
         ):
             popen.return_value.wait.return_value = 0
@@ -354,6 +355,7 @@ class CliTests(GameTestCase):
             mock.patch.object(cli.shutil, "which", return_value="/opt/my-wine") as which,
             mock.patch.object(cli, "prepare_prefix"),
             mock.patch.object(cli, "emulate_display_modes"),
+            mock.patch.object(cli, "replace_japanese_fonts"),
             mock.patch.object(cli.sp, "Popen") as popen,
         ):
             popen.return_value.wait.return_value = 0
