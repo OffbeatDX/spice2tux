@@ -4,7 +4,7 @@
 
 <h1 align="center">Spice2Tux</h1>
 
-<p align="center">Run spice2x games on Linux.</p>
+<p align="center">Run spice2x games on Linux with ease.</p>
 
 <p align="center">
   <a href="https://github.com/OffbeatDX/spice2tux/releases/latest"><strong>Download</strong></a> ·
@@ -18,14 +18,21 @@
   <img src="assets/screenshots/launcher.png" width="100%" alt="The Spice2Tux launcher, with a list of games on the left and the Play button and settings of the selected game on the right">
 </p>
 
-Spice2Tux runs games with the official, unmodified [spice2x](https://github.com/spice2x/spice2x.github.io), and sets up Wine, sound and your monitors for you.
+Spice2Tux is a Linux launcher and runtime for official [spice2x](https://github.com/spice2x/spice2x.github.io).
 
-- **Guided setup:** installs spice2x, DXVK and DirectX when a game needs them.
-- **Low-latency sound:** supported games play straight to PipeWire.
-- **Refresh rate:** switches your monitor to the rate the game expects, and back when you quit.
-- **Subscreens:** on a second monitor with touch, or over the game if you only have one.
-- **Card readers:** works with PC/SC readers, and fixes common driver problems in one click.
-- **Clean game folders:** only adds spice2x, so you can share the folder with Windows.
+- **Guided setup:** installs spice2x, DXVK, DirectX and NVIDIA stubs when a game needs them.
+- **Low-latency sound:** supported games play straight to PipeWire, down to 16-frame buffers.
+- **Stay awake:** keeps the screen from sleeping, blanking or locking while a game is running.
+- **Per-game setup:** choose a Wine or Proton version, add pre-launch and post-exit scripts, or create menu and Steam shortcuts.
+- **Clean game folders:** only adds spice2x to your game folders.
+
+## Built-in Linux & Wine fixes
+
+- **Controller lights & card readers:** one-click setup for arcade controller HID lights and PC/SC readers.
+- **Display & subscreens:** makes refresh rates, portrait rotation, multi-monitor layouts and fullscreen subscreen touch work across X11 and Wayland desktops.
+- **DirectSound effects:** drop-in 32-bit and 64-bit effects so EQ, echo, reverb and other DSP work under Wine.
+- **Play recording & webcams:** hardware-accelerated play recording (with CPU fallback) and Linux webcam support.
+- **Audio, video & locale:** workarounds for missing Wine codecs, exclusive-mode audio, video playback crashes, and fonts on non-English desktops.
 
 ## Install
 
