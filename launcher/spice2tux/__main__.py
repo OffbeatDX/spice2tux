@@ -998,6 +998,7 @@ def inspect_setup(
             folders = dict.fromkeys(str(stubs[name].parent) for name in needed_stubs)
             lines.append(f"NVIDIA stubs      {', '.join(needed_stubs)} ({', '.join(folders)})")
             checks.add("nvidia_stubs", "NVIDIA stubs", "ok", "Shared across your games")
+    if info.model in ("JDZ", "KDZ", "LDJ", "KFC"):
         dsdmo = _dsdmo_path(runtime, arch)
         lines.append(
             f"DirectSound FX    {dsdmo} (prefix-linked)"

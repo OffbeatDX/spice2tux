@@ -606,6 +606,21 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             report, _ = self.check_setup(DIRECTX, tools=("wine",), exe="spice.exe", opts={"wine-effects": True})
             self.assertIn("DirectSound FX    Wine built-in", report)
 
+            for model in ("JDZ", "KDZ"):
+                with self.subTest(model=model), mock.patch.object(
+                    self, "info", self.info._replace(model=model, profile=None, options={})
+                ):
+                    report, _ = self.check_setup({}, tools=("wine",), exe="spice.exe")
+                    self.assertIn(f"DirectSound FX    {dsdmo32} (prefix-linked)", report)
+                    self.assertNotIn("NVIDIA stubs", report)
+
+                    report, _ = self.check_setup({}, tools=("wine",), exe="spice.exe", opts={"wine-effects": True})
+                    self.assertIn("DirectSound FX    Wine built-in", report)
+
+            with mock.patch.object(self, "info", self.info._replace(model="M39", profile="M39", options={})):
+                report, _ = self.check_setup({}, tools=("wine",), exe="spice64.exe")
+                self.assertNotIn("DirectSound FX", report)
+
     def test_64_bit_mdx_needs_a_sound_engine_it_can_load(self):
         def machine(value):
             return b"MZ".ljust(0x3C, b"\0") + (64).to_bytes(4, "little") + b"PE\0\0" + value.to_bytes(2, "little")
