@@ -81,6 +81,15 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("iidxtdjw", parsed)
         self.assertNotIn("1920,0", parsed)
 
+    def test_parse_and_merge_spice_args_preserve_new_value_options(self):
+        parsed = game.parse_spice_args(["-buffersizeunits", "frames", "-iidxrealtekvefx", "software"])
+        self.assertEqual(parsed, {"buffersizeunits": "frames", "iidxrealtekvefx": "software"})
+        merged = cli.merge_spice_args(
+            ["-buffersizeunits", "ms", "-iidxrealtekvefx", "native"],
+            ["-buffersizeunits", "frames"],
+        )
+        self.assertEqual(merged, ["-buffersizeunits", "frames", "-iidxrealtekvefx", "native"])
+
     def test_ea3_configured_server_not_hijacked_by_ea(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

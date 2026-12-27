@@ -254,8 +254,8 @@ VALUE_OPTIONS = {
     "windowsize", "windowpos", "windowborder", "autoorientation",
     "iidxwsubsize", "iidxwsubpos", "sdvxwsubsize", "sdvxwsubpos",
     "popnwsubsize", "popnwsubpos", "audiobackend", "asiodriverid",
-    "asioconvert", "asiobuffersize", "asiodownmix", "exclusivebuffer",
-    "downmix", "resample", "iidxasio", "sdvxasio", "iidxsounddevice",
+    "asioconvert", "asiobuffersize", "asiodownmix", "buffersizeunits", "exclusivebuffer",
+    "downmix", "resample", "iidxasio", "sdvxasio", "iidxsounddevice", "iidxrealtekvefx",
     "iidxtdjcamhookratio", "iidxtdjcamhookoffset", "iidxtdjcamhooktop", "iidxtdjcamhookfront",
     "winedmo", "runas", "graphics-force-refresh", "graphics-force-refresh-sub",
 }
