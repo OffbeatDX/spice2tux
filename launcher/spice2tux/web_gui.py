@@ -268,8 +268,6 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
         "detected_title": detected.title if detected else "",
         "detected_arch": detected.arch if detected else "",
         "detected_spice_exe": detected.spice_exe if detected else "",
-        # The guest-mode note describes the EA3 service URL, independent of flags like -ea.
-        "has_ea3_server": cli.has_configured_server(info._replace(options={})),
         "default_audio_buffer": config.ASIO_DEFAULTS.get(entry.profile, "64"),
         "auto_refresh": info.refresh_hz,
         "has_subscreen": info.has_subscreen,

@@ -92,7 +92,7 @@ class LauncherTests(unittest.TestCase):
         )
         self.assertEqual(merged, ["-buffersizeunits", "frames", "-iidxrealtekvefx", "native"])
 
-    def test_ea3_configured_server_not_hijacked_by_ea(self):
+    def test_only_guest_mode_overrides_ea3_configured_server(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "prop").mkdir()
@@ -105,12 +105,27 @@ class LauncherTests(unittest.TestCase):
             )
             info = game.resolve_game(root, root / "prefix", [])
             self.assertEqual(info.profile, "M39")
-            self.assertTrue(cli.has_configured_server(info))
+            self.assertEqual(info.ea3_service_url, "https://example.network/services")
 
-            args = cli.build_spice_args([], info, {}, guest_fallback=True)
+            args = cli.build_spice_args([], info, {}, guest_fallback=False)
             self.assertNotIn("-ea", args)
             self.assertNotIn("-cmdoverride", args)
             self.assertNotIn("-s", args)
+
+            args = cli.build_spice_args([], info, {}, guest_fallback=True)
+            self.assertEqual(args.count("-ea"), 1)
+            self.assertNotIn("-url", args)
+
+            # spice2x's own server options win, from the command line or from spicecfg.
+            for flags in (["-url", "http://localhost:8083"], ["-smartea"], ["-ea"]):
+                with self.subTest(flags=flags):
+                    chosen = game.resolve_game(root, root / "prefix", flags)
+                    args = cli.build_spice_args(flags, chosen, {}, guest_fallback=True)
+                    self.assertEqual(args.count("-ea"), flags.count("-ea"))
+            for option in ("url", "smartea", "ea"):
+                with self.subTest(spicecfg=option):
+                    chosen = info._replace(options={option: ""})
+                    self.assertNotIn("-ea", cli.build_spice_args([], chosen, {}, guest_fallback=True))
 
     def test_popn_uses_popnwsub_not_sdvxwsub(self):
         with tempfile.TemporaryDirectory() as tmp:

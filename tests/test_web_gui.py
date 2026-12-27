@@ -220,6 +220,11 @@ class ServerTests(IsolatedLibrary):
             self.assertIn(f'id="{control}"', details)
         self.assertNotIn("data-action=", card)
 
+    def test_guest_mode_does_not_claim_the_prop_server_wins(self):
+        _, page = self.request("/")
+        self.assertIn('name="guest"', page)
+        self.assertNotIn("still takes priority", page)
+
     def test_desktop_shortcut_is_opt_in(self):
         _, page = self.request("/")
         self.assertIn('<input type="checkbox" id="desktop-copy">', page)
@@ -662,23 +667,17 @@ class ServerTests(IsolatedLibrary):
             with mock.patch.object(Path, "resolve", side_effect=PermissionError):
                 self.assertFalse(amdgpu.has_amdgpu())
 
-    def test_settings_metadata_uses_ea3_service_and_detected_audio_profile(self):
+    def test_settings_metadata_uses_detected_audio_profile(self):
         generic = self.post_game("config", config={"extra_spice_args": "-ea"})
-        self.assertFalse(generic["has_ea3_server"])
         self.assertEqual(generic["default_audio_buffer"], "64")
         self.assertEqual((generic["auto_refresh"], generic["has_subscreen"]), (None, False))
         (self.game / "prop").mkdir()
-        ea3 = self.game / "prop/ea3-config.xml"
-        ea3.write_text("<ea3><soft><model>LDJ</model></soft>"
-                       "<network><services>http://localhost:8080</services></network></ea3>")
+        (self.game / "prop/ea3-config.xml").write_text("<ea3><soft><model>LDJ</model></soft></ea3>")
         (self.game / "bm2dx.dll").touch()
         (self.game / "libaio.dll").touch()
         iidx = self.post_game("config", config={"extra_spice_args": "-ea -iidxtdj", "audio_preset": "safe"})
-        self.assertFalse(iidx["has_ea3_server"])
         self.assertEqual(iidx["default_audio_buffer"], "32")
         self.assertEqual((iidx["auto_refresh"], iidx["has_subscreen"]), (120, True))
-        ea3.write_text(ea3.read_text().replace("http://localhost:8080", "https://example.net/services"))
-        self.assertEqual(self.request("/api/state")["games"], [iidx | {"has_ea3_server": True}])
 
     def test_library_and_settings_survive_removal_without_game_writes(self):
         (self.game / "prop").mkdir()
@@ -1190,6 +1189,16 @@ class ServerTests(IsolatedLibrary):
             self.assertEqual(ready["status"], "ready")
             self.assertFalse(any("action" in item or "command" in item for item in ready["items"]
                                  if item["id"] != "spice_exe"))
+            (self.game / "prop/ea3-config.xml").write_text(
+                "<ea3><soft><model>LDJ</model></soft>"
+                "<network><services>https://example.net/services</services></network></ea3>")
+            ignored = "(not used in guest mode)"
+            for guest, flags, expected in ((False, "", False), (True, "", True), (True, "-url http://localhost", False)):
+                with self.subTest(guest=guest, flags=flags):
+                    self.post_game("config", config={"guest": guest, "extra_spice_args": flags})
+                    report = self.post_game("check")["report"]
+                    self.assertIn("EA3 service URL   configured in prop/", report)
+                    self.assertEqual(ignored in report, expected)
 
     def test_spice2x_requires_registered_game_data(self):
         download = self.mock_spice2x_download()
