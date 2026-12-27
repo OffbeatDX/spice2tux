@@ -13,9 +13,10 @@ from spice2tux import __main__ as cli
 from spice2tux import audio, camera, config, directx, display, game, pcsc, recorder
 
 def setUpModule():
-    # Don't depend on what's plugged into this computer, or keep its screen on.
+    # Don't depend on what's plugged into this computer, what fonts are installed, or keep its screen on.
     for patch in (mock.patch.object(cli.lights, "SYS_HIDRAW", Path("/nonexistent")),
-                  mock.patch.object(cli.inhibit, "inhibit_idle", lambda *_, **__: contextlib.nullcontext())):
+                  mock.patch.object(cli.inhibit, "inhibit_idle", lambda *_, **__: contextlib.nullcontext()),
+                  mock.patch.object(cli, "replace_japanese_fonts")):
         patch.start()
         unittest.addModuleCleanup(patch.stop)
 

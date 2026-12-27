@@ -9,10 +9,11 @@ import shutil
 import signal
 import subprocess as sp
 import sys
+import tempfile
 import threading
 import time
 
-from . import amdgpu, audio, camera, config, diagnostics, directx, display, game, hooks, inhibit, lights, pcsc, recorder, runtime_setup, shortcuts
+from . import amdgpu, audio, camera, config, diagnostics, directx, display, fonts, game, hooks, inhibit, lights, pcsc, recorder, runtime_setup, shortcuts
 
 LAUNCH_OPTIONS = """
 Launch options:
@@ -624,6 +625,23 @@ def emulate_display_modes(wine: str, env: dict[str, str], prefix: Path, game_dir
     # Set it for the whole prefix: Wine's other processes restore the resolution when the game exits.
     sp.run([wine, "reg", "add", r"HKCU\Software\Wine\X11 Driver", "/v", "EmulateModeset", "/t", "REG_SZ", "/d", "Y", "/f"],
            cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT, check=False)
+
+
+def replace_japanese_fonts(wine: str, env: dict[str, str], prefix: Path, log) -> None:
+    """Point the Japanese Windows fonts that older games ask for at installed ones. See fonts.py."""
+    replacements = fonts.missing_replacements(prefix)
+    if not replacements:
+        return
+    print(f"Japanese fonts: {', '.join(sorted(set(replacements.values())))}", file=log, flush=True)
+    try:
+        # Wine can always reach drive_c, even if the prefix has no Z: drive.
+        with tempfile.NamedTemporaryFile(dir=prefix / "drive_c", prefix="spice2tux-", suffix=".reg") as file:
+            file.write(fonts.registry_file(replacements))
+            file.flush()
+            sp.run([wine, "reg", "import", Path(file.name).name],
+                   cwd=prefix / "drive_c", env=env, stdout=log, stderr=sp.STDOUT, check=False)
+    except OSError as err:
+        print(f"Could not set up Japanese fonts: {err}", file=log, flush=True)
 
 
 def crashed_while_starting(status: int, log_path: Path) -> bool:
@@ -1379,9 +1397,12 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         windowed = "w" in info.options
         if not windowed and "cfg" not in info.options:
             emulate_display_modes(wine, boot_env, prefix, game_dir, log)
+        arch = game.game_arch(game_dir, exe_name)
+        # 64-bit LDJ names one of these fonts too, but also asks for a Japanese character set, so its text already works.
+        if arch == "x86":
+            replace_japanese_fonts(wine, boot_env, prefix, log)
 
         # Collect Linux-only DLL overlays strictly inside prefix/runtime (never touch game_dir).
-        arch = game.game_arch(game_dir, exe_name)
         prefix_dlls: dict[str, Path] = {}
         for name in info.dxvk_dlls:
             dxvk, _ = runtime_setup.find_dxvk(game_dir, runtime, name, arch=arch)
