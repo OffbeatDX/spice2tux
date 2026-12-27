@@ -131,13 +131,14 @@ class CommandTests(unittest.TestCase):
 
     def test_settings_save_show_and_reset(self):
         self.invoke("add", str(self.iidx))
-        self.invoke("settings", "iidx-main", "fps=on", "main-refresh=60", "flags=-scard -url 'a b'", "name=Cab")
+        self.invoke("settings", "iidx-main", "fps=on", "main-refresh=60", "window-mode=wayland", "flags=-scard -url 'a b'", "name=Cab")
         saved = self.saved()
-        self.assertEqual((saved.fps, saved.main_refresh, saved.extra_spice_args), (True, "60", ["-scard", "-url", "a b"]))
+        self.assertEqual((saved.fps, saved.main_refresh, saved.window_mode, saved.extra_spice_args),
+                         (True, "60", "wayland", ["-scard", "-url", "a b"]))
         self.assertEqual(config.load_registry()[0].name, "Cab")
         self.assertRegex(self.invoke("settings"), r"\* fps +on")
         self.invoke("settings", "fps=default", "flags=", "name=default")
-        self.assertEqual(self.saved(), config.GameConfig(main_refresh="60"))
+        self.assertEqual(self.saved(), config.GameConfig(main_refresh="60", window_mode="wayland"))
         self.assertEqual(config.load_registry()[0].name, "beatmania IIDX")
 
     def test_launch_scripts_are_checked_saved_and_cleared(self):

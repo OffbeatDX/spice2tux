@@ -168,6 +168,7 @@ class FontTests(unittest.TestCase):
                     mock.patch.object(display, "list_monitors", return_value={}),
                     mock.patch.object(cli, "prepare_prefix"),
                     mock.patch.object(cli, "emulate_display_modes"),
+                    mock.patch.object(cli, "set_window_mode"),
                     mock.patch.object(cli, "replace_japanese_fonts") as replace,
                     mock.patch.object(sp, "Popen") as popen,
                 ):

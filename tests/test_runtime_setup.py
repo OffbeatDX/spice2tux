@@ -129,6 +129,7 @@ class NvidiaDllTests(RuntimeTest):
             mock.patch.object(setup, "select_wine", return_value=("wine", "system PATH")),
             mock.patch.object(cli, "prepare_prefix"),
             mock.patch.object(cli, "emulate_display_modes"),
+            mock.patch.object(cli, "set_window_mode"),
             mock.patch.object(cli.display, "list_monitors", return_value={}),
             mock.patch.object(directx, "prepare", return_value={}),
             mock.patch("shutil.which", return_value="/usr/bin/wine"),
@@ -166,6 +167,7 @@ class NvidiaDllTests(RuntimeTest):
             mock.patch.object(setup, "select_wine", return_value=("wine", "system PATH")),
             mock.patch.object(cli, "prepare_prefix"),
             mock.patch.object(cli, "emulate_display_modes"),
+            mock.patch.object(cli, "set_window_mode"),
             mock.patch.object(cli.display, "list_monitors", return_value={}),
             mock.patch.object(cli.audio, "find_pipewire_daemon", return_value=None),
             mock.patch.object(cli.recorder, "find_encoder", return_value=None),
@@ -984,6 +986,7 @@ class CliTests(RuntimeTest):
             mock.patch.object(setup, "select_wine", return_value=("wine", "system PATH")),
             mock.patch.object(cli, "prepare_prefix"),
             mock.patch.object(cli, "emulate_display_modes"),
+            mock.patch.object(cli, "set_window_mode"),
             mock.patch.object(cli.display, "list_monitors", return_value=monitors),
             mock.patch.object(cli.audio, "find_pipewire_daemon", return_value=None),
             mock.patch.object(directx, "prepare", return_value={}),
@@ -1147,6 +1150,7 @@ class CliTests(RuntimeTest):
             mock.patch.dict(os.environ, env, clear=True),
             mock.patch.object(cli.display, "list_monitors", return_value={}),
             mock.patch("shutil.which", side_effect=lambda exe: exe),
+            mock.patch.object(cli, "set_window_mode"),
             mock.patch("subprocess.Popen") as popen,
         ):
             popen.return_value.wait.return_value = 0
@@ -1181,6 +1185,7 @@ class CliTests(RuntimeTest):
             mock.patch.object(cli.game, "resolve_game", return_value=info),
             mock.patch.object(cli.display, "list_monitors", return_value={}),
             mock.patch("shutil.which", side_effect=lambda exe: exe),
+            mock.patch.object(cli, "set_window_mode"),
             mock.patch("subprocess.Popen") as popen,
         ):
             popen.return_value.wait.return_value = 0
@@ -1212,8 +1217,10 @@ class CliTests(RuntimeTest):
             mock.patch.object(cli.game, "resolve_game", return_value=info),
             mock.patch.object(cli.directx, "prepare", return_value={}) as directx_files,
             mock.patch.object(cli, "replace_japanese_fonts"),
+            mock.patch.object(cli, "set_window_mode"),
             mock.patch.object(cli.display, "list_monitors", return_value={}),
             mock.patch("shutil.which", side_effect=lambda exe: exe),
+            mock.patch.object(cli, "set_window_mode"),
             mock.patch("subprocess.Popen") as popen,
         ):
             popen.return_value.wait.return_value = 0
@@ -1246,8 +1253,10 @@ class CliTests(RuntimeTest):
                 mock.patch.object(cli.game, "resolve_game", return_value=info),
                 mock.patch.object(cli.directx, "prepare", return_value={}),
                 mock.patch.object(cli, "replace_japanese_fonts"),
+                mock.patch.object(cli, "set_window_mode"),
                 mock.patch.object(cli.display, "list_monitors", return_value={}),
                 mock.patch("shutil.which", side_effect=lambda exe: exe),
+            mock.patch.object(cli, "set_window_mode"),
                 mock.patch("subprocess.Popen") as popen,
             ):
                 popen.return_value.wait.return_value = 0
@@ -1282,6 +1291,7 @@ class CliTests(RuntimeTest):
             mock.patch.object(cli.directx, "prepare", return_value=dlls),
             mock.patch.object(cli.display, "list_monitors", return_value={}),
             mock.patch("shutil.which", side_effect=lambda exe: exe),
+            mock.patch.object(cli, "set_window_mode"),
             mock.patch("subprocess.Popen") as popen,
         ):
             popen.return_value.wait.return_value = 0

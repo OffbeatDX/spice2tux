@@ -526,6 +526,7 @@ class LauncherTests(unittest.TestCase):
                     mock.patch.object(display, "list_monitors", return_value=monitors),
                     mock.patch.object(display, "temporary_orientation", rotation),
                     mock.patch.object(cli, "prepare_prefix"),
+                    mock.patch.object(cli, "set_window_mode"),
                     mock.patch.object(cli, "emulate_display_modes"),
                     mock.patch.object(cli.sp, "Popen") as popen,
                 ):
@@ -570,6 +571,7 @@ class LauncherTests(unittest.TestCase):
                     mock.patch.object(cli.game, "resolve_game", return_value=info),
                     mock.patch.object(display, "list_monitors", return_value={}),
                     mock.patch.object(cli, "prepare_prefix"),
+                    mock.patch.object(cli, "set_window_mode"),
                     mock.patch.object(cli, "emulate_display_modes"),
                     mock.patch.object(cli.diagnostics, "show_error_dialog"),
                     mock.patch.object(cli.inhibit, "inhibit_idle", inhibit_idle),
@@ -775,6 +777,7 @@ class LauncherTests(unittest.TestCase):
                 mock.patch.object(directx, "prepare", return_value={}),
                 mock.patch.object(display, "list_monitors", return_value={}),
                 mock.patch("shutil.which", side_effect=lambda name: name),
+                mock.patch.object(cli, "set_window_mode"),
                 mock.patch("subprocess.Popen") as popen,
             ):
                 popen.return_value.wait.return_value = 0
@@ -987,6 +990,43 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(list(root.glob("spice2x-camera-*")), [])
 
 
+class WindowModeTests(unittest.TestCase):
+    """Wine reads HKCU\\Software\\Wine\\Drivers\\Graphics when its explorer starts."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.prefix = self.root / "pfx"
+        self.prefix.mkdir()
+
+    def run_mode(self, mode, user_reg=None, run=None):
+        if user_reg is not None:
+            (self.prefix / "user.reg").write_text(user_reg)
+        run = run or mock.Mock()
+        with mock.patch.object(cli.sp, "run", run):
+            cli.set_window_mode("/wine/wine", {}, self.prefix, mode, self.root, io.StringIO())
+        return run
+
+    def test_a_matching_first_driver_leaves_the_prefix_alone(self):
+        for reg in ('"Graphics"="x11"', '"Graphics"="x11,wayland"', '"graphics"="x11"'):
+            with self.subTest(reg=reg):
+                run = self.run_mode("x11", reg)
+                run.assert_not_called()
+
+    def test_the_chosen_driver_goes_first(self):
+        run = self.run_mode("wayland", '"Graphics"="x11,wayland"')
+        reg_add, wait_for_desktop = run.call_args_list
+        self.assertEqual(reg_add.args[0][-7:], ["reg", "add", r"HKCU\Software\Wine\Drivers", "/v", "Graphics", "/t", "REG_SZ", "/d", "wayland", "/f"][-7:])
+        self.assertEqual(wait_for_desktop.args[0][0], "/wine/wineserver")
+        run = self.run_mode("x11", '"Graphics"="wayland"')
+        self.assertEqual(run.call_args_list[0].args[0][-3:], ["/d", "x11", "/f"])
+
+    def test_a_fresh_prefix_gets_the_choice_before_its_first_boot(self):
+        run = self.run_mode("wayland")  # No user.reg yet: wineboot hasn't run for this prefix.
+        self.assertEqual(run.call_args_list[0].args[0][-3:], ["/d", "wayland", "/f"])
+
+
 class LaunchScriptTests(unittest.TestCase):
     """Runs real scripts around a stand-in for Wine. Each step adds a line to `trace`."""
 
@@ -1021,7 +1061,8 @@ class LaunchScriptTests(unittest.TestCase):
             (display, "list_monitors", {"side_effect": lambda: self.monitors}),
             (display, "temporary_orientation", {"side_effect": rotate}),
             (cli, "finish_previous_wine", {}), (cli, "share_user_folder", {}),
-            (cli, "set_controller_lights", {}), (cli, "emulate_display_modes", {}),
+            (cli, "set_controller_lights", {}), (cli, "set_window_mode", {}),
+            (cli, "emulate_display_modes", {}),
         ):
             stack.enter_context(mock.patch.object(target, name, **options))
         self.prepare = stack.enter_context(mock.patch.object(cli, "prepare_prefix"))

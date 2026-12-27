@@ -26,6 +26,7 @@ AUDIO_PRESETS = {
 }
 MAIN_REFRESH = ("auto", "60", "120")
 SUB_REFRESH = ("keep", "60", "120")
+WINDOW_MODES = ("x11", "wayland")
 _CHOICES = {
     "audio": ("auto", "pipewire", "wineasio", "wasapi"),
     "audio_preset": ("", *AUDIO_PRESETS),
@@ -33,6 +34,7 @@ _CHOICES = {
     "main_refresh": MAIN_REFRESH,
     "sub_refresh": SUB_REFRESH,
     "controller_mode": ("", "raw", "mapped"),
+    "window_mode": WINDOW_MODES,
 }
 
 
@@ -127,6 +129,7 @@ class GameConfig:
     post_exit: str = ""
     wine_effects: bool = False
     wine_keysounds: bool = False
+    window_mode: str = "x11"
     exe: str = ""
     extra_spice_args: list[str] = field(default_factory=list)
     name: str = ""

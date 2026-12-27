@@ -460,6 +460,13 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
             </select>
             <small>Try a fixed speed if the game stutters.</small>
           </label>
+          <label>Window mode
+            <select name="window_mode">
+              <option value="x11">X11 (recommended)</option>
+              <option value="wayland">Wayland (experimental)</option>
+            </select>
+            <small>Wayland needs Wine 10.10 or newer. Older Wine versions keep using X11.</small>
+          </label>
         </div>
         <div class="checks">
           <label><input type="checkbox" name="guest"><span>Offline guest mode

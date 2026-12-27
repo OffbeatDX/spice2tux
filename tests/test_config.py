@@ -41,6 +41,7 @@ class ConfigTests(GameTestCase):
             audio="wineasio", audio_preset="low", gpu_profile="peak", keep_refresh=True,
             fps=True, guest=True, panel="DP-2", controller_mode="mapped",
             wine="/opt/wine", wine_prefix="/games/pfx", wine_effects=True, wine_keysounds=True, exe="spice.exe",
+            window_mode="wayland",
             pre_launch="/games/my script.sh", post_exit="/games/after",
             extra_spice_args=["-windowpos", "-1920,0", "-scard"], name="ゲーム",
         )
@@ -75,6 +76,7 @@ class ConfigTests(GameTestCase):
         (self.state / "config.json").write_text(json.dumps({
             "unknown": 1, "audio": "broken", "audio_preset": ["low"], "gpu_profile": "high",
             "controller_mode": "bad", "guest": "false", "fps": 1, "wine": "x\x00y", "exe": {},
+            "window_mode": "mac",
             "extra_spice_args": ["-url", 1], "keep_refresh": True, "panel": "HDMI-1",
         }))
         self.assertEqual(config.load_game_config(self.state), config.GameConfig(keep_refresh=True, panel="HDMI-1"))
@@ -186,6 +188,8 @@ class CliTests(GameTestCase):
         self.assertEqual(args, ["--list-games"])
         with self.assertRaises(ValueError):
             cli.parse_cli(["--audio-preset", "invalid"])
+        with self.assertRaises(ValueError):
+            cli.parse_cli(["--window-mode", "mac"])
 
     def test_merge_linux_options_and_override_keep_refresh(self):
         saved = config.GameConfig(
@@ -306,6 +310,7 @@ class CliTests(GameTestCase):
             mock.patch.object(cli.shutil, "which", return_value="/opt/my-wine"),
             mock.patch.object(cli, "prepare_prefix") as prepare,
             mock.patch.object(cli, "emulate_display_modes"),
+            mock.patch.object(cli, "set_window_mode"),
             mock.patch.object(cli, "replace_japanese_fonts"),
             mock.patch.object(cli.sp, "Popen") as popen,
         ):
@@ -355,6 +360,7 @@ class CliTests(GameTestCase):
             mock.patch.object(cli.shutil, "which", return_value="/opt/my-wine") as which,
             mock.patch.object(cli, "prepare_prefix"),
             mock.patch.object(cli, "emulate_display_modes"),
+            mock.patch.object(cli, "set_window_mode"),
             mock.patch.object(cli, "replace_japanese_fonts"),
             mock.patch.object(cli.sp, "Popen") as popen,
         ):

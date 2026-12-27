@@ -37,6 +37,8 @@ Launch options:
   --dx-redist DIR         Local directory containing DirectX June 2010 .cab files
   --wine-effects          Use Wine's built-in dsdmo.dll instead of spice2tux's dsdmo.dll
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
+  --window-mode MODE      How Wine draws the game's window: `x11` through your desktop's X server
+                          (default), or `wayland` natively on Wayland desktops (needs Wine 10.10+)
   --software-recorder     Not needed anymore: IIDX Play Video records unless `-iidxnorec` is on
   --gpu-profile MODE      AMDGPU clock policy during play (`auto`, `standard`, or `peak`)
   --guest                 Enable spice2x's local guest server (`-ea`) instead of the server in prop/.
@@ -84,7 +86,7 @@ VALUE_FLAGS = {
     "--game", "--exe", "--runtime", "--wine", "--wine-prefix",
     "--controller-mode", "--audio", "--audio-preset", "--pw-quantum", "--asio-buffer",
     "--panel", "--dx-redist", "--gpu-profile", "--spice2x-channel",
-    "--main-refresh", "--sub-refresh", "--pre-launch", "--post-exit",
+    "--main-refresh", "--sub-refresh", "--pre-launch", "--post-exit", "--window-mode",
 }
 BOOL_FLAGS = {
     "--save-config", "--list-games", "--list-wine", "--add-game",
@@ -126,6 +128,8 @@ def parse_cli(argv: list[str]) -> tuple[dict, list[str]]:
                 raise ValueError("--spice2x-channel expects stable or prerelease")
             if key == "controller-mode" and val not in ("raw", "mapped"):
                 raise ValueError("--controller-mode expects raw or mapped")
+            if key == "window-mode" and val not in config.WINDOW_MODES:
+                raise ValueError("--window-mode expects x11 or wayland")
             opts[key] = val
         elif arg in BOOL_FLAGS:
             opts[arg[2:]] = True
@@ -544,6 +548,32 @@ def set_controller_mode(wine: str, env: dict[str, str], mode: str, game_dir: Pat
     server = env.get("WINESERVER") or str(Path(wine).with_name("wineserver"))
     with contextlib.suppress(OSError, sp.SubprocessError):
         sp.run([server, "-w"], env=env, stdout=log, stderr=sp.STDOUT, timeout=6, check=True)
+
+
+def set_window_mode(wine: str, env: dict[str, str], prefix: Path, mode: str, game_dir: Path, log) -> None:
+    """Choose the driver Wine draws the game's window with: winex11.drv (through XWayland) or winewayland.drv.
+
+    Wine's explorer reads the driver chain from HKCU\\Software\\Wine\\Drivers\\Graphics, and the prefix's
+    current desktop picks it up from the next launch. `x11` is Wine's own preference order on Linux;
+    `wayland` needs Wine 10.10 or newer, and older versions fall back to X11 by themselves.
+    """
+    current = ""
+    try:
+        for line in (prefix / "user.reg").read_text(errors="replace").splitlines():
+            if line.lower().startswith('"graphics"='):
+                current = line.split('="', 1)[1].split('"', 1)[0]
+    except OSError:
+        pass  # A prefix without user.reg yet takes the value set during wineboot.
+    if current.split(",", 1)[0] == mode:
+        return
+    print(f"Window mode: {mode}", file=log, flush=True)
+    sp.run([wine, "reg", "add", r"HKCU\Software\Wine\Drivers", "/v", "Graphics",
+            "/t", "REG_SZ", "/d", mode, "/f"],
+           cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT, check=True)
+    # Explorer writes user.reg again when the last program exits, so a fresh driver change waits for it.
+    server = env.get("WINESERVER") or str(Path(wine).with_name("wineserver"))
+    with contextlib.suppress(OSError, sp.SubprocessError):
+        sp.run([server, "-w"], env=env, stdout=log, stderr=sp.STDOUT, timeout=30, check=True)
 
 
 LAST_WINE = ".spice2tux-wine"
@@ -1433,6 +1463,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         prepare_prefix(wine, boot_env, prefix, default_prefix,
                        info.profile or (info.model if info.model in game.GAMES else None),
                        game_dir, opts.get("controller-mode"), log)
+        set_window_mode(wine, boot_env, prefix, opts.get("window-mode") or "x11", game_dir, log)
         set_controller_lights(wine, boot_env, prefix, game.spicecfg_path(game_dir, prefix, info.options.get("cfgpath")),
                               state_dir, game_dir, log)
         windowed = "w" in info.options

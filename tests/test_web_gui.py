@@ -468,7 +468,7 @@ class ServerTests(IsolatedLibrary):
             "name", "controller_mode", "audio_preset", "panel", "main_refresh", "sub_refresh",
         ])
         self.assertCountEqual(re.findall(r'name="(\w+)"', advanced), [
-            "audio", "gpu_profile", "keep_refresh", "guest", "fps",
+            "audio", "gpu_profile", "keep_refresh", "guest", "fps", "window_mode",
             "wine_effects", "wine_keysounds", "extra_spice_args", "pre_launch", "post_exit", "wine",
         ])
         self.assertIn('<small id="save-status" role="status">', common)
@@ -700,6 +700,7 @@ class ServerTests(IsolatedLibrary):
         settings = {
             "name": 'Cabinet <one> "A"', "audio": "wineasio", "audio_preset": "balanced",
             "controller_mode": "raw", "panel": "HDMI-1", "gpu_profile": "standard",
+            "window_mode": "wayland",
             "main_refresh": "60", "sub_refresh": "120",
             "keep_refresh": True, "fps": True, "guest": True, "wine_effects": True,
             "wine_keysounds": True,
@@ -724,6 +725,7 @@ class ServerTests(IsolatedLibrary):
         for invalid in (
             None, [], {"unexpected": True}, {"audio": "invalid"}, {"audio_preset": "fast"},
             {"controller_mode": 1}, {"gpu_profile": []}, {"main_refresh": "75"}, {"sub_refresh": "auto"}, {"guest": 1}, {"panel": "DP-\0"},
+            {"window_mode": "mac"}, {"window_mode": ""},
             {"extra_spice_args": ["-k", 7]}, {"extra_spice_args": "'unclosed"},
             {"extra_spice_args": ["\0"]}, {"wine": "/bin/false"}, {"exe": "../file.exe"}, {"wine_prefix": "/tmp"},
             {"pre_launch": "'unclosed"}, {"post_exit": "/bin/true\0"}, {"pre_launch": 1},
@@ -1344,6 +1346,7 @@ class ServerTests(IsolatedLibrary):
             mock.patch.object(cli, "inspect_setup", return_value=("", True, checks)) as check,
             mock.patch.object(cli, "prepare_prefix"),
             mock.patch.object(cli, "emulate_display_modes"),
+            mock.patch.object(cli, "set_window_mode"),
             mock.patch.object(cli, "replace_japanese_fonts"),
             mock.patch("shutil.which", return_value="/usr/bin/wine"),
             mock.patch.object(sp, "Popen") as popen,
