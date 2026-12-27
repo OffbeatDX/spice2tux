@@ -367,6 +367,52 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("maxFrameRate = 60;", display.dxvk_config(False, 60))
             self.assertEqual(game.GameInfo("KFC", "G", "KFC", root, {}, "").refresh_hz, 120)
 
+    def test_older_iidx_always_runs_at_60_hz(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "prop").mkdir()
+            (root / "modules").mkdir()
+            (root / "modules/bm2dx.dll").touch()
+            xml = root / "spicetools.xml"
+
+            def resolve(model, *args, spec="A", **kwargs):
+                (root / "prop/ea3-config.xml").write_text(
+                    f"<ea3><soft><model>{model}</model><spec>{spec}</spec></soft></ea3>")
+                return game.resolve_game(root, root / "prefix", ["-cfgpath", str(xml), *args], **kwargs)
+
+            forced = ("-graphics-force-refresh", "120")
+            for model in ("JDZ", "KDZ", "LDJ"):
+                for args in ((), ("-iidxtdj",), ("-iidxtdjw",)):
+                    with self.subTest(model=model, args=args):
+                        info = resolve(model, *args)
+                        self.assertEqual((info.profile, info.refresh_hz, info.has_subscreen), (None, 60, False))
+                        self.assertEqual(resolve(model, *args, use_profiles=False).refresh_hz, 60)
+                        self.assertEqual(resolve(model, *args, *forced).refresh_hz, 120)
+                        self.assertEqual(cli.main_refresh({"main-refresh": "120"}, info), 120)
+                self.assertIsNone(game.detect_profile(root, root / "modules", model, "A", {}))
+
+                # A rate set in spicecfg counts too. spice2x saves all three under one name.
+                xml.write_text('<games><game name="Beatmania IIDX"><options>'
+                               '<option name="graphics-force-refresh" value="75"/></options></game></games>')
+                self.assertEqual(resolve(model).refresh_hz, 75)
+                xml.unlink()
+
+            # libaio.dll can be next to the game's DLL or in the game folder.
+            for libaio in (root / "modules/libaio.dll", root / "libaio.dll"):
+                libaio.touch()
+                for spec in ("A", "D"):
+                    for args, hz in (((), 60), (("-iidxtdj",), 120), (("-iidxtdjw",), 120)):
+                        with self.subTest(libaio=libaio, spec=spec, args=args):
+                            info = resolve("LDJ", *args, spec=spec)
+                            self.assertEqual((info.profile, info.refresh_hz), ("LDJ", hz))
+                            self.assertEqual(info.has_subscreen, hz == 120)
+                            self.assertEqual(resolve("LDJ", *args, *forced, spec=spec).refresh_hz, 120)
+                            # Turning profiles off still leaves a newer game's rate alone.
+                            self.assertIsNone(resolve("LDJ", *args, spec=spec, use_profiles=False).refresh_hz)
+                for model in ("JDZ", "KDZ"):
+                    self.assertIsNone(game.detect_profile(root, root / "modules", model, "A", {}))
+                libaio.unlink()
+
     def test_refresh_choices(self):
         def info(model="KFC", profile="KFC", **options):
             return game.GameInfo(model, "G", profile, Path("/m"), options, "")

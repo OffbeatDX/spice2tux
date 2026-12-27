@@ -22,6 +22,9 @@ GAMES = {
     "M39": Title("Pop'n Music", "pop'n music", "popn.dll", 44100),
 }
 
+# Older IIDX model codes. spice2x keeps their settings under the same name as LDJ's.
+_OLD_IIDX = ("JDZ", "KDZ")
+
 # Match the order of check_dll calls in spice2x launcher.cpp, including
 # the markers for games that load system.dll. Profiles are a separate concern.
 _GAME_DLLS = {
@@ -306,15 +309,15 @@ def spicecfg_path(game_dir: Path, prefix: Path, override: str | None) -> Path:
 
 
 def saved_options(xml_path: Path, model: str) -> dict[str, str]:
-    if model not in GAMES:
+    title = GAMES.get("LDJ" if model in _OLD_IIDX else model)
+    if not title:
         return {}
     try:
         root = ET.parse(xml_path).getroot()
     except (OSError, ET.ParseError, ValueError, LookupError):
         return {}
-    target_name = GAMES[model].settings_name
     for node in root.findall("game"):
-        if node.get("name") == target_name:
+        if node.get("name") == title.settings_name:
             saved: dict[str, str] = {}
             for opt in node.findall("options/option"):
                 name = opt.get("name", "")
@@ -360,10 +363,14 @@ def read_identity(game_dir: Path, prefix: Path, override: str | None) -> tuple[s
     return model, spec, service_url
 
 
+def has_libaio(game_dir: Path, modules_dir: Path) -> bool:
+    """Whether this LDJ is new enough for TDJ mode. Older ones don't ship libaio.dll and always run at 60 Hz."""
+    return any((base / "libaio.dll").is_file() for base in (modules_dir, game_dir))
+
+
 def detect_profile(game_dir: Path, modules_dir: Path, model: str, spec: str, options: dict[str, str]) -> str | None:
-    if model == "LDJ":
-        if any((base / "libaio.dll").is_file() for base in (modules_dir, game_dir)):
-            return "LDJ"
+    if model == "LDJ" and has_libaio(game_dir, modules_dir):
+        return "LDJ"
     if model == "M39" and spec == "D" and (modules_dir / "libaio-iob2_video.dll").is_file():
         return "M39"
     if model == "KFC" and spec in ("G", "H"):
@@ -378,6 +385,7 @@ class GameInfo(NamedTuple):
     modules_dir: Path
     options: dict[str, str]
     ea3_service_url: str
+    old_ldj: bool = False  # LDJ without libaio.dll, unlike a newer one with its profile turned off.
 
     @property
     def is_tdj(self) -> bool:
@@ -389,13 +397,14 @@ class GameInfo(NamedTuple):
 
         Patches can change it, so players can override this.
         """
-        if not self.profile and self.model not in ("MDX", "PAN", "REC"):
+        always_60 = self.old_ldj or self.model in ("MDX", "PAN", "REC", *_OLD_IIDX)
+        if not self.profile and not always_60:
             return None
         forced = self.options.get("graphics-force-refresh", "")
         if forced.isdecimal() and int(forced):
             return int(forced)
-        # DDR, NOSTALGIA and DANCERUSH run at 60 Hz, and so does IIDX unless it's in TDJ (Lightning) mode.
-        return 60 if self.model in ("MDX", "PAN", "REC") or self.model == "LDJ" and not self.is_tdj else 120
+        # DDR, NOSTALGIA, DANCERUSH and older IIDX run at 60 Hz. Newer IIDX does too, except in TDJ (Lightning) mode.
+        return 60 if always_60 or self.model == "LDJ" and not self.is_tdj else 120
 
     @property
     def dxvk_dlls(self) -> tuple[str, ...]:
@@ -426,11 +435,13 @@ def resolve_game(game_dir: Path, prefix: Path, spice_args: list[str], *, use_pro
     title = GAMES.get(model)
     modules_dir = base if "modules" in options else base / "modules"
     profile = None
+    old_ldj = False
     if title:
         for folder in (base, base / "modules"):
             if (folder / title.dll).is_file():
                 modules_dir = folder
+                old_ldj = model == "LDJ" and not has_libaio(game_dir, modules_dir)
                 if use_profiles and "exec" not in options:
                     profile = detect_profile(game_dir, modules_dir, model, spec, options)
                 break
-    return GameInfo(model, spec, profile, modules_dir, options, service_url)
+    return GameInfo(model, spec, profile, modules_dir, options, service_url, old_ldj)
