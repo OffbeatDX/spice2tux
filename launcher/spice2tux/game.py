@@ -4,6 +4,7 @@ import mmap
 import os
 from pathlib import Path, PureWindowsPath
 import pwd
+import re
 import struct
 from typing import NamedTuple
 import xml.etree.ElementTree as ET
@@ -328,17 +329,46 @@ def saved_options(xml_path: Path, model: str) -> dict[str, str]:
     return {}
 
 
+_EA3_NAMES = ("ea3-config.xml", "ea3-cfg.xml", "eamuse-config.xml")
+
+
 def ea3_files(game_dir: Path, prefix: Path, override: str | None) -> list[Path]:
     prop = game_dir / "prop"
     if override:
         candidates = [resolve_wine_path(game_dir, prefix, override)]
     else:
-        names = ("ea3-config.xml", "ea3-cfg.xml", "eamuse-config.xml")
-        candidates = [prop / name for name in names if (prop / name).is_file()]
+        candidates = [prop / name for name in _EA3_NAMES if (prop / name).is_file()]
     ident = prop / "ea3-ident.xml"
     if ident.is_file():
         candidates.append(ident)
     return candidates
+
+
+def unused_ea3_default(game_dir: Path, options: dict[str, str]) -> str | None:
+    """The EA3 config that is only in prop/defaults, when the game has none to use."""
+    prop = game_dir / "prop"
+    if options.get("e") or any((prop / name).is_file() for name in _EA3_NAMES):
+        return None
+    return next((name for name in _EA3_NAMES if (prop / "defaults" / name).is_file()), None)
+
+
+def cabinet_paths(game_dir: Path) -> list[str]:
+    """Folders on a cabinet's own drives that prop/avs-config.xml still points to."""
+    try:
+        data = (game_dir / "prop/avs-config.xml").read_bytes()
+        try:
+            text = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = data.decode("cp932", errors="replace")
+        # The text is already decoded, and stray dashes in a comment would stop the parser.
+        root = ET.fromstring(re.sub(r"<\?xml.*?\?>|<!--.*?-->", "", text, flags=re.DOTALL))
+    except (OSError, ET.ParseError):
+        return []
+    values = [node.text or "" for node in root.iterfind("fs//device")]
+    values += [node.get("src", "") for node in root.iterfind("fs//vfs")]
+    # Skip a bare drive such as E:\. Newer games can mount one next to their own ./dev folders.
+    return list(dict.fromkeys(value for value in map(str.strip, values)
+                              if re.match(r"[A-Za-z]:[/\\]+[^/\\]", value)))
 
 
 def read_identity(game_dir: Path, prefix: Path, override: str | None) -> tuple[str, str, str]:

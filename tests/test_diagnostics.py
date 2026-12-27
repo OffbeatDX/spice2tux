@@ -863,6 +863,78 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("--fix-card-reader", report)
         self.assertNotIn(diagnostics.install_hint("void", "pcsc"), report)
 
+    def prop_check(self, key):
+        """The detail of one checklist item, after confirming the CLI report agrees."""
+        _, _, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True)
+        item = next((item for item in checks.items if item["id"] == key), None)
+        report, ok = self.check_setup(DIRECTX, tools=("wine",))
+        self.assertTrue(ok)
+        if item is None:
+            self.assertNotIn("prop/", report)
+            return None
+        self.assertEqual(item["status"], "recommended")
+        self.assertIn("Note  " + item["detail"].replace("’", "'"), report)
+        return item["detail"]
+
+    def test_cabinet_paths_in_avs_config(self):
+        path = self.folder / "prop/avs-config.xml"
+        path.parent.mkdir()
+
+        def check(fs, encoding="cp932", declared="Shift-JIS", junk=b""):
+            data = (f'<?xml version="1.0" encoding="{declared}"?>\n<!-- 設定ファイル 表示 -->\n<config><fs>'
+                    f'<root><device __type="str">.</device></root>{fs}</fs></config>').encode(encoding)
+            data = data.replace("設定".encode(encoding), "設定".encode(encoding) + junk)
+            path.write_bytes(data)
+            detail = self.prop_check("avs_config")
+            self.assertEqual(path.read_bytes(), data)
+            return detail
+
+        old = ('<nvram><device __type="str">{0}/nvram</device><!-- 保存先 <device __type="str">e:\\avs_conf</device> -->'
+               '</nvram><raw><device __type="str">{0}/raw</device></raw>')
+        new = '<mounttable><vfs name="boot" fstype="fs" src="{}" dst="/dev/raw" opt="vf=1,posix=1"/></mounttable>'
+        cabinet = old.format("D:/JDZ-001/contents/dev")
+        for name, options in {
+            "Shift-JIS": {},
+            "broken Shift-JIS": {"junk": b"\x81 \xff"},
+            "dashes in a comment": {"junk": b" -- "},
+            "UTF-8": {"encoding": "utf-8", "declared": "UTF-8"},
+            "UTF-8 with a BOM": {"encoding": "utf-8-sig", "declared": "UTF-8"},
+        }.items():
+            with self.subTest(name):
+                detail = check(cabinet, **options)
+                self.assertIn(": D:/JDZ-001/contents/dev/nvram, D:/JDZ-001/contents/dev/raw. ", detail)
+                self.assertNotIn("avs_conf", detail)
+                self.assertIsNone(check(old.format("./dev"), **options))
+        for src in ("D:/JDZ-001/raw", "E:\\conf\\raw", " f:/var "):
+            with self.subTest(src):
+                self.assertIn(src.strip(), check(new.format(src)))
+        for src in ("./dev/raw", "dev/raw", ".\\dev\\raw", "/dev/nvram2", "E:\\", ""):
+            with self.subTest(src):
+                self.assertIsNone(check(new.format(src)))
+        with self.subTest("invalid XML"):
+            self.assertIsNone(check("<raw>"))
+
+    def test_ea3_config_left_in_defaults(self):
+        self.assertIsNone(self.prop_check("ea3_config"))  # No prop folder.
+        prop = self.folder / "prop"
+        (prop / "defaults").mkdir(parents=True)
+        self.assertIsNone(self.prop_check("ea3_config"))
+        for name in ("ea3-config.xml", "ea3-cfg.xml", "eamuse-config.xml"):
+            with self.subTest(name):
+                default = prop / "defaults" / name
+                default.touch()
+                self.assertIn(name, self.prop_check("ea3_config"))
+                self.assertFalse((prop / name).exists())
+                info = self.info
+                self.info = info._replace(options={**info.options, "e": "prop/custom.xml"})
+                self.assertIsNone(self.prop_check("ea3_config"))
+                self.info = info
+                # Any of the names will do.
+                (prop / "ea3-cfg.xml").touch()
+                self.assertIsNone(self.prop_check("ea3_config"))
+                (prop / "ea3-cfg.xml").unlink()
+                default.unlink()
+
     def test_optional_warnings_do_not_fail_setup(self):
         self.info = self.info._replace(profile=None, options={})
         report, ok = self.check_setup(DIRECTX, tools=("wine",), video=(False, ["h264parse"]))
