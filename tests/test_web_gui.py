@@ -624,7 +624,7 @@ class ServerTests(IsolatedLibrary):
         # Options spicecfg already has don't get a second switch here.
         for control in ("scard", "iidxtdj"):
             self.assertNotIn(f'id="{control}"', page)
-        self.assertNotIn("TDJ", page)
+        self.assertNotIn("TDJ", settings)
         for control in ("autoorientation", "audio-default"):
             self.assertIn(f'id="{control}"', common)
         orientation = common.split('id="autoorientation">', 1)[1].split("</select>", 1)[0]
@@ -1688,10 +1688,6 @@ class ServerTests(IsolatedLibrary):
             self.post_game("launch", mode="cfg")
             self.assertEqual(popen.call_args.args[0], command + ["--", "-cfg"])
             proc.poll.return_value = 0
-            self.post_game("launch", mode="play", audio_preset="huge", status=400)
-            self.post_game("launch", mode="play", audio_preset="safe")
-            self.assertEqual(popen.call_args.args[0], command + ["--audio-preset", "safe"])
-            self.assertEqual(config.load_game_config(self.state).audio_preset, "")
 
     def test_audio_advice_is_shown_until_dismissed(self):
         (self.game / "spice64.exe").touch()
@@ -1704,6 +1700,11 @@ class ServerTests(IsolatedLibrary):
             self.assertEqual(shown["audio_advice"], {"kind": "try", "preset": "balanced", "sessions": 2})
             self.assertEqual(shown["last_audio"], "PipeWire, 32 frames, 9 dropouts in 10 minutes")
             self.request("/api/actions/dismiss-audio-advice", {"path": str(self.root / "other")}, status=400)
+            self.request("/api/actions/try-audio-advice", {"path": self.path})
+            shown = self.request("/api/state")["games"][0]
+            self.assertEqual(shown["audio_advice"], {"kind": "next", "preset": "balanced"})
+            self.request("/api/actions/dismiss-audio-advice", {"path": self.path})  # Cancels it.
+            self.assertEqual(self.request("/api/state")["games"][0]["audio_advice"]["kind"], "try")
             self.request("/api/actions/dismiss-audio-advice", {"path": self.path})
             shown = self.request("/api/state")["games"][0]
             self.assertIsNone(shown["audio_advice"])
@@ -1737,6 +1738,23 @@ class ServerTests(IsolatedLibrary):
             info.options["wasapishared"] = ""
             self.assertIn("spice2x", self.request("/api/state")["games"][0]["auto_audio"])
 
+    def test_rate_and_touch_panel_allow_for_tdj_launch_arguments(self):
+        (self.game / "spice64.exe").touch()
+        self.post_game("add")
+        info = game.GameInfo("LDJ", "A", "LDJ", self.game, {}, "")
+        keys = ("auto_refresh", "refresh_by_mode", "has_subscreen", "subscreen_by_mode")
+        for options, profile, expected in (
+            ({}, "LDJ", (60, True, True, True)),
+            ({"iidxtdj": ""}, "LDJ", (120, False, True, False)),
+            ({"graphics-force-refresh": "144"}, "LDJ", (144, False, True, True)),
+            ({"iidxnosub": ""}, "LDJ", (60, True, False, False)),
+            ({}, None, (60, False, False, False)),  # Too old for TDJ mode.
+        ):
+            with self.subTest(options=options, profile=profile), mock.patch.object(
+                    game, "resolve_game", return_value=info._replace(options=options, profile=profile, old_ldj=not profile)):
+                shown = self.request("/api/state")["games"][0]
+                self.assertEqual(tuple(shown[key] for key in keys), expected)
+
     @unittest.skipUnless(NODE, "Node.js is needed to label the settings")
     def test_automatic_choices_say_what_they_pick(self):
         _, page = self.request("/")
@@ -1761,6 +1779,10 @@ class ServerTests(IsolatedLibrary):
             assert.equal(text("sub-refresh-default"), "Keep desktop rate (60 Hz)");
             assert.equal(text("orientation-default"), "Keep desktop orientation (landscape)");
             assert.deepEqual([c.panel.label.hidden, c.audio_preset.label.hidden], [false, false]);
+            assert.doesNotMatch(text("panel-hint"), /TDJ/);
+            updateSettings({...game, auto_refresh: 60, refresh_by_mode: true, subscreen_by_mode: true});
+            assert.equal(text("refresh-default"), "Automatic (120 Hz in TDJ, 60 Hz in LDJ)");
+            assert.match(text("panel-hint"), /in TDJ mode/);
             c.panel.value = "DP-3";
             updateSettings(game);
             assert.equal(text("sub-refresh-default"), "Keep desktop rate (75 Hz)");
@@ -1801,19 +1823,21 @@ class ServerTests(IsolatedLibrary):
             showAudioAdvice(false);
             assert.equal($("audio-advice").hidden, false);
             assert.match($("audio-advice-text").textContent, /in 2 recent sessions. Balanced/);
-            // Nothing else can start while the trial is starting.
+            refreshGame = async game => calls.push(["refresh", game.path]);
             updateStatus = realUpdateStatus;
             showReadiness = updateHealthButtons = () => "";
             updateStatus();
             assert.equal($("audio-try").disabled, false);
             $("audio-try").onclick();
-            for (const id of ["audio-try", "audio-keep", "audio-dismiss", "play", "cfg", "remove"]) {
-                assert.equal($(id).disabled, true, id);
-            }
+            assert.equal($("audio-try").disabled, true);
             await tick();
-            running.clear();
+            assert.equal($("audio-try").disabled, false);
             updateStatus = () => {};
-            assert.deepEqual(calls.pop(), ["games/launch", {path: selected.path, mode: "play", audio_preset: "balanced"}]);
+            assert.deepEqual(calls.splice(0), [["actions/try-audio-advice", {path: selected.path}], ["refresh", selected.path]]);
+            selected.audio_advice.kind = "next";
+            showAudioAdvice(false);
+            assert.match($("audio-advice-text").textContent, /next launch will use Balanced/);
+            assert.deepEqual([$("audio-try").hidden, $("audio-keep").hidden, $("audio-dismiss").textContent], [true, true, "Cancel"]);
             selected.audio_advice.kind = "keep";
             showAudioAdvice(false);
             assert.equal($("audio-try").hidden, true);
@@ -1822,8 +1846,7 @@ class ServerTests(IsolatedLibrary):
             assert.deepEqual(calls.pop(), ["edit", "balanced"]);
             $("audio-dismiss").onclick();
             await tick();
-            assert.deepEqual(calls.pop(), ["actions/dismiss-audio-advice", {path: selected.path}]);
-            assert.equal(selected.audio_advice, null);
+            assert.deepEqual(calls, [["actions/dismiss-audio-advice", {path: selected.path}], ["refresh", selected.path]]);
             selected.audio_advice = {kind: "keep", preset: "gone"};
             showAudioAdvice(false);
             assert.equal($("audio-advice").hidden, true);

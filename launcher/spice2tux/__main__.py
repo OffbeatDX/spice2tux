@@ -1384,6 +1384,14 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
 
     if not (game_dir / exe_name).is_file():
         raise RuntimeError(f"Missing {exe_name} in {game_dir}")
+
+    # A buffer chosen with Try Once. One given on the command line still wins.
+    trial = ""
+    if ("cfg" not in info.options and explicit_opts.isdisjoint({"audio-preset", "pw-quantum", "asio-buffer"})
+            and opts.get("audio", "auto") in ("auto", "pipewire") and audio.use_bridge("auto", info.options)):
+        trial = audio_health.next_preset(state_dir, info.profile, saved)
+        if trial:
+            buffers = config.buffer_prefs(state_dir, info.profile, opts | {"audio-preset": trial})
     resolved_wine = shutil.which(wine)
     if not resolved_wine:
         raise RuntimeError(f"Cannot find Wine executable: {wine}. See --list-wine.")
@@ -1575,7 +1583,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
                 backend = "spice2x audio settings"
             else:
                 backend, reason = "Wine WASAPI", audio_error
-            preset = opts.get("audio-preset", "") if "audio-preset" in explicit_opts else ""
+            preset = trial or (opts.get("audio-preset", "") if "audio-preset" in explicit_opts else "")
             session = audio_health.Session(
                 time.time(), backend, reason, *audio_size, **counts, trial="" if preset == saved.audio_preset else preset)
             with contextlib.suppress(OSError):

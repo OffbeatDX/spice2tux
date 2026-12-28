@@ -1,6 +1,7 @@
 """Preflight checks and support tools without real desktop or root operations."""
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import shlex
@@ -1091,6 +1092,24 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             cli.run(opts, [])
             self.assertEqual(cli.audio_health.sessions(state), [])  # Too short to mean anything.
             with mock.patch.object(cli.audio_health, "MIN_SESSION", 0):
+                cli.run(opts | {"audio-preset": "safe"}, [])
+                cli.run(opts | {"audio": "wineasio"}, [])
+                # A buffer chosen with Try Once applies to any launch that doesn't set its own.
+                (state / "audio.json").write_text(json.dumps(
+                    {"sessions": [], "next": {"preset": "balanced", "from": [32, 64]}}))
+                with (mock.patch.object(cli.audio, "find_pipewire_daemon", return_value=self.root),
+                      mock.patch.object(cli.audio, "find_asio_dll", return_value=self.root),
+                      mock.patch.object(cli.audio, "register_asio_dll", return_value=True),
+                      mock.patch.object(cli.audio, "run_pipewire_daemon", side_effect=RuntimeError("no")) as bridge,
+                      mock.patch.object(cli.game, "game_arch", return_value="x64")):
+                    cli.run(opts, [])
+                    self.assertEqual((bridge.call_args.kwargs["quantum"], bridge.call_args.kwargs["block"]), ("64", "64"))
+                    cli.run(opts | {"audio-preset": "safe"}, [])
+                    self.assertEqual(bridge.call_args.kwargs["block"], "128")
+                explicit, tried = cli.audio_health.sessions(state)
+                self.assertEqual((explicit.trial, tried.trial), ("safe", "balanced"))
+                self.assertIn("didn’t start", tried.reason)
+                (state / "audio.json").unlink()
                 cli.run(opts | {"audio-preset": "safe"}, [])
                 cli.run(opts | {"audio": "wineasio"}, [])
                 info.options["wasapishared"] = ""

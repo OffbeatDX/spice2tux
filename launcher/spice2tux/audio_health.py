@@ -157,13 +157,18 @@ def sessions(state_dir: Path) -> list[Session]:
     return found
 
 
-def _save(state_dir: Path, recent: list[Session], dismissed: str) -> None:
-    data = {"sessions": [asdict(session) for session in recent[:KEEP]], "dismissed": dismissed}
-    config._atomic_write(_path(state_dir), json.dumps(data, indent=2) + "\n")
+def _save(state_dir: Path, **changes) -> None:
+    config._atomic_write(_path(state_dir), json.dumps(_load(state_dir) | changes, indent=2) + "\n")
 
 
 def record(state_dir: Path, session: Session) -> None:
-    _save(state_dir, [session, *sessions(state_dir)], str(_load(state_dir).get("dismissed") or ""))
+    recent = [session, *sessions(state_dir)][:KEEP]
+    changes = {"sessions": [asdict(item) for item in recent]}
+    # A launch that failed or couldn't use PipeWire didn't test the buffer, so the next one still will.
+    upcoming = _load(state_dir).get("next")
+    if session.backend == PIPEWIRE and isinstance(upcoming, dict) and upcoming.get("preset") == session.trial:
+        changes["next"] = None
+    _save(state_dir, **changes)
 
 
 def _key(advice: dict, current: Size) -> str:
@@ -199,24 +204,46 @@ def _advice(recent: list[Session], size: Callable[[str], Size], current: Size) -
     return None
 
 
-def advice(state_dir: Path, profile: str | None, saved: config.GameConfig) -> dict | None:
-    """A buffer worth trying ("try"), or one that worked when tried ("keep"). Never changes anything itself."""
-    if saved.audio not in ("auto", "pipewire") or profile not in config.ASIO_DEFAULTS:
-        return None
-
+def _sizes(state_dir: Path, profile: str | None) -> Callable[[str], Size]:
     def size(preset: str) -> Size:
         # Sizes set one by one in a terminal win over a preset, so ask for what would really be used.
         prefs = config.buffer_prefs(state_dir, profile, {"audio-preset": preset})
         return int(prefs["pw-quantum"].requested), int(prefs["asio-buffer"].requested)
+    return size
 
+
+def next_preset(state_dir: Path, profile: str | None, saved: config.GameConfig) -> str:
+    """The buffer the player chose to try on the next launch, unless they've changed the setting since."""
+    upcoming = _load(state_dir).get("next")
+    if not isinstance(upcoming, dict) or profile not in config.ASIO_DEFAULTS:
+        return ""
+    preset = upcoming.get("preset")
+    current = _sizes(state_dir, profile)(saved.audio_preset)
+    return preset if preset in tuple(config.AUDIO_PRESETS) and upcoming.get("from") == list(current) else ""
+
+
+def advice(state_dir: Path, profile: str | None, saved: config.GameConfig) -> dict | None:
+    """A buffer worth trying ("try"), one waiting for the next launch ("next"), or one that worked ("keep")."""
+    if saved.audio not in ("auto", "pipewire") or profile not in config.ASIO_DEFAULTS:
+        return None
+    if preset := next_preset(state_dir, profile, saved):
+        return {"kind": "next", "preset": preset}
+    size = _sizes(state_dir, profile)
     current = size(saved.audio_preset)
     found = _advice(sessions(state_dir), size, current)
     return found if found and _key(found, current) != _load(state_dir).get("dismissed") else None
 
 
+def try_next(state_dir: Path, profile: str | None, saved: config.GameConfig) -> None:
+    """Use the suggested buffer for the next launch, from any launcher."""
+    found = advice(state_dir, profile, saved)
+    if found and found["kind"] == "try":
+        current = _sizes(state_dir, profile)(saved.audio_preset)
+        _save(state_dir, next={"preset": found["preset"], "from": list(current)})
+
+
 def dismiss(state_dir: Path, profile: str | None, saved: config.GameConfig) -> None:
-    """Don't repeat the current advice while the buffer stays the same."""
+    """Cancel a waiting trial, or don't repeat the current advice while the buffer stays the same."""
     if found := advice(state_dir, profile, saved):
-        prefs = config.buffer_prefs(state_dir, profile, {"audio-preset": saved.audio_preset})
-        current = int(prefs["pw-quantum"].requested), int(prefs["asio-buffer"].requested)
-        _save(state_dir, sessions(state_dir), _key(found, current))
+        current = _sizes(state_dir, profile)(saved.audio_preset)
+        _save(state_dir, **({"next": None} if found["kind"] == "next" else {"dismissed": _key(found, current)}))

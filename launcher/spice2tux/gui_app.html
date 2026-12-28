@@ -448,7 +448,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
         </label>
         <label>Touch panel display
           <select id="panel" name="panel"></select>
-          <small>Show the touch panel on a second screen.</small>
+          <small><span id="panel-hint">Show the touch panel on a second screen.</span></small>
         </label>
         <label>Main screen refresh rate
           <select name="main_refresh">
@@ -683,7 +683,7 @@ async function perform(button, task) {
     else if ($("script-picker").open) $("script-error").textContent = error.message;
     else {
       const title = {
-        play: "Couldn’t start the game", "audio-try": "Couldn’t start the game", cfg: "Couldn’t open spicecfg",
+        play: "Couldn’t start the game", cfg: "Couldn’t open spicecfg",
         check: "Couldn’t check your setup", refresh: "Couldn’t load the log"
       }[button.id];
       const action = button.textContent.trim();
@@ -1083,8 +1083,7 @@ function updateStatus() {
   updateHealthButtons();
   const path = selected.path;
   const active = running.has(path), code = exits.get(path);
-  const pending = $("play").hasAttribute("aria-busy") || $("cfg").hasAttribute("aria-busy") ||
-    $("audio-try").hasAttribute("aria-busy");
+  const pending = $("play").hasAttribute("aria-busy") || $("cfg").hasAttribute("aria-busy");
   const stopped = !active && stopping.has(path);
   const blockedReason = showReadiness();
   $("play").hidden = active;
@@ -1121,12 +1120,15 @@ function showAudioAdvice(active, busy) {
   if (!option) return;
   const buffer = option.text;
   const text = advice.kind === "keep" ? "No crackling with " + buffer + ". Use it from now on?"
+    : advice.kind === "next" ? "The next launch will use " + buffer + ", even from another launcher."
     : "The sound dropped out " + (advice.sessions ? "in " + advice.sessions + " recent sessions" : "again") +
       ". " + buffer + " should be steadier, with a little more delay.";
   if ($("audio-advice-text").textContent !== text) $("audio-advice-text").textContent = text;
-  $("audio-try").hidden = advice.kind === "keep";
-  $("audio-try").disabled = $("play").disabled;
-  for (const id of ["audio-keep", "audio-dismiss"]) $(id).disabled = busy || $(id).hasAttribute("aria-busy");
+  $("audio-try").hidden = advice.kind !== "try";
+  $("audio-keep").hidden = advice.kind === "next";
+  $("audio-dismiss").textContent = advice.kind === "next" ? "Cancel" : "Not Now";
+  $("audio-dismiss").classList.toggle("quiet", advice.kind !== "next");
+  for (const id of ["audio-try", "audio-keep", "audio-dismiss"]) $(id).disabled = busy || $(id).hasAttribute("aria-busy");
 }
 
 function showTitle(game) {
@@ -1277,16 +1279,19 @@ function updateSettings(game) {
   const rate = monitor => monitor?.refresh_hz ? Math.round(monitor.refresh_hz) + " Hz" : "";
   const main = monitors[0], panel = controls.panel.value;
   const sub = panel ? monitors.find(monitor => monitor.name === panel) : monitors[1];
-  $("refresh-default").textContent = "Automatic (" +
-    (game.auto_refresh ? game.auto_refresh + " Hz" : ["desktop rate", rate(main)].filter(Boolean).join(", ")) + ")";
+  // Launch arguments can choose TDJ mode, so don't guess unless it's saved.
+  $("refresh-default").textContent = "Automatic (" + (game.refresh_by_mode ? "120 Hz in TDJ, 60 Hz in LDJ" :
+    game.auto_refresh ? game.auto_refresh + " Hz" : ["desktop rate", rate(main)].filter(Boolean).join(", ")) + ")";
   $("sub-refresh-default").textContent = "Keep desktop rate" + (rate(sub) ? " (" + rate(sub) + ")" : "");
   $("orientation-default").textContent = "Keep desktop orientation" +
     (main ? main.width < main.height ? " (portrait)" : " (landscape)" : "");
   // Only some games use these. A saved choice stays visible.
   controls.audio_preset.closest("label").hidden = !buffer && !controls.audio_preset.value;
-  controls.panel.closest("label").hidden = !(game.has_subscreen && monitors.length > 1) && !panel;
-  controls.sub_refresh.closest("label").hidden = controls.sub_refresh.value === "keep" &&
-    !(game.has_subscreen && monitors.length > 1);
+  const subscreen = game.has_subscreen && monitors.length > 1;
+  controls.panel.closest("label").hidden = !subscreen && !panel;
+  $("panel-hint").textContent = game.subscreen_by_mode ? "Show the touch panel on a second screen in TDJ mode."
+    : "Show the touch panel on a second screen.";
+  controls.sub_refresh.closest("label").hidden = controls.sub_refresh.value === "keep" && !subscreen;
   const iidx = game.model === "LDJ";
   // spicecfg covers these. Older saved choices still need a way to turn them off.
   for (const name of ["guest", "fps"]) controls[name].closest("label").hidden = !controls[name].checked;
@@ -1998,10 +2003,10 @@ for (const button of document.querySelectorAll("[data-action]")) {
   });
 }
 
-async function launch(mode, audio_preset) {
+async function launch(mode) {
   const path = selected.path;
   if (!await flushSettings()) return;
-  await api("games/launch", {path, mode, audio_preset});
+  await api("games/launch", {path, mode});
   launchModes.set(path, mode);
   running.add(path);
   stopping.delete(path);
@@ -2012,18 +2017,19 @@ async function launch(mode, audio_preset) {
 }
 onClick("play", () => launch("play"));
 onClick("cfg", () => launch("cfg"));
-onClick("audio-try", () => launch("play", selected.audio_advice.preset));
+async function answerAdvice(action) {
+  const game = selected;
+  await api("actions/" + action, {path: game.path});
+  await refreshGame(game);
+}
+onClick("audio-try", () => answerAdvice("try-audio-advice"));
 onClick("audio-keep", async () => {
   const field = $("settings").elements.audio_preset;
   field.value = selected.audio_advice.preset;
   editSettings(field);
   await flushSettings();
 });
-onClick("audio-dismiss", async () => {
-  const game = selected;
-  await api("actions/dismiss-audio-advice", {path: game.path});
-  game.audio_advice = null;
-});
+onClick("audio-dismiss", () => answerAdvice("dismiss-audio-advice"));
 onClick("stop", async () => {
   const path = selected.path;
   stopping.add(path);

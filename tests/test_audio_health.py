@@ -117,6 +117,27 @@ class AdviceTests(unittest.TestCase):
         self.saved.audio_preset = "low"
         self.assertIsNone(self.advice(bad, bad, session((32, 32), trial="low")))
 
+    def test_trying_a_buffer_on_the_next_launch(self):
+        bad = session(dropouts=12)
+        self.advice(bad, bad)
+        upcoming = lambda: audio_health.next_preset(self.state, "LDJ", self.saved)
+        self.assertEqual(upcoming(), "")
+        audio_health.try_next(self.state, "LDJ", self.saved)
+        self.assertEqual(upcoming(), "low")
+        # Only a session that used it counts.
+        audio_health.record(self.state, bad)
+        audio_health.record(self.state, Session(1.0, "Wine WASAPI", trial="low"))
+        self.assertEqual(audio_health.advice(self.state, "LDJ", self.saved), {"kind": "next", "preset": "low"})
+        self.saved.audio_preset = "safe"  # Choosing a buffer cancels it.
+        self.assertEqual(upcoming(), "")
+        self.saved.audio_preset = "ultra-low"
+        audio_health.record(self.state, session((32, 32), trial="low"))
+        self.assertEqual(upcoming(), "")
+        self.assertEqual(audio_health.advice(self.state, "LDJ", self.saved)["kind"], "keep")
+        for value in (3, {"preset": []}, {"preset": "huge", "from": [16, 16]}):
+            audio_health._save(self.state, next=value)
+            self.assertEqual(upcoming(), "")
+
     def test_trials_never_lead_to_a_smaller_buffer(self):
         bad = session(dropouts=12)
         failed = session((32, 32), 12, trial="low")
