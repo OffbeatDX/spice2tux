@@ -20,6 +20,7 @@ import xml.etree.ElementTree as ET
 
 from . import __main__ as cli
 from . import amdgpu, config, display, game, hooks, lights, logs, pcsc
+from .versions import version_name
 
 try:
     from . import runtime_setup
@@ -150,13 +151,16 @@ def _list_files(folder: Path) -> dict:
 
 
 def _list_folders(folder: Path) -> dict:
+    library = {entry.path for entry in config.load_registry()}
+
     def describe(path: Path) -> dict:
         detected = game.detect_game_data(path)
         return {
             "path": str(path),
             "has_spice": any((path / exe).is_file() for exe in ("spice64.exe", "spice.exe")),
             "has_game_data": detected is not None,
-            "detected_title": detected.title if detected else "",
+            "detected_title": version_name(detected.title, game.date_code(path)) if detected else "",
+            "in_library": str(path.resolve()) in library,
         }
 
     dirs = []
@@ -262,11 +266,13 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
     if info is None:
         info = game.resolve_game(folder, prefix, saved.extra_spice_args)
     detected = game.detect_game_data(folder)
+    date = game.date_code(folder, prefix, info.options)
     return {
         **asdict(entry), "config": asdict(saved),
-        "has_spice_exe": (folder / (saved.exe or game.default_exe(folder))).is_file(),
+        "has_spice_exe": (folder / (saved.exe or (detected.spice_exe if detected else "spice64.exe"))).is_file(),
         "has_game_data": detected is not None,
-        "detected_title": detected.title if detected else "",
+        "detected_title": version_name(detected.title, date) if detected else "",
+        "date_code": date,
         "detected_arch": detected.arch if detected else "",
         "detected_spice_exe": detected.spice_exe if detected else "",
         "default_audio_buffer": config.ASIO_DEFAULTS.get(entry.profile, "64"),
@@ -293,18 +299,18 @@ def _file_version(path: Path) -> tuple[int, ...] | None:
 
 @lru_cache(maxsize=32)
 def _watch_targets(folder: Path, state_dir: Path, _registry_version,
-                   _config_version) -> tuple[config.GameConfig, str | None]:
+                   _config_version) -> tuple[config.GameConfig, dict[str, str]]:
     # Resolve membership and overrides only when the launcher's JSON files change.
     # Atomic replacement changes the inode even if two writes have the same timestamp.
     _require_registered_game(folder, status=404)
     saved = config.load_game_config(state_dir)
-    return saved, game.parse_spice_args(saved.extra_spice_args).get("cfgpath")
+    return saved, game.parse_spice_args(saved.extra_spice_args)
 
 
 def _fingerprint(folder: Path) -> str:
     """Sample setup metadata without reading game files or running setup probes."""
     state_dir = config.game_state_dir(folder)
-    saved, cfgpath = _watch_targets(folder, state_dir, _file_version(config.data_root() / "games.json"),
+    saved, options = _watch_targets(folder, state_dir, _file_version(config.data_root() / "games.json"),
                                     _file_version(state_dir / "config.json"))
     prefix = _prefix(state_dir, saved)
     runtime = config.runtime_dir()
@@ -312,12 +318,15 @@ def _fingerprint(folder: Path) -> str:
                    runtime / "stubs64")
     files = [
         folder / "spice64.exe", folder / "spice.exe", folder / "d3d9.dll",
-        prefix / "user.reg", prefix / "system.reg", game.spicecfg_path(folder, prefix, cfgpath),
+        prefix / "user.reg", prefix / "system.reg", game.spicecfg_path(folder, prefix, options.get("cfgpath")),
         state_dir / lights.REQUEST,
         runtime / "dxvk/d3d9.dll", runtime / "dxvk/d3d11.dll",
     ]
     if saved.exe:
         files.append(folder / saved.exe)
+    # Updates can change the model and date code without touching the folder itself.
+    files += [folder / "prop" / name for name in (*game.EA3_NAMES, "ea3-ident.xml", "bootstrap.xml")]
+    files += [game.resolve_wine_path(folder, prefix, options[key]) for key in ("e", "b") if options.get(key)]
 
     def stamp(path: Path, *, directory: bool = False) -> int | tuple[int, int] | None:
         try:
@@ -374,11 +383,11 @@ def _register(folder: Path, changes: dict | None = None, *, refresh: bool = Fals
     # On refresh, register_game preserves the library label and skips unchanged entries.
     name = "" if refresh else saved.name
     if changes is not None:
-        if "name" in changes and not name:
-            name = game.default_name(folder, info.model)
         config.save_game_config(state_dir, saved)
+        if "name" in changes and not name:
+            name = config.automatic_name(folder, info.model)
     config.register_game(folder, name, info.model, info.profile)
-    return _game_data(next(entry for entry in config.name_games() if entry.path == str(folder)), info)
+    return _game_data(next(entry for entry in config.name_games(only=folder) if entry.path == str(folder)), info)
 
 
 def _check(folder: Path) -> dict:
@@ -536,9 +545,8 @@ class LauncherState:
             return time.monotonic() - self.idle_since >= WINDOW_GRACE
 
     def state(self) -> dict:
-        entries = config.name_games()
-        if self.initial_game:
-            entries.sort(key=lambda entry: entry.path != str(self.initial_game))
+        with self.lock:
+            entries = config.name_games()
         monitors = [
             {"name": name, "width": m.width, "height": m.height, "refresh_hz": m.refresh_hz}
             for name, m in display.list_monitors().items()
@@ -549,6 +557,7 @@ class LauncherState:
             "version": cli.app_version(), "capabilities": capabilities(),
             "has_amdgpu": amdgpu.has_amdgpu(),
             "games": [_game_data(entry) for entry in entries], "monitors": monitors, "running": running,
+            "selected": str(self.initial_game or ""),
         }
 
     def log(self, folder: Path, name: str | None = None) -> dict:
@@ -650,6 +659,22 @@ class LauncherState:
         if route == "/api/games/pick-script":
             start = data.get("start")
             return _pick_file(start if isinstance(start, str) else "")
+        if route == "/api/sidebar":
+            width = data.get("width")
+            if type(width) is not int or not 0 <= width < 10000:
+                raise ValueError("Invalid sidebar width.")
+            with self.lock:
+                _outside_games(config.window_file())
+                config.save_sidebar_width(width)
+            return {"ok": True}
+        if route == "/api/games/reorder":
+            paths = data.get("paths")
+            if not isinstance(paths, list) or not all(isinstance(path, str) for path in paths):
+                raise ValueError("Expected a list of games.")
+            with self.lock:
+                _outside_games(config.data_root())
+                config.reorder_games(paths)
+            return {"ok": True}
         if route not in ("/api/games/add", "/api/games/config", "/api/games/remove",
                          "/api/games/check", "/api/games/launch", "/api/games/stop"):
             raise RequestError(404, "Unknown endpoint.")
@@ -829,6 +854,9 @@ class LauncherHandler(BaseHTTPRequestHandler):
                 self.nonce = secrets.token_urlsafe(18)
                 page = page.replace("__SPICE2TUX_NONCE__", self.nonce)
                 page = page.replace("__SPICE2TUX_TOKEN__", json.dumps(self.server.state.token))
+                width = config.sidebar_width()
+                # Set before the page is drawn, so the sidebar doesn't jump.
+                page = page.replace("__SPICE2TUX_STYLE__", f"--sidebar-width: {width}px" if width else "")
                 self._send(200, "text/html; charset=utf-8", page.encode())
                 return
             if self.command == "GET" and self.route == "/api/window":

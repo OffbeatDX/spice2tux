@@ -9,6 +9,8 @@ import struct
 from typing import NamedTuple
 import xml.etree.ElementTree as ET
 
+from .versions import version_name
+
 
 class Title(NamedTuple):
     settings_name: str
@@ -226,12 +228,12 @@ def default_exe(game_dir: Path) -> str:
     return detected.spice_exe if detected else "spice64.exe"
 
 
-def default_name(game_dir: Path, model: str) -> str:
-    """The game's title, or its folder's name if the game isn't recognized."""
+def default_name(game_dir: Path, model: str, date: str) -> str:
+    """The game's title and version, or its folder's name if the game isn't recognized."""
     if model in GAMES:
-        return GAMES[model].display_name
+        return version_name(GAMES[model].display_name, date)
     detected = detect_game_data(game_dir)
-    return detected.title if detected and detected.title else game_dir.name
+    return version_name(detected.title, date) if detected and detected.title else game_dir.name
 
 
 # Canonicalize known spice2x option aliases so host checks never miss user config.
@@ -254,7 +256,7 @@ ALIASES = {
 # Options that take a following value argument (so negative values like
 # `-windowpos -1920,0` are not misread as separate flags).
 VALUE_OPTIONS = {
-    "e", "exec", "modules", "cfgpath", "url", "p", "monitor", "forceres", "forceressub",
+    "e", "b", "exec", "modules", "cfgpath", "url", "p", "monitor", "forceres", "forceressub",
     "windowsize", "windowpos", "windowborder", "autoorientation",
     "iidxwsubsize", "iidxwsubpos", "sdvxwsubsize", "sdvxwsubpos",
     "popnwsubsize", "popnwsubpos", "audiobackend", "asiodriverid",
@@ -329,15 +331,16 @@ def saved_options(xml_path: Path, model: str) -> dict[str, str]:
     return {}
 
 
-_EA3_NAMES = ("ea3-config.xml", "ea3-cfg.xml", "eamuse-config.xml")
+EA3_NAMES = ("ea3-config.xml", "ea3-cfg.xml", "eamuse-config.xml")
 
 
 def ea3_files(game_dir: Path, prefix: Path, override: str | None) -> list[Path]:
+    """The one EA3 config that spice2x uses, then the identity file it falls back to."""
     prop = game_dir / "prop"
     if override:
         candidates = [resolve_wine_path(game_dir, prefix, override)]
     else:
-        candidates = [prop / name for name in _EA3_NAMES if (prop / name).is_file()]
+        candidates = [prop / name for name in EA3_NAMES if (prop / name).is_file()][:1]
     ident = prop / "ea3-ident.xml"
     if ident.is_file():
         candidates.append(ident)
@@ -347,22 +350,28 @@ def ea3_files(game_dir: Path, prefix: Path, override: str | None) -> list[Path]:
 def unused_ea3_default(game_dir: Path, options: dict[str, str]) -> str | None:
     """The EA3 config that is only in prop/defaults, when the game has none to use."""
     prop = game_dir / "prop"
-    if options.get("e") or any((prop / name).is_file() for name in _EA3_NAMES):
+    if options.get("e") or any((prop / name).is_file() for name in EA3_NAMES):
         return None
-    return next((name for name in _EA3_NAMES if (prop / "defaults" / name).is_file()), None)
+    return next((name for name in EA3_NAMES if (prop / "defaults" / name).is_file()), None)
 
 
-def cabinet_paths(game_dir: Path) -> list[str]:
-    """Folders on a cabinet's own drives that prop/avs-config.xml still points to."""
+def _read_prop(path: Path) -> ET.Element | None:
     try:
-        data = (game_dir / "prop/avs-config.xml").read_bytes()
+        data = path.read_bytes()
         try:
             text = data.decode("utf-8-sig")
         except UnicodeDecodeError:
             text = data.decode("cp932", errors="replace")
-        # The text is already decoded, and stray dashes in a comment would stop the parser.
-        root = ET.fromstring(re.sub(r"<\?xml.*?\?>|<!--.*?-->", "", text, flags=re.DOTALL))
+        # The text is already decoded. A comment before the header or with stray dashes would stop the parser.
+        return ET.fromstring(re.sub(r"<\?xml.*?\?>|<!--.*?-->", "", text, flags=re.DOTALL).strip())
     except (OSError, ET.ParseError):
+        return None
+
+
+def cabinet_paths(game_dir: Path) -> list[str]:
+    """Folders on a cabinet's own drives that prop/avs-config.xml still points to."""
+    root = _read_prop(game_dir / "prop/avs-config.xml")
+    if root is None:
         return []
     values = [node.text or "" for node in root.iterfind("fs//device")]
     values += [node.get("src", "") for node in root.iterfind("fs//vfs")]
@@ -377,9 +386,8 @@ def read_identity(game_dir: Path, prefix: Path, override: str | None) -> tuple[s
     spec = ""
     service_url = ""
     for path in ea3_files(game_dir, prefix, override):
-        try:
-            root = ET.fromstring(path.read_text(encoding="utf-8-sig", errors="replace"))
-        except (OSError, ET.ParseError):
+        root = _read_prop(path)
+        if root is None:
             continue
         if not model:
             m = root.findtext("soft/model", "").strip()
@@ -391,6 +399,28 @@ def read_identity(game_dir: Path, prefix: Path, override: str | None) -> tuple[s
             if url:
                 service_url = url
     return model, spec, service_url
+
+
+def date_code(game_dir: Path, prefix: Path = Path(), options: dict[str, str] | None = None) -> str:
+    """The game's date code, chosen like spice2x does, or "" if there isn't a usable one.
+
+    It starts with the EA3 config, or ea3-ident.xml if that has no soft section. A newer
+    date in bootstrap.xml replaces it, because updates often only raise that one.
+    """
+    options = options or {}
+
+    def valid(code: str) -> str:
+        return code.strip() if re.fullmatch(r"20[0-9]{8}", code.strip()) else ""
+
+    code = ""
+    for path in ea3_files(game_dir, prefix, options.get("e")):
+        root = _read_prop(path)
+        soft = root.find("soft") if root is not None else None
+        if soft is not None:
+            code = valid(soft.findtext("ext", ""))
+            break
+    root = _read_prop(resolve_wine_path(game_dir, prefix, options.get("b") or "prop/bootstrap.xml"))
+    return max(code, valid(root.findtext("release_code", "")) if root is not None else "")
 
 
 def has_libaio(game_dir: Path, modules_dir: Path) -> bool:
@@ -461,6 +491,9 @@ def resolve_game(game_dir: Path, prefix: Path, spice_args: list[str], *, use_pro
     cli = parse_spice_args(spice_args)
     model, spec, service_url = read_identity(game_dir, prefix, cli.get("e"))
     options = saved_options(spicecfg_path(game_dir, prefix, cli.get("cfgpath")), model) | cli
+    if options.get("e") != cli.get("e"):
+        # spicecfg points to another EA3 config.
+        model, spec, service_url = read_identity(game_dir, prefix, options.get("e"))
     base = resolve_wine_path(game_dir, prefix, options["modules"]) if "modules" in options else game_dir
     title = GAMES.get(model)
     modules_dir = base if "modules" in options else base / "modules"

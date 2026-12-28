@@ -169,7 +169,7 @@ def plan(purge: bool, root: Path | None, bin_dir: Path | None) -> tuple[list[Ste
             lambda links=links: _restore_dlls(links))
 
     if purge:
-        saved = _present([data / "games.json", *state_dirs(), data / "runtime"])
+        saved = _present([data / "games.json", config.window_file(), *state_dirs(), data / "runtime"])
         _check_purge(saved)
 
         def delete_saved() -> None:

@@ -1,5 +1,6 @@
 """Per-game settings, saved library and CLI integration."""
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from datetime import datetime
 import io
 import json
 import os
@@ -9,7 +10,7 @@ import unittest
 from unittest import mock
 
 from spice2tux import __main__ as cli
-from spice2tux import config, game
+from spice2tux import config, game, versions
 
 def setUpModule():
     # Don't depend on what's plugged into this computer, or keep its screen on.
@@ -172,6 +173,137 @@ class RegistryTests(GameTestCase):
             names = [entry.name for entry in config.name_games()]
         self.assertEqual(names, ["DanceDanceRevolution", "unknown", "Polaris Chord", "ddr", "My Cabinet"])
         self.assertEqual([entry.name for entry in config.load_registry()], names)
+
+    def write_dates(self, folder, ext="", release="", config_name="ea3-config.xml"):
+        (folder / "prop").mkdir(parents=True, exist_ok=True)
+        (folder / "prop" / config_name).write_text(f"<ea3><soft><ext>{ext}</ext></soft></ea3>")
+        (folder / "prop/bootstrap.xml").write_text(f"<config><release_code>{release}</release_code></config>")
+
+    def test_versions_are_told_apart_by_date_code(self):
+        for ext, release, expected in (
+            ("2015000000", "", "beatmania IIDX 22 PENDUAL"),
+            ("2015110000", "", "beatmania IIDX 22 PENDUAL"),
+            ("2015120000", "", "beatmania IIDX 23 copula"),
+            ("2015000000", "2020000000", "beatmania IIDX 27 HEROIC VERSE"),
+            ("2020000000", "2015000000", "beatmania IIDX 27 HEROIC VERSE"),
+            ("", "2020000000", "beatmania IIDX 27 HEROIC VERSE"),
+            ("2001000000", "", "beatmania IIDX"),
+            ("20200101", "unknown", "beatmania IIDX"),
+            ("", "", "beatmania IIDX"),
+        ):
+            with self.subTest(ext=ext, release=release):
+                self.write_dates(self.game, ext, release)
+                self.assertEqual(config.automatic_name(self.game, "LDJ"), expected)
+        self.assertEqual(config.automatic_name(self.root / "missing", "LDJ"), "beatmania IIDX")
+        # A version starts on its release day.
+        release, name = versions.VERSIONS["beatmania IIDX"][5]
+        self.assertEqual(versions.version_name("beatmania IIDX", str(release)), f"beatmania IIDX {name}")
+        self.assertNotEqual(versions.version_name("beatmania IIDX", str(release - 1)), f"beatmania IIDX {name}")
+
+    def test_date_code_falls_back_to_the_identity_file(self):
+        self.write_dates(self.game, "2023000000", config_name="ea3-ident.xml")
+        (self.game / "prop/ea3-config.xml").write_text("<ea3><network/></ea3>")
+        (self.game / "prop/bootstrap.xml").write_bytes(b"\x00\xffnot xml")
+        self.assertEqual(config.automatic_name(self.game, "M39"), "pop'n music UniLab")
+
+    def test_date_code_uses_the_same_files_as_spice2x(self):
+        prop = self.game / "prop"
+        prop.mkdir()
+        soft = "<ea3><soft><model>LDJ</model><ext>{}</ext></soft></ea3>".format
+        def write(**files):
+            for old in prop.iterdir():
+                old.unlink()
+            for name, text in files.items():
+                (prop / (name.replace("_", "-") + ".xml")).write_text(text)
+            return game.date_code(self.game)
+
+        # The first config that exists is the only one that counts.
+        self.assertEqual(write(ea3_config=soft("2015000000"), ea3_cfg=soft("2016000000")), "2015000000")
+        self.assertEqual(write(ea3_config="<ea3/>", ea3_cfg=soft("2016000000"), ea3_ident=soft("2014000000")),
+                         "2014000000")
+        self.assertEqual(write(eamuse_config=soft("2016000000")), "2016000000")
+        # The identity file only counts if the config has no soft section at all.
+        self.assertEqual(write(ea3_config=soft(""), ea3_ident=soft("2014000000")), "")
+        self.assertEqual(write(ea3_config=soft("2015000000"), ea3_ident=soft("2017000000")), "2015000000")
+        # bootstrap.xml only counts if it's newer.
+        release = "<config><release_code>{}</release_code></config>".format
+        self.assertEqual(write(ea3_config=soft("2015000000"), bootstrap=release("2014000000")), "2015000000")
+        self.assertEqual(write(ea3_ident=soft("2015000000"), bootstrap=release("2016000000")), "2016000000")
+        # spice2x also accepts a comment before the header.
+        text = '<!-- a -- b -->\n<?xml version="1.0" encoding="shift_jis"?>\n' + soft("2015000000")
+        self.assertEqual(write(ea3_config=text), "2015000000")
+        self.assertEqual(game.read_identity(self.game, self.root, None)[0], "LDJ")
+
+    def test_date_code_follows_spice2x_path_overrides(self):
+        self.write_dates(self.game, "2015000000", "2016000000")
+        (self.game / "other.xml").write_text("<ea3><soft><ext>2022120000</ext></soft></ea3>")
+        (self.game / "boot.xml").write_text("<config><release_code>2024000000</release_code></config>")
+        args = lambda *flags: config.save_game_config(self.state, config.GameConfig(extra_spice_args=list(flags)))
+        name = lambda: config.automatic_name(self.game, "LDJ")
+        args("-e", "other.xml")
+        self.assertEqual(name(), "beatmania IIDX 30 RESIDENT")
+        args("-b", "boot.xml")
+        self.assertEqual(name(), "beatmania IIDX 31 EPOLIS")
+        # They can be set in spicecfg too.
+        args()
+        saved = game.spicecfg_path(self.game, self.state / "prefix", None)
+        saved.parent.mkdir(parents=True)
+        saved.write_text('<games><game name="Beatmania IIDX"><options><option name="b" value="boot.xml"/>'
+                         "</options></game></games>")
+        self.assertEqual(name(), "beatmania IIDX 31 EPOLIS")
+
+    def test_ea3_config_chosen_in_spicecfg_sets_the_whole_identity(self):
+        def identity(spec, url):
+            return (f"<ea3><soft><model>LDJ</model><spec>{spec}</spec></soft>"
+                    f"<network><services>{url}</services></network></ea3>")
+        prefix = self.state / "prefix"
+        (self.game / "prop").mkdir(exist_ok=True)
+        (self.game / "prop/ea3-config.xml").write_text(identity("A", "http://old.invalid"))
+        (self.game / "other.xml").write_text(identity("B", "http://new.invalid"))
+        saved = game.spicecfg_path(self.game, prefix, None)
+        saved.parent.mkdir(parents=True)
+        saved.write_text('<games><game name="Beatmania IIDX"><options><option name="e" value="other.xml"/>'
+                         "</options></game></games>")
+        info = game.resolve_game(self.game, prefix, [])
+        self.assertEqual((info.spec, info.ea3_service_url), ("B", "http://new.invalid"))
+        info = game.resolve_game(self.game, prefix, ["-e", "prop/ea3-config.xml"])
+        self.assertEqual((info.spec, info.ea3_service_url), ("A", "http://old.invalid"))
+
+    def test_version_dates_are_valid_and_in_order(self):
+        for series, listed in versions.VERSIONS.items():
+            dates = [date for date, _ in listed]
+            self.assertEqual(dates, sorted(set(dates)), series)
+            for date in dates:
+                datetime.strptime(str(date), "%Y%m%d")
+
+    def test_automatic_names_follow_the_version_and_chosen_names_stay(self):
+        own = self.root / "own"
+        for folder in (self.game, own):
+            self.write_dates(folder, "2023000000")
+            config.register_game(folder, "beatmania IIDX", "LDJ")
+        config.register_game(self.root / "mine", "IIDX at home", "LDJ")
+        config.save_game_config(config.game_state_dir(own), config.GameConfig(name="beatmania IIDX"))
+        names = lambda: [entry.name for entry in config.name_games()]
+        self.assertEqual(names(), ["beatmania IIDX 30 RESIDENT", "beatmania IIDX", "IIDX at home"])
+        self.write_dates(self.game, "2024000000")
+        self.assertEqual(names()[0], "beatmania IIDX 31 EPOLIS")
+        # The drive isn't connected.
+        self.game.rename(self.root / "elsewhere")
+        self.assertEqual(names()[0], "beatmania IIDX 31 EPOLIS")
+
+    def test_missing_folder_named_after_its_version_keeps_its_name(self):
+        folder = self.root / "beatmania IIDX 30 RESIDENT"
+        self.write_dates(folder, "2023000000")
+        config.register_game(folder, "", "LDJ")
+        folder.rename(self.root / "elsewhere")
+        self.assertEqual(config.name_games()[0].name, "beatmania IIDX 30 RESIDENT")
+
+    def test_naming_one_game_leaves_the_others_alone(self):
+        for folder in (self.game, self.root / "other"):
+            self.write_dates(folder, "2023000000")
+            config.register_game(folder, "beatmania IIDX", "LDJ")
+        self.assertEqual([entry.name for entry in config.name_games(only=self.game)],
+                         ["beatmania IIDX 30 RESIDENT", "beatmania IIDX"])
 
 
 class CliTests(GameTestCase):
