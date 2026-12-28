@@ -264,6 +264,7 @@ VALUE_OPTIONS = {
     "downmix", "resample", "iidxasio", "sdvxasio", "iidxsounddevice", "iidxrealtekvefx",
     "iidxtdjcamhookratio", "iidxtdjcamhookoffset", "iidxtdjcamhooktop", "iidxtdjcamhookfront",
     "winedmo", "runas", "graphics-force-refresh", "graphics-force-refresh-sub",
+    "r", "card0", "card1", "pinmacro0", "pinmacro1", "network", "netadapterip", "apipass", "obspass",
 }
 
 

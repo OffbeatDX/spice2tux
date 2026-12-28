@@ -67,7 +67,7 @@ def mask_args(args: Iterable[str]) -> list[str]:
             option = ""  # This was its value, even if it looks like another option.
         elif arg.startswith("-") and len(arg) > 1:
             option = game.canonical_key(arg)
-            if option not in PRIVATE_OPTIONS | game.VALUE_OPTIONS:
+            if option not in game.VALUE_OPTIONS:
                 option = ""
     return masked
 
@@ -115,6 +115,10 @@ def find_private(text: str) -> set[str]:
     values = [match[2].strip("\"'") for match in _OPTION.finditer(text)]
     for line in _LAUNCH_LINE.finditer(text):
         values += [match[2].strip("\"'") for match in _LAUNCH_OPTION.finditer(line[0])]
+    return _recognizable(addresses, values)
+
+
+def _recognizable(addresses: list[str], values: list[str]) -> set[str]:
     hosts = {_host(address) for address in [*addresses, *values]}
     # Plain words and short values, such as a PIN, would also match unrelated text.
     return ({host for host in hosts if re.fullmatch(r"[\w-]+(?:\.[\w-]+)+", host) and not _is_local(host)} |
@@ -123,8 +127,8 @@ def find_private(text: str) -> set[str]:
 
 def configured(info: game.GameInfo) -> set[str]:
     """Private values in a game's settings. Its log can repeat them where they're hard to spot."""
-    options = " ".join(f'-{name} "{value}"' for name, value in info.options.items() if name in PRIVATE_OPTIONS)
-    return find_private(f'Launching: {options} -url "{info.ea3_service_url}"')
+    values = [value.strip(" \"'") for name, value in info.options.items() if name in PRIVATE_OPTIONS]
+    return _recognizable([info.ea3_service_url], values)
 
 
 def _hide_url(match: re.Match) -> str:

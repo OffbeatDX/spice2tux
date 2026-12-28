@@ -3,7 +3,7 @@ from pathlib import Path
 import time
 import unittest
 
-from spice2tux import privacy
+from spice2tux import game, privacy
 
 HOME = Path("/home/user")
 
@@ -101,6 +101,15 @@ class HideTests(unittest.TestCase):
         private = privacy.find_private("Launching: wine x.exe -url play.example.test:80 -p MACHINE99 -pinmacro0 1234 -apipass *****")
         self.assertEqual(private, {"play.example.test", "MACHINE99"})
         self.assertEqual(hide("ping PLAY.example.test, id MACHINE99, 1234", *private), "ping [hidden], id [hidden], 1234")
+
+    def test_values_in_settings_are_found(self):
+        args = ["-url", '"other.example.test:80"', "-apipass", "invented1234", "-network", "203.0.113.0", "-w\n",
+                "-p", "MACHINE1234", "-pinmacro0", "1234", "-exec", "game5678.exe"]
+        info = game.GameInfo("", "", None, HOME, game.parse_spice_args(args), "http://play.example.test/x")
+        self.assertEqual(privacy.configured(info), {
+            "other.example.test", "invented1234", "203.0.113.0", "MACHINE1234", "play.example.test"})
+        self.assertEqual(privacy.configured(info._replace(options={}, ea3_service_url="")), set())
+        self.assertLessEqual(privacy.PRIVATE_OPTIONS, game.VALUE_OPTIONS)
 
     def test_logged_arguments_are_masked(self):
         self.assertEqual(

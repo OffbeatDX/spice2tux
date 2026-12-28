@@ -460,7 +460,9 @@ def support_sections(check_report: str, log_path: Path, distro: DistroInfo | Non
                 # hard to spot.
                 with path.open(encoding="utf-8", errors="replace") as log:
                     for _ in range(64):  # A log this long is broken, so don't read on forever.
-                        private |= privacy.find_private("".join(log.readlines(1024 * 1024)))
+                        if not (lines := log.readlines(1024 * 1024)):
+                            break
+                        private |= privacy.find_private("".join(lines))
         except OSError:
             sections.append(f"Could not read {path}")
     saved = "\n\n".join(sections)

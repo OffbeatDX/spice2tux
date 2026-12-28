@@ -701,7 +701,9 @@ class LauncherState:
         if route == "/api/games/diagnostics":
             checked = _check(folder, share=True)
             shown = secrets.token_hex(8), checked["support_report"], checked["support_logs"]
-            self.diagnostics[folder] = shown
+            with self.lock:
+                _require_registered_game(folder)  # It could have been removed or moved during the check.
+                self.diagnostics[folder] = shown
             return dict(zip(("id", "setup", "logs"), shown))
         with self.lock:
             # Save what the player looked over, not a newer report from another window.
