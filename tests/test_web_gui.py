@@ -1698,6 +1698,10 @@ class ServerTests(IsolatedLibrary):
             ("MDX", ddr, "", outside, (ddr, ""), True),
             ("MDX", ddr, "", outside, ("jubeat.dll", "L44"), False),
             ("MDX", ddr, "MDX", "", ("jubeat.dll", ""), False),
+            ("MDX", ddr, "", outside, (iidx, ""), False),
+            ("K39", "popn19.dll", "", outside, ("popn19.dll", ""), True),
+            ("L39", "popn20.dll", "L39", "", ("popn20.dll", "L39"), True),
+            ("JDJ", iidx, "JDJ", "", (iidx, "JDJ"), True),
             ("KDZ", iidx, "", outside, (iidx, "LDJ"), False),
             ("KDZ", iidx, "", outside, (iidx, "KDZ"), True),
             ("LDJ", iidx, "JDZ", inside, (iidx, "JDZ", [("own.xml", "LDJ")]), True),
@@ -1709,6 +1713,8 @@ class ServerTests(IsolatedLibrary):
                 self.path = str(old)
                 self.post_game("add")
                 self.post_game("config", config={"extra_spice_args": flags})
+                if model in ("K39", "L39", "JDJ"):
+                    self.post_game("config", config={"name": "My cab"})
                 self.assertEqual(config.find_registered_game(str(old)).model, model)
                 shutil.rmtree(old)
                 self.post_game("locate", folder=str(folder(f"new{i}", *target)), status=200 if found else 400)

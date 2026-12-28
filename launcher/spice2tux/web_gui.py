@@ -451,14 +451,15 @@ def _locate(old: Path, new: Path) -> tuple[dict, str]:
     inside = not ea3 or game.resolve_wine_path(new, prefix, ea3).resolve().is_relative_to(new)
     model = info.model or own if inside else own or info.model
     # Some folders have no config at all, so compare what the game's DLL says too.
-    known = game.GAMES.get("LDJ" if entry.model in game.OLD_IIDX else entry.model)
+    older = dict.fromkeys(("JDJ", *game.OLD_IIDX), "LDJ") | dict.fromkeys(("K39", "L39"), "M39")
+    known = game.GAMES.get(older.get(entry.model, entry.model))
     titles = {title.display_name for title in game.GAMES.values()}
     if known:
         same = detected.title == known.display_name
     elif is_automatic_name(entry.name):
         same = entry.name.startswith(detected.title)
     else:
-        same = not entry.model or detected.title not in titles
+        same = not entry.model or own == entry.model or detected.title not in titles
     if not same:
         raise ValueError(f"That folder has {detected.title}, not {entry.name}.")
     if entry.model and model and model != entry.model:
