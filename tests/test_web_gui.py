@@ -738,6 +738,15 @@ class ServerTests(IsolatedLibrary):
             assert.equal(show("blocking", [{id: "wine", label: "Wine", status: "blocking", command: "pacman"}]), "play");
             assert.equal($("status-text").textContent, "1 thing to fix first");
             assert.equal(visible("checks", "check-tools"), "checks check-tools");
+            // With only one of two installable, there's nothing to install "all" of.
+            assert.equal(show("blocking", [missing, {id: "wine", label: "Wine", status: "blocking", command: "pacman"}]), "install-all");
+            assert.equal($("install-label").textContent, "Install");
+            assert.equal($("status-text").textContent, "2 things to fix first");
+            reports.set(selected.path, {error: "The drive is gone."});
+            updateStatus();
+            assert.equal(visible("checks", "details"), "checks");
+            assert.equal($("status-text").textContent, "Couldn’t check your setup");
+            assert.equal($("check-error").textContent, "The drive is gone.");
 
             // It isn't configured yet, but that doesn't keep anyone from playing.
             assert.equal(show("ready", [{...missing, status: "ok"}]), "play on");
@@ -766,6 +775,7 @@ class ServerTests(IsolatedLibrary):
             selected.has_spice_exe = false;  // Someone deleted it since the last check.
             updateStatus();
             assert.equal(buttons(), "play");
+            assert.equal($("status-text").textContent, "1 thing to fix first");
         """)
 
     @unittest.skipUnless(NODE, "Node.js is needed to exercise the install button")
@@ -1798,6 +1808,10 @@ class ServerTests(IsolatedLibrary):
             await $("setup-offer-copy").onclick();
             assert.deepEqual(sent, ["games/copy-setup", {path: game.path, from: "/b", account: true}]);
             assert.equal($("message").textContent, "Kept your server.");
+            selected = games[1];  // Someone opened another game while it was importing.
+            $("notice").onclose();
+            assert.deepEqual(messages.at(-1), ["Setup of New imported from /b."]);
+            selected = game;
             const before = messages.length;
             $("notice").close();
             assert.equal(messages.length, before + 1);  // Undo comes after the message.
@@ -2389,7 +2403,9 @@ class ServerTests(IsolatedLibrary):
             assert.equal(visible("settings-panel", "logs-panel"), "settings-panel");
             assert.equal($("log-status").textContent, "Updates while you play");
             log(3);
+            checksOpen = true;
             await readLog(selected.path);
+            assert.ok($("checks").hidden);  // Nothing could close it here.
             assert.equal(visible("crash", "settings-panel", "logs-panel", "diagnostics"), "crash logs-panel");
             assert.equal($("crash-title").textContent, "Cabinet closed unexpectedly");
             assert.equal($("log-status").textContent, "Exit code 3");
@@ -2405,6 +2421,45 @@ class ServerTests(IsolatedLibrary):
             log(143);
             await readLog(selected.path);
             assert.equal(visible("crash", "settings-panel", "logs-panel"), "settings-panel");
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the page")
+    def test_another_games_log_can_load_while_one_is_still_loading(self):
+        self.run_gui_script("""
+            playable();
+            showSettings = () => {};
+            const other = {...selected, path: "/other", name: "Other"}, waiting = {};
+            games.push(other);
+            api = url => url.startsWith("games/log")
+                ? new Promise(done => waiting[new URLSearchParams(url.split("?")[1]).get("path")] = log => done({running: false, logs: [{name: "launcher.log", ended: 1}], log}))
+                : Promise.resolve({});
+            const first = selected;
+            $("refresh").onclick();
+            crashes.add(other.path);
+            selectGame(other);
+            waiting["/other"]("I:b: other");
+            await tick();
+            waiting[first.path]("I:a: first");
+            await tick();
+            assert.match($("log").textContent, /other/);
+            assert.equal(visible("log-tools", "logs-panel"), "log-tools logs-panel");
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the page")
+    def test_a_hint_stays_hidden_during_a_refresh(self):
+        self.run_gui_script("""
+            let finish;
+            selected.hidden_hints = [];
+            api = () => new Promise(done => finish = done);
+            const refreshing = refreshGame(selected);
+            const answer = finish;
+            const hiding = hideHint("configure");
+            finish({hidden_hints: ["configure"]});
+            await hiding;
+            answer({name: "New", hidden_hints: []});
+            await refreshing;
+            assert.equal(selected.name, "New");
+            assert.deepEqual(selected.hidden_hints, ["configure"]);
         """)
 
     @unittest.skipUnless(NODE, "Node.js is needed to exercise the page")

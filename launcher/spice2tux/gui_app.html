@@ -1125,7 +1125,7 @@ function setupState() {
   if (blocking.length || report.result.status === "blocking" || !selected.has_spice_exe) {
     const count = Math.max(blocking.length, 1);
     return {...state, kind: "blocked", text: count + (count > 1 ? " things to " : " thing to ") +
-      (state.installs.length === blocking.length ? "install" : "fix") + " first"};
+      (state.installs.length && state.installs.length === blocking.length ? "install" : "fix") + " first"};
   }
   return {...state, kind: "ready", text: "Ready to play"};
 }
@@ -1172,7 +1172,7 @@ function showChecks() {
   const needed = Boolean(blocking?.length) && ["blocked", "busy"].includes(kind);
   // A problem the launcher can't fix needs a way to check again.
   const stuck = needed && blocking.some(item => !canFix(item));
-  const all = checksOpen && !needed && kind !== "checking";
+  const all = checksOpen && kind === "ready" && !crashes.has(selected.path);
   $("checks").hidden = active || kind === "lost" || !(needed || all || kind === "error" || kind === "blocked");
   $("check-tools").hidden = needed && !stuck;
   $("check-error").textContent = kind === "error" ? reports.get(selected.path).error : "";
@@ -1242,7 +1242,7 @@ function updateStatus() {
   const lost = kind === "lost", ready = kind === "ready", crashed = !active && !lost && crashes.has(path);
   $("locate").hidden = !lost;
   $("install-all").hidden = active || lost || !installs.length || kind === "error";
-  $("install-label").textContent = fixProgress ? "Installing…" : blocking?.length > 1 ? "Install All" : "Install";
+  $("install-label").textContent = fixProgress ? "Installing…" : installs?.length > 1 ? "Install All" : "Install";
   installAll("install-all", installs || []);
   $("play").hidden = active || lost || !$("install-all").hidden;
   $("play").disabled = busy || !ready;
@@ -1257,8 +1257,8 @@ function updateStatus() {
 
   const live = stopping.has(path) ? "Stopping…" : !selected.has_prefix ? "Setting up Wine for the first launch…"
     : launchModes.get(path) === "cfg" ? "spicecfg is open" : "Playing";
-  const status = active ? live : ready || kind === "error" ? "" : text;
-  const trouble = !active && (lost || kind === "blocked");
+  const status = active ? live : ready ? "" : text;
+  const trouble = !active && (lost || kind === "blocked" || kind === "error");
   $("launch-status").hidden = !status;
   $("launch-status").className = "state " + (trouble ? "bad" : active && live !== "Stopping…" ? "ok" : "muted");
   if ($("status-text").textContent !== status) $("status-text").textContent = status;
@@ -1266,14 +1266,14 @@ function updateStatus() {
 
   const unset = ready && !active && !crashed && !selected.has_spicecfg && !hintHidden("configure");
   $("hint").hidden = !unset;
-  $("details").hidden = active || crashed || !(ready || kind === "error");
+  $("details").hidden = active || crashed || !ready;
   // The hint already says how things stand, so this only opens the rest.
-  $("details").className = "state " + (kind === "error" ? "bad" : unset ? "muted" : "ok");
+  $("details").className = "state " + (unset ? "muted" : "ok");
   $("details-label").textContent = unset ? "Details" : text;
-  setIcon("details-icon", kind === "error" ? "i-warn" : "i-ok", unset);
+  setIcon("details-icon", "i-ok", unset);
   const suggested = (items || []).filter(item => item.status === "recommended").length;
   $("details-count").textContent = ready && suggested ? suggested + " recommended" : "";
-  $("details").setAttribute("aria-expanded", String(checksOpen || kind === "error"));
+  $("details").setAttribute("aria-expanded", String(checksOpen));
 
   const problem = modeProblems.get(path) || "";
   if ($("mode-problem").textContent !== problem) $("mode-problem").textContent = problem;
@@ -1380,7 +1380,7 @@ function showTab(name = tab) {
 
 function openTab(name) {
   showTab(name);
-  if (!$("logs-panel").hidden) return perform($("refresh"), showLog);
+  if (!$("logs-panel").hidden) return loadLog();
 }
 for (const [name, other] of [["settings", "logs"], ["logs", "settings"]]) {
   $(name + "-tab").onclick = () => openTab(name);
@@ -1407,7 +1407,7 @@ function startRename() {
     renaming = null;
     const name = field.value.trim();
     showTitle(save && name ? {name} : game);
-    $("rename").hidden = false;
+    $("rename").hidden = Boolean(selected?.folder_missing);
     if (save) return saveName(game, name);
   };
   field.onblur = () => renaming?.(true);
@@ -1610,6 +1610,7 @@ function selectGame(game, {keepMarks = false} = {}) {
   renaming?.(true);
   clearTimeout(saveTimer);
   dirty = false;
+  edited = null;
   saveStatus("");
   if (game !== selected && $("toast").children.length) $("toast").hidden = true;  // Undo is for the other game.
   selected = game;
@@ -1863,6 +1864,7 @@ $("cancel").onclick = () => $("picker").close();
 let scriptBrowseRequest = 0, scriptTarget = null;
 async function applyPickedScript(input, path) {
   input.value = quoteScriptPath(path);
+  edited = input;
   syncFlagControls();
   updateAdvancedBadge();
   dirty = true;
@@ -2142,11 +2144,12 @@ document.addEventListener("keydown", event => {
 });
 
 async function refreshGame(game) {
-  const config = game.config;
+  const {config, hidden_hints} = game;
   const updated = await api("games/info?path=" + encodeURIComponent(game.path));
   // A concurrent save or install supersedes this snapshot.
   if (game.saving || game.config !== config || !games.includes(game)) return false;
   const returned = game.folder_missing && !updated.folder_missing;
+  if (game.hidden_hints !== hidden_hints) delete updated.hidden_hints;  // One was hidden in the meantime.
   Object.assign(game, updated);
   renderLibrary();
   if (returned) {
@@ -2464,7 +2467,9 @@ async function importSetup(game, from, account) {
   $("copy-dialog").close();
   showReplacedSetup(game, result.game);
   const title = "Setup imported from " + from.name;
-  const done = () => toast(title + ".", undoSetup(game, result.undo, account));
+  // Undo only belongs on the page of the game it changes.
+  const done = () => game === selected ? toast(title + ".", undoSetup(game, result.undo, account))
+    : toast("Setup of " + game.name + " imported from " + from.name + ".");
   if (result.message) notice(title, result.message, done);
   else done();
 }
@@ -2655,7 +2660,7 @@ const dayTime = seconds => new Date(seconds * 1000).toLocaleTimeString([], {time
 function chooseLog(name) {
   logChoice = name;
   $("sessions").querySelector("[tabindex='0']")?.focus();
-  return showLog().catch(error => notice("Couldn’t load the log", error.message));
+  return loadLog();
 }
 
 // Colour lines by the level at the start only, with or without a time before it. Phrases change between versions.
@@ -2756,6 +2761,8 @@ async function showLog() {
   await readLog(game.path);
   if (selected === game) $("log").scrollTop = $("log").scrollHeight;
 }
+// This can't wait for the Refresh button, which may still be busy with another game's log.
+const loadLog = () => showLog().catch(error => notice("Couldn’t load the log", error.message));
 onClick("refresh", () => readLog(selected.path));
 onClick("open-logs", async () => {
   const result = await api("actions/open-logs", {path: selected.path});
