@@ -1,6 +1,7 @@
 from pathlib import Path
 import struct
 import tempfile
+import threading
 import unittest
 
 from spice2tux import audio_health, config
@@ -36,6 +37,20 @@ class MonitorTests(unittest.TestCase):
     def test_counters_can_wrap_and_short_sessions_have_no_play(self):
         self.assertEqual(self.follow((0, 1, 2**32 - 1, 1), (30, 1, 5, 3)),
                          {"seconds": 0, "dropouts": 0, "starting": 3, "closing": 0})
+
+        counts = self.follow((0, 1, 1, 2**32 - 1), (100, 1, 2, 1), (200, 1, 3, 1))
+        self.assertEqual((counts["dropouts"], counts["seconds"]), (2, 135))
+
+    def test_following_stops_with_the_session(self):
+        monitor = Monitor()
+        with tempfile.TemporaryFile() as ring:
+            ring.write(struct.pack("<4I2I44xI", 0, 0, 0, 0, 1, 5, 0))
+            ring.flush()
+            before = threading.active_count()
+            with self.assertRaises(SystemExit), monitor.watch(ring.fileno(), 60):
+                raise SystemExit(143)
+            self.assertEqual(threading.active_count(), before)
+        self.assertIsNotNone(monitor.first)  # Read once more at the end.
 
     def test_a_game_that_never_uses_the_bridge(self):
         self.assertEqual(self.follow((0, 0, 0, 0), (500, 0, 0, 0)), {})
@@ -102,6 +117,19 @@ class AdviceTests(unittest.TestCase):
         self.saved.audio_preset = "low"
         self.assertIsNone(self.advice(bad, bad, session((32, 32), trial="low")))
 
+    def test_trials_never_lead_to_a_smaller_buffer(self):
+        bad = session(dropouts=12)
+        failed = session((32, 32), 12, trial="low")
+        for preset in ("balanced", "safe"):  # Saved after the trial failed.
+            self.saved.audio_preset = preset
+            self.assertIsNone(self.advice(bad, bad, failed))
+        self.assertIsNone(self.advice(session(dropouts=12, trial="ultra-low")))
+        self.saved.audio_preset = "ultra-low"
+        self.assertIsNone(self.advice(session((32, 128), trial="low")))  # Not what that preset uses.
+        self.assertIsNone(self.advice(session((32, 32), trial="unknown")))
+        # A buffer that already failed isn't offered again.
+        self.assertEqual(self.advice(bad, bad, failed, bad)["preset"], "balanced")
+
     def test_dismissed_advice_returns_only_when_it_changes(self):
         bad = session(dropouts=12)
         self.advice(bad, bad)
@@ -120,10 +148,16 @@ class AdviceTests(unittest.TestCase):
         for text in ("", "[]", '{"sessions": 5}', '{"sessions": [1, {"ended": "x"}]}'):
             (self.state / "audio.json").write_text(text)
             self.assertEqual(audio_health.sessions(self.state), [])
+        base = '"ended": 1, "backend": "PipeWire"'
+        for extra, count in (("", 1), (', "seconds": 5', 1), (', "seconds": NaN', 0), (', "dropouts": -1', 0),
+                             (', "block": 1.5', 0), (', "trial": 3', 0)):
+            (self.state / "audio.json").write_text('{"sessions": [{' + base + extra + "}]}")
+            self.assertEqual(len(audio_health.sessions(self.state)), count, extra)
 
     def test_summaries(self):
         self.assertEqual(session(dropouts=1).summary(), "PipeWire, 16 frames, 1 dropout in 10 minutes")
         self.assertEqual(session(seconds=20).summary(), "PipeWire, 16 frames")
+        self.assertIn("(PipeWire buffer 16, 2 while starting", session(seconds=30, starting=2).details())
         self.assertIn("3 more while starting, 1 while closing", session(starting=3, closing=1).details())
         self.assertEqual(Session(1.0, "Wine WASAPI", "PipeWire didn’t start").details(),
                          "Wine WASAPI (PipeWire didn’t start)")

@@ -1093,11 +1093,14 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             with mock.patch.object(cli.audio_health, "MIN_SESSION", 0):
                 cli.run(opts | {"audio-preset": "safe"}, [])
                 cli.run(opts | {"audio": "wineasio"}, [])
-        asio, wasapi = cli.audio_health.sessions(state)
+                info.options["wasapishared"] = ""
+                cli.run(opts | {"audio": "wasapi"}, [])
+        own, asio, wasapi = cli.audio_health.sessions(state)
+        self.assertEqual(own.backend, "spice2x audio settings")
         self.assertEqual((asio.backend, asio.reason, asio.trial), ("WineASIO", "", ""))
         self.assertEqual((wasapi.backend, wasapi.trial), ("Wine WASAPI", "safe"))
         self.assertIn("bridge isn’t available", wasapi.reason)
-        self.assertIn("Audio: WineASIO", (state / "logs/launcher.log").read_text())
+        self.assertIn("Audio: WineASIO", (state / "logs/launcher.1.log").read_text())
 
     def test_log_is_shown_after_cleanup_only_when_asked(self):
         state = self.root / "state"

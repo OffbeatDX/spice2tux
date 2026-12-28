@@ -19,7 +19,7 @@ import webbrowser
 import xml.etree.ElementTree as ET
 
 from . import __main__ as cli
-from . import amdgpu, audio_health, config, display, game, hooks, lights, logs, pcsc
+from . import amdgpu, audio, audio_health, config, display, game, hooks, lights, logs, pcsc
 from .versions import version_name
 
 try:
@@ -278,7 +278,8 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
         "detected_spice_exe": detected.spice_exe if detected else "",
         "default_audio_buffer": config.ASIO_DEFAULTS.get(entry.profile, "64"),
         "last_audio": recent[0].summary() if recent else "",
-        "audio_advice": audio_health.advice(state_dir, info.profile, saved),
+        "audio_advice": (audio_health.advice(state_dir, info.profile, saved)
+                         if audio.use_bridge(saved.audio, info.options) else None),
         "auto_refresh": info.refresh_hz,
         "has_subscreen": info.has_subscreen,
         "has_prefix": _state_file(prefix / "user.reg", folder, prefix),
@@ -322,7 +323,7 @@ def _fingerprint(folder: Path) -> str:
     files = [
         folder / "spice64.exe", folder / "spice.exe", folder / "d3d9.dll",
         prefix / "user.reg", prefix / "system.reg", game.spicecfg_path(folder, prefix, options.get("cfgpath")),
-        state_dir / lights.REQUEST,
+        state_dir / lights.REQUEST, *(state_dir / name for name in ("audio.json", *config.SIZES)),
         runtime / "dxvk/d3d9.dll", runtime / "dxvk/d3d11.dll",
     ]
     if saved.exe:

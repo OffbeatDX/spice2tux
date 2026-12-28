@@ -683,7 +683,7 @@ async function perform(button, task) {
     else if ($("script-picker").open) $("script-error").textContent = error.message;
     else {
       const title = {
-        play: "Couldn’t start the game", cfg: "Couldn’t open spicecfg",
+        play: "Couldn’t start the game", "audio-try": "Couldn’t start the game", cfg: "Couldn’t open spicecfg",
         check: "Couldn’t check your setup", refresh: "Couldn’t load the log"
       }[button.id];
       const action = button.textContent.trim();
@@ -1083,7 +1083,8 @@ function updateStatus() {
   updateHealthButtons();
   const path = selected.path;
   const active = running.has(path), code = exits.get(path);
-  const pending = $("play").hasAttribute("aria-busy") || $("cfg").hasAttribute("aria-busy");
+  const pending = $("play").hasAttribute("aria-busy") || $("cfg").hasAttribute("aria-busy") ||
+    $("audio-try").hasAttribute("aria-busy");
   const stopped = !active && stopping.has(path);
   const blockedReason = showReadiness();
   $("play").hidden = active;
@@ -1109,21 +1110,23 @@ function updateStatus() {
   $("view-log").hidden = !failed;
   const problem = modeProblems.get(path) || "";
   if ($("mode-problem").textContent !== problem) $("mode-problem").textContent = problem;
-  showAudioAdvice(active);
+  showAudioAdvice(active, pending || Boolean(fixProgress));
   $("exit").textContent = active ? "Running" : code == null ? "" : "Exit code " + code;
 }
 
-function showAudioAdvice(active) {
+function showAudioAdvice(active, busy) {
   const advice = selected.audio_advice;
-  $("audio-advice").hidden = active || !advice;
-  if (!advice) return;
-  const buffer = $("settings").elements.audio_preset.querySelector('[value="' + advice.preset + '"]').textContent;
+  const option = advice && Array.from($("settings").elements.audio_preset.options).find(item => item.value === advice.preset);
+  $("audio-advice").hidden = active || !option;
+  if (!option) return;
+  const buffer = option.text;
   const text = advice.kind === "keep" ? "No crackling with " + buffer + ". Use it from now on?"
     : "The sound dropped out " + (advice.sessions ? "in " + advice.sessions + " recent sessions" : "again") +
       ". " + buffer + " should be steadier, with a little more delay.";
   if ($("audio-advice-text").textContent !== text) $("audio-advice-text").textContent = text;
   $("audio-try").hidden = advice.kind === "keep";
   $("audio-try").disabled = $("play").disabled;
+  for (const id of ["audio-keep", "audio-dismiss"]) $(id).disabled = busy || $(id).hasAttribute("aria-busy");
 }
 
 function showTitle(game) {

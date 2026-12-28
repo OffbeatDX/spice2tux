@@ -1558,7 +1558,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         audio_monitor = audio_health.Monitor()
         audio_error = ""
         audio_size = (0, 0)
-        audio_started = time.monotonic()
+        audio_started = float("inf")  # Until the game starts.
 
         def finish_audio() -> None:
             if time.monotonic() - audio_started < audio_health.MIN_SESSION:
@@ -1571,10 +1571,10 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
                 backend, reason = "Not PipeWire", "the game didn’t use the PipeWire bridge"
             elif asio_driver:
                 backend = asio_driver
-            elif use_wasapi_shared or audio_mode == "wasapi":
-                backend, reason = "Wine WASAPI", audio_error
-            else:
+            elif not audio.use_bridge("auto", info.options):
                 backend = "spice2x audio settings"
+            else:
+                backend, reason = "Wine WASAPI", audio_error
             preset = opts.get("audio-preset", "") if "audio-preset" in explicit_opts else ""
             session = audio_health.Session(
                 time.time(), backend, reason, *audio_size, **counts, trial="" if preset == saved.audio_preset else preset)
@@ -1592,6 +1592,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
                 asio_dll = audio.find_asio_dll(runtime)
                 audio_error = "the PipeWire bridge isn’t available"
                 if pw_bin and asio_dll and arch == "x64" and (audio_mode == "pipewire" or info.profile in ("LDJ", "KFC", "M39")):
+                    audio_error = "PipeWire didn’t start"
                     if audio.register_asio_dll(wine, boot_env, asio_dll, log):
                         block = (
                             buffers["asio-buffer"].requested
@@ -1618,7 +1619,6 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
                             )
                             asio_driver = "Spice2x PipeWire"
                         except (OSError, RuntimeError) as err:
-                            audio_error = "PipeWire didn’t start"
                             print(f"PipeWire ASIO: {err}; falling back to WASAPI.", file=log, flush=True)
                 if asio_driver is None:
                     use_wasapi_shared = True
@@ -1692,6 +1692,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
 
         if info.model == "LDJ" and "cfg" not in info.options:
             stack.enter_context(watch_iidx_mode(log_path))
+        audio_started = time.monotonic()
         for attempts_left in (2, 1, 0):
             rc = 0
             proc = sp.Popen(cmd, cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT)

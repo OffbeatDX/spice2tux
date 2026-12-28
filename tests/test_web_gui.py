@@ -284,6 +284,7 @@ class ServerTests(IsolatedLibrary):
         setup = """
             selected = {path: "/game #1", name: name.value, config: {}, model: "LDJ"};
             games = [selected];
+            const realUpdateStatus = updateStatus;
             renderLibrary = showTitle = updateSettings = updateStatus = updateAdvancedBadge = () => {};
         """
         result = sp.run([NODE, "--input-type=module"], input=harness + script + setup + body,
@@ -1707,17 +1708,30 @@ class ServerTests(IsolatedLibrary):
             shown = self.request("/api/state")["games"][0]
             self.assertIsNone(shown["audio_advice"])
             self.assertTrue(shown["last_audio"])
+            before = web_gui._fingerprint(self.game)
+            audio_health.record(self.state, audio_health.Session(2.0, "PipeWire", "", 64, 64, 600, 9))
+            self.assertNotEqual(web_gui._fingerprint(self.game), before)
+            config.save_game_config(self.state, config.GameConfig(audio_preset="balanced"))
+            audio_health.record(self.state, audio_health.Session(3.0, "PipeWire", "", 64, 64, 600, 9))
+            self.assertEqual(self.request("/api/state")["games"][0]["audio_advice"]["preset"], "safe")
+            info.options["wasapishared"] = ""
+            self.assertIsNone(self.request("/api/state")["games"][0]["audio_advice"])
 
     @unittest.skipUnless(NODE, "Node.js is needed to try a buffer")
     def test_audio_advice_buttons(self):
         self.run_gui_script("""
             const calls = [], preset = {type: "select-one", name: "audio_preset", value: "",
-                                        querySelector: query => ({textContent: "Balanced " + query})};
+                                        options: [{value: "balanced", text: "Balanced (64 frames)"}]};
             nodes.settings.elements.audio_preset = preset;
             api = async (route, data) => { calls.push([route, data]); return {}; };
             flushSettings = async () => true;
             editSettings = field => calls.push(["edit", field.value]);
             renderLibrary = () => {};
+            for (const id of ["audio-try", "audio-keep", "audio-dismiss", "play", "cfg", "stop", "remove"]) {
+                const set = new Set();
+                Object.assign($(id), {setAttribute: key => set.add(key), removeAttribute: key => set.delete(key),
+                                      hasAttribute: key => set.has(key)});
+            }
             showAudioAdvice(false);
             assert.equal($("audio-advice").hidden, true);
             selected.audio_advice = {kind: "try", preset: "balanced", sessions: 2};
@@ -1725,22 +1739,33 @@ class ServerTests(IsolatedLibrary):
             assert.equal($("audio-advice").hidden, true);
             showAudioAdvice(false);
             assert.equal($("audio-advice").hidden, false);
-            assert.match($("audio-advice-text").textContent, /in 2 recent sessions.*balanced/);
-            await launch("play", selected.audio_advice.preset);
+            assert.match($("audio-advice-text").textContent, /in 2 recent sessions. Balanced/);
+            // Nothing else can start while the trial is starting.
+            updateStatus = realUpdateStatus;
+            showReadiness = updateHealthButtons = () => "";
+            updateStatus();
+            assert.equal($("audio-try").disabled, false);
+            $("audio-try").onclick();
+            for (const id of ["audio-try", "audio-keep", "audio-dismiss", "play", "cfg", "remove"]) {
+                assert.equal($(id).disabled, true, id);
+            }
+            await tick();
+            running.clear();
+            updateStatus = () => {};
             assert.deepEqual(calls.pop(), ["games/launch", {path: selected.path, mode: "play", audio_preset: "balanced"}]);
             selected.audio_advice.kind = "keep";
             showAudioAdvice(false);
             assert.equal($("audio-try").hidden, true);
-            Object.assign($("audio-keep"), {setAttribute() {}, removeAttribute() {}, hasAttribute: () => false});
-            Object.assign($("audio-dismiss"), $("audio-keep"), {onclick: $("audio-dismiss").onclick});
             $("audio-keep").onclick();
             await tick();
             assert.deepEqual(calls.pop(), ["edit", "balanced"]);
-            $("audio-dismiss").disabled = false;
             $("audio-dismiss").onclick();
             await tick();
             assert.deepEqual(calls.pop(), ["actions/dismiss-audio-advice", {path: selected.path}]);
             assert.equal(selected.audio_advice, null);
+            selected.audio_advice = {kind: "keep", preset: "gone"};
+            showAudioAdvice(false);
+            assert.equal($("audio-advice").hidden, true);
         """)
 
     def test_mode_problem_comes_only_from_the_current_launch(self):

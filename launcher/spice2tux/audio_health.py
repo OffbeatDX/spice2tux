@@ -9,6 +9,7 @@ from collections.abc import Callable
 import contextlib
 from dataclasses import asdict, dataclass, fields
 import json
+import math
 import os
 from pathlib import Path
 import struct
@@ -67,8 +68,9 @@ class Session:
         """The summary with everything that helps when reading someone's report."""
         if self.backend != PIPEWIRE:
             return self.summary()
+        more = " more" if self.seconds >= MIN_SESSION else ""
         return (f"{self.summary()} (PipeWire buffer {self.quantum}, "
-                f"{self.starting} more while starting, {self.closing} while closing)")
+                f"{self.starting}{more} while starting, {self.closing} while closing)")
 
 
 class Monitor:
@@ -94,7 +96,7 @@ class Monitor:
             self.last = now
             self._written = written
         if underruns != self._underruns:
-            self.events.append((now, underruns - self._underruns))
+            self.events.append((now, (underruns - self._underruns) % 2**32))
             self._underruns = underruns
 
     @contextlib.contextmanager
@@ -136,6 +138,12 @@ def _load(state_dir: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _valid(value: object, kind: str) -> bool:
+    if kind == "str":
+        return isinstance(value, str)
+    return type(value) in ((int,) if kind == "int" else (int, float)) and math.isfinite(value) and value >= 0
+
+
 def sessions(state_dir: Path) -> list[Session]:
     """Recent sessions, newest first."""
     saved = _load(state_dir).get("sessions")
@@ -143,10 +151,8 @@ def sessions(state_dir: Path) -> list[Session]:
     for item in saved if isinstance(saved, list) else []:
         if not isinstance(item, dict):
             continue
-        values = {field.name: item.get(field.name) for field in fields(Session)}
-        numbers = [values[field.name] for field in fields(Session) if field.type in ("int", "float")]
-        texts = [values[field.name] for field in fields(Session) if field.type == "str"]
-        if all(type(value) in (int, float) for value in numbers) and all(isinstance(value, str) for value in texts):
+        values = {field.name: item.get(field.name, field.default) for field in fields(Session)}
+        if all(_valid(values[field.name], field.type) for field in fields(Session)):
             found.append(Session(**values))
     return found
 
@@ -164,25 +170,31 @@ def _key(advice: dict, current: Size) -> str:
     return f"{advice['kind']} {advice['preset']} {current[0]}/{current[1]}"
 
 
+def _at_least(new: Size, old: Size) -> bool:
+    return new[0] >= old[0] and new[1] >= old[1]
+
+
 def _advice(recent: list[Session], size: Callable[[str], Size], current: Size) -> dict | None:
     judged = [session for session in recent if session.judged]
     if not judged:
         return None
     newest = judged[0]
     base, count = current, 0
-    if newest.trial and newest.size != current:
+    # A one-off smaller buffer, or sizes that don't match the preset, say nothing about a larger one.
+    if (newest.trial in config.AUDIO_PRESETS and newest.size == size(newest.trial)
+            and newest.size != current and _at_least(newest.size, current)):
         if not newest.crackled:
-            larger = all(new >= old for new, old in zip(newest.size, current))
-            return {"kind": "keep", "preset": newest.trial} if larger else None
+            return {"kind": "keep", "preset": newest.trial}
         base = newest.size  # That wasn't enough either.
     else:
         same = [session for session in judged if session.size == current][:3]
         count = sum(session.crackled for session in same)
         if count < 2 or not same[0].crackled:
             return None
+    failed = {session.size for session in judged if session.crackled}
     for preset in config.AUDIO_PRESETS:
         new = size(preset)
-        if new != base and all(a >= b for a, b in zip(new, base)):
+        if new != base and _at_least(new, base) and new not in failed:
             return {"kind": "try", "preset": preset, "sessions": count}
     return None
 
