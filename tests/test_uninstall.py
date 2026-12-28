@@ -112,6 +112,7 @@ class UninstallTests(unittest.TestCase):
                 self.install()
                 config.save_game_config(self.state, config.GameConfig())
                 config.save_sidebar_width(300)
+                config.release_check_file().touch()
                 self.script("--purge", "--yes", installer=installer)
                 self.assertFalse(self.data.exists())
                 self.assert_integrations_gone()
@@ -138,8 +139,8 @@ class UninstallTests(unittest.TestCase):
         self.assertIn("nothing to remove", self.invoke())
         root = Path("/usr/lib/spice2tux")
         with (mock.patch.object(config, "install_root", return_value=root),
-              mock.patch.object(config.shutil, "which", return_value="pacman"),
-              mock.patch.object(config.sp, "run", return_value=sp.CompletedProcess([], 0, "spice2tux-bin\n"))):
+              mock.patch.object(uninstall.shutil, "which", return_value="pacman"),
+              mock.patch.object(uninstall.sp, "run", return_value=sp.CompletedProcess([], 0, "spice2tux-bin\n"))):
             self.assertEqual(uninstall.program_root(),
                              (None, "To remove the program too, run: sudo pacman -R spice2tux-bin"))
 

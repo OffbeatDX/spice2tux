@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess as sp
 import sys
 from typing import Callable, NamedTuple
 
@@ -46,8 +47,11 @@ def program_root() -> tuple[Path | None, str]:
 
 
 def _package_command(root: Path) -> str:
-    if package := config.package_owner(root):
-        return f"To remove the program too, run: sudo pacman -R {package}"
+    if pacman := shutil.which("pacman"):
+        with suppress(OSError, sp.SubprocessError):
+            owner = sp.run([pacman, "-Qqo", str(root / "bin/spice2tux")], capture_output=True, text=True, timeout=10)
+            if owner.returncode == 0 and owner.stdout.strip():
+                return f"To remove the program too, run: sudo pacman -R {owner.stdout.split()[0]}"
     return "To remove the program too, use your package manager."
 
 

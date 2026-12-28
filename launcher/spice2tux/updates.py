@@ -2,7 +2,6 @@
 from contextlib import suppress
 from http.client import HTTPException
 import json
-import os
 import re
 import threading
 import time
@@ -58,18 +57,9 @@ def newer_release(installed: str) -> str:
                 newest = _newest()
             with suppress(OSError):
                 config._atomic_write(path, json.dumps({"checked": now, "newest": newest}) + "\n")
-    return newest if _numbers(newest) > current else ""
+    found = _numbers(newest)
+    return ".".join(map(str, found)) if found > current else ""
 
 
 def release_url(version: str) -> str:
     return _RELEASE + version
-
-
-def how_to_update() -> str:
-    root = config.install_root()
-    if os.access(root, os.W_OK) and not root.is_relative_to("/usr"):
-        return "Download it from the release page and extract it, then run ./install.sh in its folder."
-    if package := config.package_owner(root):
-        return (f"Update the {package} package like your other AUR packages. "
-                "It can take a little while to show up there after a release.")
-    return "Update it with your package manager. It can take a while to show up there after a release."

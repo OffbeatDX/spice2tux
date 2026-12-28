@@ -53,14 +53,19 @@ button .chevron, summary .chevron { width: 15px; height: 15px; transition: trans
 
 /* Leave room for the game's own settings, however wide the player made the sidebar. */
 body { --sidebar-size: clamp(212px, var(--sidebar-width, 250px), min(560px, 100vw - 500px)) }
-aside { position: fixed; inset: 0 auto 0 0; width: var(--sidebar-size); display: flex; flex-direction: column;
+aside { position: fixed; z-index: 1; inset: 0 auto 0 0; width: var(--sidebar-size); display: flex; flex-direction: column;
         padding: 26px 16px 16px; background: var(--sidebar); border-right: 1px solid var(--line) }
-.brand { display: flex; align-items: center; gap: 12px; padding: 0 8px 24px; line-height: 1.2 }
+.brand { position: relative; display: flex; align-items: center; gap: 12px; padding: 0 8px 24px; line-height: 1.2 }
 .brand strong { display: block; font-size: 18px; letter-spacing: -.03em }
 .brand > svg { width: 42px; height: 42px; stroke: none }
 .brand small { display: block; margin-top: 4px }
 .brand > div { min-width: 0; overflow-wrap: anywhere }
 #release { margin-left: auto; color: var(--accent) }
+#release-info { display: none; position: absolute; top: calc(100% - 14px); left: 8px; white-space: nowrap; padding: 12px 14px;
+                border: 1px solid #46353a; border-radius: 10px; background: var(--card); box-shadow: 0 12px 40px #000a;
+                font-size: 13px; line-height: 1.45; color: var(--muted) }
+#release-info strong { font-size: 14px; letter-spacing: 0; margin-bottom: 2px; color: #f7f2f3 }
+#release:is(:hover, :focus-visible) + #release-info { display: block }
 #add { min-height: 42px; font-size: 14px }
 #add svg { color: var(--accent) }
 .library-label { margin: 26px 9px 8px; color: var(--quiet); font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase }
@@ -270,7 +275,7 @@ dialog p:empty { display: none }
 .foot.end > :first-child:not(:last-child) { margin-right: 0 }
 #share { width: min(780px, 95vw) }
 #share pre { height: 46vh; margin-top: 16px; padding: 12px 0; max-height: none }
-#restore-dialog, #copy-dialog, #remove-dialog, #release-dialog { width: min(480px, 95vw) }
+#restore-dialog, #copy-dialog, #remove-dialog { width: min(480px, 95vw) }
 #copy-dialog label, #restore-dialog > .check { margin-top: 18px }
 #remove-names { white-space: pre-line }
 #admin { max-height: 92vh; overflow: auto }
@@ -323,10 +328,12 @@ dialog p:empty { display: none }
   #logs-panel .card { grid-template-columns: 188px minmax(0, 1fr) }
 }
 @media (max-width: 770px) {
-  aside { position: static; width: 100%; padding: 14px 16px; display: grid; grid-template-columns: 1fr auto auto;
+  aside { position: relative; inset: auto; width: 100%; padding: 14px 16px; display: grid; grid-template-columns: 1fr auto auto;
           align-items: center; gap: 12px 8px; border-right: 0; border-bottom: 1px solid var(--line) }
   .brand { padding: 0 }
   .brand > svg { width: 30px }
+  #release { margin-left: 0 }
+  #release-info { top: calc(100% + 6px) }
   #add, #quit { margin: 0; min-height: 38px }
   .library-label, #splitter { display: none }
   #selection { grid-row: 3; grid-column: 1 / -1; padding-top: 0 }
@@ -447,6 +454,7 @@ dialog p:empty { display: none }
     <svg viewBox="0 0 128 128" aria-hidden="true"><use href="#spice2tux-logo"/></svg>
     <div><strong>Spice2Tux</strong><small id="version"></small></div>
     <button id="release" class="icon" hidden><svg><use href="#i-get"/></svg></button>
+    <div id="release-info" role="tooltip"><strong id="release-title"></strong>Click for the release notes.</div>
   </div>
   <button id="add"><svg><use href="#plus"/></svg>Add Game</button>
   <div class="spread library-label">Library<span id="count"></span></div>
@@ -740,13 +748,6 @@ dialog p:empty { display: none }
   <pre id="share-text" class="log" tabindex="0" aria-label="Diagnostics"></pre>
   <p class="warning" id="share-error" role="alert"></p>
   <div class="foot"><label id="share-logs-row" class="check"><input type="checkbox" id="share-logs">Include game logs</label><button class="quiet" id="share-cancel">Cancel</button><button id="share-save" class="primary" autofocus>Save and Open Folder</button></div>
-</dialog>
-<dialog id="release-dialog" aria-labelledby="release-title">
-  <h2 id="release-title"></h2>
-  <p id="release-how"></p>
-  <p>Your games and settings stay as they are.</p>
-  <p class="warning" id="release-error" role="alert"></p>
-  <div class="foot end"><button class="quiet" id="release-close">Close</button><button id="release-notes" class="primary" autofocus>Release Notes</button></div>
 </dialog>
 <dialog id="notice" aria-labelledby="notice-title">
   <h2 id="notice-title"></h2><p id="message"></p><div class="foot"><button id="dismiss">Close</button></div>
@@ -1698,27 +1699,14 @@ async function checkRelease() {
   }
   if (!release.version) return;
   const title = "Spice2Tux " + release.version + " is out";
-  $("release").title = title;
-  $("release").setAttribute("aria-label", title);
+  $("release").setAttribute("aria-label", title + ". Open the release notes");
   $("release-title").textContent = title;
-  $("release-how").textContent = release.how;
   $("release").hidden = false;
 }
-$("release").onclick = () => {
-  $("release-error").textContent = "";
-  $("release-dialog").showModal();
-};
-$("release-close").onclick = () => $("release-dialog").close();
-$("release-notes").onclick = async () => {
-  let result;
-  try {
-    result = await api("release/notes", {});
-  } catch (error) {
-    result = {message: error.message};
-  }
-  if (result.ok) $("release-dialog").close();
-  else $("release-error").textContent = result.message;
-};
+onClick("release", async () => {
+  const result = await api("release/notes", {});
+  if (!result.ok) notice("Couldn’t open the release notes", result.message);
+});
 
 async function addGames(paths) {
   if (!await flushSettings({leaving: true})) return;

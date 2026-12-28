@@ -577,21 +577,6 @@ def _open_folder(folder: Path, contents: str = "The logs are") -> dict:
     return {"ok": False, "message": f"Couldn’t open a file manager. {contents} in {folder}"}
 
 
-def _newer_release() -> dict:
-    """The newest release and how to get it, or nothing if this is it."""
-    version = updates.newer_release(cli.app_version())
-    return {"version": version, "how": updates.how_to_update()} if version else {}
-
-
-def _open_release_notes() -> dict:
-    if not (version := updates.newer_release(cli.app_version())):
-        raise ValueError("You already have the newest version.")
-    url = updates.release_url(version)
-    if _xdg_open(url):
-        return {"ok": True, "message": ""}
-    return {"ok": False, "message": f"Couldn’t open your browser. The release notes are at {url}"}
-
-
 def _action(action: str, data: dict) -> dict:
     if action in ("install-dxvk", "install-directx", "install-lavfilters", "install-nvidia-stubs"):
         if runtime_setup is None:
@@ -729,6 +714,7 @@ class LauncherState:
         self.presence = threading.Lock()
         self.windows = self.requests = 0
         self.idle_since: float | None = None  # Stays None until a window connects.
+        self.newer_release = ""  # The one a window last heard about.
         self.initial_game = initial_game.resolve() if initial_game else None
         if self.initial_game:
             _register(self.initial_game)
@@ -741,6 +727,20 @@ class LauncherState:
             if any(proc.poll() is None for proc in list(self.processes.values())):
                 return False
             return time.monotonic() - self.idle_since >= WINDOW_GRACE
+
+    def release(self) -> dict:
+        """The newest release, or nothing if this is it."""
+        _outside_games(config.release_check_file())
+        self.newer_release = updates.newer_release(cli.app_version())
+        return {"version": self.newer_release}
+
+    def open_release_notes(self) -> dict:
+        if not self.newer_release:
+            raise ValueError("You already have the newest version.")
+        url = updates.release_url(self.newer_release)
+        if _xdg_open(url):
+            return {"ok": True, "message": ""}
+        return {"ok": False, "message": f"They’re at {url}"}
 
     def state(self) -> dict:
         with self.lock:
@@ -902,7 +902,7 @@ class LauncherState:
             start = data.get("start")
             return _pick_file(start if isinstance(start, str) else "")
         if route == "/api/release/notes":
-            return _open_release_notes()
+            return self.open_release_notes()
         if route == "/api/sidebar":
             width = data.get("width")
             if type(width) is not int or not 0 <= width < 10000:
@@ -1081,7 +1081,7 @@ class LauncherHandler(BaseHTTPRequestHandler):
         if self.route == "/api/wine/versions":
             return _wine_versions(_path(path))
         if self.route == "/api/release":
-            return _newer_release()
+            return self.server.state.release()
         if self.route == "/api/spice2x/versions":
             return _spice2x_versions()
         raise RequestError(404, "Unknown endpoint.")

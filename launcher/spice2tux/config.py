@@ -8,8 +8,6 @@ import os
 from pathlib import Path
 import re
 import shlex
-import shutil
-import subprocess as sp
 import tempfile
 
 from . import game
@@ -50,16 +48,6 @@ def data_root() -> Path:
 
 def install_root() -> Path:
     return Path(__file__).resolve().parents[2]
-
-
-def package_owner(root: Path) -> str:
-    """The Arch package this copy of the program came from, if any."""
-    if pacman := shutil.which("pacman"):
-        with contextlib.suppress(OSError, sp.SubprocessError):
-            owner = sp.run([pacman, "-Qqo", str(root / "bin/spice2tux")], capture_output=True, text=True, timeout=10)
-            if owner.returncode == 0 and owner.stdout.strip():
-                return owner.stdout.split()[0]
-    return ""
 
 
 def bundled_runtime_dir() -> Path:

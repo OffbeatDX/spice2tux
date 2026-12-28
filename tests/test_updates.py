@@ -1,7 +1,6 @@
 import io
 import json
 import os
-from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
@@ -63,6 +62,8 @@ class UpdateTests(unittest.TestCase):
         self.now -= 1  # The clock was ahead.
         updates.newer_release("2026.12.24.1")
         self.assertEqual(self.urlopen.call_count, 3)
+        config.release_check_file().write_text(json.dumps({"checked": self.now, "newest": "v2026.12.27.1"}))
+        self.assertEqual(updates.newer_release("2026.12.24.1"), "2026.12.27.1")
         config.release_check_file().write_text('{"checked": "x", "newest": 3}')
         self.assertEqual(updates.newer_release("2026.12.24.1"), "2026.12.27.1")
 
@@ -80,14 +81,6 @@ class UpdateTests(unittest.TestCase):
                 self.assertEqual(self.later(), "2026.12.27.1")
         with mock.patch.object(config, "_atomic_write", side_effect=OSError):
             self.assertEqual(self.later(), "2026.12.27.1")
-
-    def test_says_how_to_update_this_copy(self):
-        with mock.patch.object(config, "install_root", return_value=config.data_root().parent):
-            self.assertIn("./install.sh", updates.how_to_update())
-        with mock.patch.object(config, "install_root", return_value=Path("/usr/lib/spice2tux")):
-            for owner, text in (("spice2tux-bin", "spice2tux-bin"), ("", "package manager")):
-                with mock.patch.object(config, "package_owner", return_value=owner):
-                    self.assertIn(text, updates.how_to_update())
 
 
 if __name__ == "__main__":
