@@ -452,6 +452,13 @@ class GameInfo(NamedTuple):
         return self.model == "LDJ" and not self.options.keys().isdisjoint({"iidxtdj", "iidxtdjw"})
 
     @property
+    def in_tdj(self) -> "GameInfo":
+        """The same game with TDJ mode on, which a launch argument can still do if it isn't saved."""
+        if self.profile != "LDJ" or self.is_tdj:
+            return self
+        return self._replace(options=self.options | {"iidxtdj": ""})
+
+    @property
     def refresh_hz(self) -> int | None:
         """The main screen's expected rate, or None for games it isn't known for.
 

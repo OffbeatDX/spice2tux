@@ -1,6 +1,7 @@
 """Preflight checks and support tools without real desktop or root operations."""
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import shlex
@@ -10,7 +11,7 @@ import unittest
 from unittest import mock
 
 from spice2tux import __main__ as cli
-from spice2tux import diagnostics, directx, display, game, pcsc
+from spice2tux import config, diagnostics, directx, display, game, pcsc
 
 def setUpModule():
     # Don't depend on what's plugged into this computer, or keep its screen on.
@@ -1071,6 +1072,78 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             self.assertIn(message, err.getvalue())
             self.assertEqual(log, state / "logs/launcher.log")
             self.assertIn(str(log), err.getvalue())
+
+    def test_sessions_record_the_audio_that_was_used(self):
+        state = self.root / "state"
+        info = game.GameInfo("KFC", "G", "KFC", self.folder, {}, "")
+        with (
+            mock.patch.object(cli.config, "game_state_dir", return_value=state),
+            mock.patch.object(cli.game, "resolve_game", return_value=info),
+            mock.patch.object(cli.display, "list_monitors", return_value={}),
+            mock.patch.object(cli, "prepare_prefix"),
+            mock.patch.object(cli, "emulate_display_modes"),
+            mock.patch.object(cli, "crashed_while_starting", return_value=False),
+            mock.patch.object(cli.audio, "find_pipewire_daemon", return_value=None),
+            mock.patch("shutil.which", return_value="/usr/bin/wine"),
+            mock.patch("subprocess.Popen") as popen,
+        ):
+            popen.return_value.wait.return_value = 0
+            opts = {"game": str(self.folder), "wine": "/usr/bin/wine", "runtime": str(self.root / "runtime")}
+            cli.run(opts, [])
+            self.assertEqual(cli.audio_health.sessions(state), [])  # Too short to mean anything.
+            with mock.patch.object(cli.audio_health, "MIN_SESSION", 0):
+                cli.run(opts | {"audio-preset": "safe"}, [])
+                cli.run(opts | {"audio": "wineasio"}, [])
+                # A buffer chosen with Try Once applies to any launch that doesn't set its own.
+                (state / "audio.json").write_text(json.dumps(
+                    {"sessions": [], "next": {"preset": "balanced", "size": [64, 64], "from": [32, 64]}}))
+                with (mock.patch.object(cli.audio, "find_pipewire_daemon", return_value=self.root),
+                      mock.patch.object(cli.audio, "find_asio_dll", return_value=self.root),
+                      mock.patch.object(cli.audio, "register_asio_dll", return_value=True),
+                      mock.patch.object(cli.audio, "run_pipewire_daemon", side_effect=RuntimeError("no")) as bridge,
+                      mock.patch.object(cli.game, "game_arch", return_value="x64")):
+                    cli.run(opts, [])
+                    self.assertEqual((bridge.call_args.kwargs["quantum"], bridge.call_args.kwargs["block"]), ("64", "64"))
+                    cli.run(opts | {"audio-preset": "safe"}, [])
+                    self.assertEqual(bridge.call_args.kwargs["block"], "128")
+                explicit, tried = cli.audio_health.sessions(state)
+                self.assertEqual(cli.audio_health.next_preset(state, "KFC", config.GameConfig()), "balanced")
+
+                @contextlib.contextmanager
+                def play(*_args, monitor, **sizes):
+                    used.append((sizes["quantum"], sizes["block"]))
+                    monitor.first, monitor.last, monitor.events = heard
+                    yield "Z:/ring"
+
+                with (mock.patch.object(cli.audio, "find_pipewire_daemon", return_value=self.root),
+                      mock.patch.object(cli.audio, "find_asio_dll", return_value=self.root),
+                      mock.patch.object(cli.audio, "register_asio_dll", return_value=True),
+                      mock.patch.object(cli.audio, "run_pipewire_daemon", play),
+                      mock.patch.object(cli.game, "game_arch", return_value="x64")):
+                    used, heard = [], (None, 0, [])
+                    cli.run(opts, [])
+                    self.assertEqual(cli.audio_health.sessions(state)[0].backend, "Not PipeWire")
+                    heard = (100, 700, [(110, 1), (400, 2)])
+                    cli.run(opts | {"asio-buffer": "256"}, [])
+                    cli.run(opts, [])  # The trial.
+                    cli.run(opts, [])
+                    self.assertEqual(used, [("64", "64"), ("32", "256"), ("64", "64"), ("32", "64")])
+                    after, trial, *_ = cli.audio_health.sessions(state)
+                    self.assertEqual((trial.trial, trial.size, trial.dropouts, trial.starting), ("balanced", (64, 64), 2, 1))
+                    self.assertEqual(after.trial, "")
+                self.assertEqual((explicit.trial, tried.trial), ("safe", "balanced"))
+                self.assertIn("didn’t start", tried.reason)
+                (state / "audio.json").unlink()
+                cli.run(opts | {"audio-preset": "safe"}, [])
+                cli.run(opts | {"audio": "wineasio"}, [])
+                info.options["wasapishared"] = ""
+                cli.run(opts | {"audio": "wasapi"}, [])
+        own, asio, wasapi = cli.audio_health.sessions(state)
+        self.assertEqual(own.backend, "spice2x audio settings")
+        self.assertEqual((asio.backend, asio.reason, asio.trial), ("WineASIO", "", ""))
+        self.assertEqual((wasapi.backend, wasapi.trial), ("Wine WASAPI", "safe"))
+        self.assertIn("bridge isn’t available", wasapi.reason)
+        self.assertIn("Audio: WineASIO", (state / "logs/launcher.1.log").read_text())
 
     def test_log_is_shown_after_cleanup_only_when_asked(self):
         state = self.root / "state"

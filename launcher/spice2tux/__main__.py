@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 
-from . import amdgpu, audio, camera, config, diagnostics, directx, display, fonts, game, hooks, inhibit, lavfilters, lights, logs, pcsc, recorder, runtime_setup, shortcuts
+from . import amdgpu, audio, audio_health, camera, config, diagnostics, directx, display, fonts, game, hooks, inhibit, lavfilters, lights, logs, pcsc, recorder, runtime_setup, shortcuts
 
 LAUNCH_OPTIONS = """
 Launch options:
@@ -1083,6 +1083,8 @@ def inspect_setup(
     if buffers:
         buf_summary = ", ".join(f"{b.label} {b.requested}f" for b in buffers.values())
         lines.append(f"Audio buffers     {buf_summary}")
+    if recent := audio_health.sessions(state_dir):
+        lines.append(f"Last session      {recent[0].details()}")
 
     if {info.profile, info.model} & {"LDJ", "KFC", "PAN"}:
         dx_found = directx.available(game_dir, runtime / "directx", opts.get("dx-redist"), arch)
@@ -1350,6 +1352,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         for pref in buffers.values():
             if pref.override:
                 pref.save(pref.override)
+        audio_health.settings_changed(state_dir, info.profile, saved)
         print(f"Saved game configuration to {path}")
     if registering:
         config.register_game(game_dir, saved.name, info.model, info.profile)
@@ -1382,6 +1385,14 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
 
     if not (game_dir / exe_name).is_file():
         raise RuntimeError(f"Missing {exe_name} in {game_dir}")
+
+    # A buffer chosen with Try Once. One given on the command line still wins.
+    trial = ""
+    if ("cfg" not in info.options and explicit_opts.isdisjoint({"audio-preset", "pw-quantum", "asio-buffer"})
+            and opts.get("audio", "auto") in ("auto", "pipewire") and audio.use_bridge("auto", info.options)):
+        trial = audio_health.next_preset(state_dir, info.profile, saved)
+        if trial:
+            buffers = config.buffer_prefs(state_dir, info.profile, opts | {"audio-preset": trial})
     resolved_wine = shutil.which(wine)
     if not resolved_wine:
         raise RuntimeError(f"Cannot find Wine executable: {wine}. See --list-wine.")
@@ -1553,14 +1564,44 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         asio_driver: str | None = None
         asio_ring_path: str | None = None
         use_wasapi_shared = False
+        audio_monitor = audio_health.Monitor()
+        audio_error = ""
+        audio_size = (0, 0)
+        audio_started = float("inf")  # Until the game starts.
 
+        def finish_audio() -> None:
+            if time.monotonic() - audio_started < audio_health.MIN_SESSION:
+                return
+            counts = audio_monitor.counts()
+            reason = ""
+            if asio_ring_path and counts:
+                backend = audio_health.PIPEWIRE
+            elif asio_ring_path:
+                backend, reason = "Not PipeWire", "the game didn’t use the PipeWire bridge"
+            elif asio_driver:
+                backend = asio_driver
+            elif not audio.use_bridge("auto", info.options):
+                backend = "spice2x audio settings"
+            else:
+                backend, reason = "Wine WASAPI", audio_error
+            preset = trial or (opts.get("audio-preset", "") if "audio-preset" in explicit_opts else "")
+            session = audio_health.Session(
+                time.time(), backend, reason, *audio_size, **counts, trial="" if preset == saved.audio_preset else preset)
+            with contextlib.suppress(OSError):
+                print(f"Audio: {session.details()}", file=log, flush=True)
+                audio_health.record(state_dir, session)
+
+        if tuned:
+            stack.callback(finish_audio)  # Runs once the bridge has stopped.
         if tuned and audio.use_bridge(audio_mode, info.options):
             if audio_mode == "wineasio":
                 asio_driver = "WineASIO"
             else:
                 pw_bin = audio.find_pipewire_daemon(runtime)
                 asio_dll = audio.find_asio_dll(runtime)
+                audio_error = "the PipeWire bridge isn’t available"
                 if pw_bin and asio_dll and arch == "x64" and (audio_mode == "pipewire" or info.profile in ("LDJ", "KFC", "M39")):
+                    audio_error = "PipeWire didn’t start"
                     if audio.register_asio_dll(wine, boot_env, asio_dll, log):
                         block = (
                             buffers["asio-buffer"].requested
@@ -1569,6 +1610,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
                         )
                         quantum = buffers["pw-quantum"].requested
                         rate = game.GAMES[info.profile].default_rate if info.profile in game.GAMES else 44100
+                        audio_size = int(quantum), int(block)
                         node_name = f"spice2x.{(info.profile or 'audio').lower()}"
                         try:
                             asio_ring_path = stack.enter_context(
@@ -1580,6 +1622,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
                                     node_name=node_name,
                                     label=info.display_name,
                                     measure_delay=(info.profile == "LDJ"),
+                                    monitor=audio_monitor,
                                     log=log,
                                 )
                             )
@@ -1658,6 +1701,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
 
         if info.model == "LDJ" and "cfg" not in info.options:
             stack.enter_context(watch_iidx_mode(log_path))
+        audio_started = time.monotonic()
         for attempts_left in (2, 1, 0):
             rc = 0
             proc = sp.Popen(cmd, cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT)

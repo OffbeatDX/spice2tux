@@ -12,7 +12,7 @@ import time
 from typing import Callable, NamedTuple
 
 from . import __main__ as cli
-from . import config, diagnostics, display, game, hooks, lights, logs, pcsc, runtime_setup, shortcuts, uninstall, web_gui
+from . import audio_health, config, diagnostics, display, game, hooks, lights, logs, pcsc, runtime_setup, shortcuts, uninstall, web_gui
 
 LAUNCHER_BIN = Path(__file__).resolve().parents[2] / "bin/spice2tux"
 MARKS = {"ok": "✓", "recommended": "!", "blocking": "✗"}
@@ -241,6 +241,7 @@ def save_settings(folder: Path, changes: dict[str, str]) -> None:
     config.save_game_config(state_dir, saved)
     for key, value in sizes.items():
         buffers[key].save(buffers[key].default if value in ("", "default") else value)
+    audio_health.settings_changed(state_dir, entry["profile"], saved)
     if "name" in parsed:
         name = saved.name or config.automatic_name(folder, entry["model"])
         config.register_game(folder, name, entry["model"], entry["profile"])

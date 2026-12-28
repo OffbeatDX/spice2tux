@@ -19,7 +19,7 @@ import webbrowser
 import xml.etree.ElementTree as ET
 
 from . import __main__ as cli
-from . import amdgpu, config, display, game, hooks, lights, logs, pcsc
+from . import amdgpu, audio, audio_health, config, display, game, hooks, lights, logs, pcsc
 from .versions import version_name
 
 try:
@@ -267,6 +267,8 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
         info = game.resolve_game(folder, prefix, saved.extra_spice_args)
     detected = game.detect_game_data(folder)
     date = game.date_code(folder, prefix, info.options)
+    recent = audio_health.sessions(state_dir)
+    buffers = config.buffer_prefs(state_dir, info.profile, {})
     return {
         **asdict(entry), "config": asdict(saved),
         "has_spice_exe": (folder / (saved.exe or (detected.spice_exe if detected else "spice64.exe"))).is_file(),
@@ -275,9 +277,15 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
         "date_code": date,
         "detected_arch": detected.arch if detected else "",
         "detected_spice_exe": detected.spice_exe if detected else "",
-        "default_audio_buffer": config.ASIO_DEFAULTS.get(entry.profile, "64"),
+        "default_audio_buffer": buffers["asio-buffer"].requested if "asio-buffer" in buffers else "",
+        "auto_audio": audio.automatic_backend(info.profile, info.options, config.runtime_dir()),
+        "last_audio": recent[0].summary() if recent else "",
+        "audio_advice": (audio_health.advice(state_dir, info.profile, saved)
+                         if audio.use_bridge(saved.audio, info.options) else None),
         "auto_refresh": info.refresh_hz,
-        "has_subscreen": info.has_subscreen,
+        "refresh_by_mode": info.in_tdj.refresh_hz != info.refresh_hz,
+        "has_subscreen": info.in_tdj.has_subscreen,
+        "subscreen_by_mode": info.in_tdj.has_subscreen != info.has_subscreen,
         "has_prefix": _state_file(prefix / "user.reg", folder, prefix),
         "has_spicecfg": _has_spicecfg(folder, state_dir, prefix, entry.model, saved.extra_spice_args),
         "flags": shlex.join(saved.extra_spice_args),
@@ -319,7 +327,7 @@ def _fingerprint(folder: Path) -> str:
     files = [
         folder / "spice64.exe", folder / "spice.exe", folder / "d3d9.dll",
         prefix / "user.reg", prefix / "system.reg", game.spicecfg_path(folder, prefix, options.get("cfgpath")),
-        state_dir / lights.REQUEST,
+        state_dir / lights.REQUEST, *(state_dir / name for name in ("audio.json", *config.SIZES)),
         runtime / "dxvk/d3d9.dll", runtime / "dxvk/d3d11.dll",
     ]
     if saved.exe:
@@ -384,6 +392,7 @@ def _register(folder: Path, changes: dict | None = None, *, refresh: bool = Fals
     name = "" if refresh else saved.name
     if changes is not None:
         config.save_game_config(state_dir, saved)
+        audio_health.settings_changed(state_dir, info.profile, saved)
         if "name" in changes and not name:
             name = config.automatic_name(folder, info.model)
     config.register_game(folder, name, info.model, info.profile)
@@ -464,6 +473,17 @@ def _action(action: str, data: dict) -> dict:
         _require_registered_game(folder)
         ok, message, entry = turn_on_lights(folder, data.get("approved") or [])
         return {"ok": ok, "message": message} | ({"game": entry} if entry else {})
+    if action in ("try-audio-advice", "dismiss-audio-advice"):
+        folder = _path(data.get("path"))
+        _require_registered_game(folder)
+        state_dir = config.game_state_dir(folder)
+        _outside_games(state_dir, game_dir=folder)
+        saved = config.load_game_config(state_dir)
+        info = game.resolve_game(folder, _prefix(state_dir, saved), saved.extra_spice_args)
+        change = audio_health.try_next if action == "try-audio-advice" else audio_health.dismiss
+        if audio.use_bridge(saved.audio, info.options):
+            change(state_dir, info.profile, saved)
+        return {"ok": True}
     if action == "open-logs":
         folder = _path(data.get("path"))
         _require_registered_game(folder)
