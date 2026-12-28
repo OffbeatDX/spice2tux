@@ -1130,7 +1130,8 @@ class ServerTests(IsolatedLibrary):
                 result = self.post_game("check")
                 self.assertTrue(result["ok"])
                 self.assertEqual(result["support_report"], "Support details")
-                module.build_support_report.assert_called_once_with("Passed", self.state / "logs/launcher.log")
+                module.build_support_report.assert_called_once_with(
+                    "Passed", self.state / "logs/launcher.log", failed_log=None)
         self.assertEqual(list(self.game.iterdir()), [])
 
     def make_iidx(self):
@@ -1390,13 +1391,96 @@ class ServerTests(IsolatedLibrary):
                          {name: PE64 + name.encode() for name in runtime_setup.NVIDIA_STUB_DLLS})
         self.assertEqual(list(self.game.iterdir()), [])
 
+    def test_log_includes_failure_saved_just_before_exit(self):
+        state = web_gui.LauncherState()
+        log = self.state / "logs/launcher.log"
+        log.parent.mkdir(parents=True)
+
+        def finish():
+            log.write_text("final error")
+            web_gui.logs.keep_failed(log)
+            return 5
+
+        state.processes[self.game] = mock.Mock(poll=finish)
+        result = state.log(self.game)
+        self.assertFalse(result["running"])
+        self.assertEqual(result["exit_code"], 5)
+        self.assertEqual(result["log"], "final error")
+        self.assertTrue(result["logs"][0]["failed"])
+
+    @unittest.skipUnless(NODE, "Node.js is needed to check log selection")
+    def test_missing_selected_log_reloads_latest(self):
+        self.run_gui_script("""
+            class Option {
+                constructor(text, value) { Object.assign(this, {text, value}); }
+            }
+            const old = "launcher.1.log";
+            nodes["log-choice"] = {
+                value: old, options: [new Option("Play", old)],
+                replaceChildren(...options) { this.options = options; }
+            };
+            $("log").textContent = "previous";
+            $("copy").disabled = false;
+            const logs = [{name: "launcher.log", ended: 1}];
+            const requests = [];
+            api = async url => {
+                requests.push(url);
+                assert.equal($("log").textContent, "previous");
+                assert.equal($("copy").disabled, false);
+                return {running: false, logs, log: requests.length === 1 ? "" : "latest"};
+            };
+            await readLog(selected.path);
+            const url = "games/log?path=" + encodeURIComponent(selected.path);
+            assert.deepEqual(requests, [url + "&log=" + old, url]);
+            assert.equal($("log-choice").value, "");
+            assert.equal($("log").textContent, "latest");
+            assert.equal($("copy").disabled, false);
+        """)
+
     def test_log_returns_last_hundred_lines(self):
-        self.assertEqual(self.log(), {"log": "", "running": False, "exit_code": None})
+        self.assertEqual(self.log(), {"log": "", "running": False, "exit_code": None, "logs": []})
         log = self.state / "logs/launcher.log"
         log.parent.mkdir(parents=True)
         lines = [str(i) + " <script> " + "x" * 150 for i in range(250)]
         log.write_text("\n".join(lines) + "\n")
         self.assertEqual(self.log()["log"].splitlines(), lines[-100:])
+
+    def test_log_shows_the_newest_session_or_a_chosen_one(self):
+        folder = self.state / "logs"
+        folder.mkdir(parents=True)
+        for ended, name in enumerate(("launcher.1.log", "launcher.log", "configure.log"), 1):
+            (folder / name).write_text(name)
+            os.utime(folder / name, (ended, ended))
+        (folder / "secret.log").write_text("secret")
+        result = self.log()
+        self.assertEqual(result["log"], "configure.log")
+        self.assertEqual([(log["name"], log["mode"]) for log in result["logs"]],
+                         [("configure.log", "cfg"), ("launcher.log", "play"), ("launcher.1.log", "play")])
+        for name, text in (("launcher.1.log", "launcher.1.log"), ("secret.log", ""), ("../config.json", "")):
+            query = urlencode({"path": self.path, "log": name})
+            self.assertEqual(self.request("/api/games/log?" + query)["log"], text)
+
+    def test_log_folder_opens_or_says_where_it_is(self):
+        route = "/api/actions/open-logs"
+        self.request(route, {"path": self.path}, status=400)  # Only for games in the library.
+        self.post_game("add")
+        folder = self.state / "logs"
+        with (mock.patch.object(web_gui.shutil, "which", return_value="/usr/bin/xdg-open") as which,
+              mock.patch.object(sp, "Popen") as popen):
+            self.assertIn("No logs yet", self.request(route, {"path": self.path})["message"])
+            popen.assert_not_called()
+            folder.mkdir(parents=True)
+            wait = popen.return_value.wait
+            for outcome, ok in ((0, True), (3, False)):
+                wait.side_effect = [outcome]
+                result = self.request(route, {"path": self.path})
+                self.assertEqual(result["ok"], ok)
+                self.assertEqual(popen.call_args.args[0], ["/usr/bin/xdg-open", str(folder)])
+            self.assertIn(str(folder), result["message"])
+            wait.side_effect = [sp.TimeoutExpired("xdg-open", 3), 0]
+            self.assertTrue(self.request(route, {"path": self.path})["ok"])
+            which.return_value = None
+            self.assertIn(str(folder), self.request(route, {"path": self.path})["message"])
 
     def test_process_lifecycle_prevents_duplicate_play_or_cfg(self):
         (self.game / "spice64.exe").touch()
@@ -1422,7 +1506,7 @@ class ServerTests(IsolatedLibrary):
             self.post_game("stop")
             proc.terminate.assert_called_once()
             proc.poll.return_value = 143
-            self.assertEqual(self.log(), {"running": False, "exit_code": 143, "log": ""})
+            self.assertEqual(self.log(), {"running": False, "exit_code": 143, "log": "", "logs": []})
             self.assertEqual(self.request("/api/state")["running"], [])
             self.post_game("stop")
             proc.terminate.assert_called_once()

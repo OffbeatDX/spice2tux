@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess as sp
 import sys
+import time
 from typing import NamedTuple
 
 from . import lights, pcsc
@@ -439,18 +440,26 @@ def sanitize_text(text: str, home: Path | None = None) -> str:
 
 
 def build_support_report(check_report: str, log_path: Path, distro: DistroInfo | None = None,
-                         *, max_log_lines: int = 60) -> str:
+                         *, max_log_lines: int = 60, failed_log: Path | None = None) -> str:
     distro = distro or detect_distro()
     desktop = os.getenv("XDG_CURRENT_DESKTOP") or "unknown"
     session = os.getenv("XDG_SESSION_TYPE") or "unknown"
     sections = [f"OS: {distro.pretty_name}\nDesktop: {desktop} ({session})", check_report]
+    paths = [(log_path, "")]
     try:
-        if max_log_lines > 0 and log_path.is_file():
-            with log_path.open(encoding="utf-8", errors="replace") as log:
-                tail = "".join(deque(log, maxlen=max_log_lines))
-            sections.append(f"{log_path} (last {max_log_lines} lines)\n{tail.rstrip()}")
+        if failed_log and not (log_path.is_file() and failed_log.samefile(log_path)):
+            ended = time.strftime("%Y-%m-%d %H:%M", time.localtime(failed_log.stat().st_mtime))
+            paths.append((failed_log, f"last failure, {ended}, "))
     except OSError:
-        sections.append(f"Could not read {log_path}")
+        pass  # A new launch can move the logs at any time.
+    for path, note in paths:
+        try:
+            if max_log_lines > 0 and path.is_file():
+                with path.open(encoding="utf-8", errors="replace") as log:
+                    tail = "".join(deque(log, maxlen=max_log_lines))
+                sections.append(f"{path} ({note}last {max_log_lines} lines)\n{tail.rstrip()}")
+        except OSError:
+            sections.append(f"Could not read {path}")
     return sanitize_text("\n\n".join(sections))
 
 

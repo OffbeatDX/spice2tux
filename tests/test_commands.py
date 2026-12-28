@@ -79,6 +79,24 @@ class CommandTests(unittest.TestCase):
                 self.assertIn(hint, self.invoke(*args, status=1))
         self.run_game.assert_not_called()
 
+    def test_log_prints_the_chosen_session(self):
+        self.invoke("add", str(self.iidx))
+        self.assertIn("No log yet", self.invoke("log", status=1))
+        self.assertIn("No failed launch", self.invoke("log", "--failed", status=1))
+        self.assertIn("No saved logs", self.invoke("log", "--list", status=1))
+        folder = config.game_state_dir(self.iidx) / "logs"
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ("launcher.log", "launcher.failed.log", "configure.log"):
+            (folder / name).write_text(name + "\n")
+        self.assertEqual(self.invoke("log"), "launcher.log\n")
+        self.assertEqual(self.invoke("log", "iidx-main", "--failed"), "launcher.failed.log\n")
+        self.assertEqual(self.invoke("log", "--configure"), "configure.log\n")
+        self.assertIn("No failed launch", self.invoke("log", "--configure", "--failed", status=1))
+        self.assertEqual(len(self.invoke("log", "--list").splitlines()), 3)
+        listed = self.invoke("log", "--list", "--failed").splitlines()
+        self.assertEqual(len(listed), 1)
+        self.assertIn("launcher.failed.log", listed[0])
+
     def test_only_launches_open_an_error_window(self):
         with mock.patch.object(cli.diagnostics, "show_error_dialog") as dialog:
             self.invoke("check", "nope", status=1)

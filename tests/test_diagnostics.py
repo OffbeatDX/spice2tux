@@ -1036,6 +1036,18 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                 apply.assert_called_once_with(self.reader, [])
                 resolve.assert_not_called()
 
+    def test_report_adds_an_older_failure_once(self):
+        latest, failed = self.root / "launcher.log", self.root / "launcher.failed.log"
+        latest.write_text("latest session")
+        failed.write_text("older failure")
+        report = diagnostics.build_support_report("ok", latest, self.distro, failed_log=failed)
+        self.assertIn("latest session", report)
+        self.assertIn("older failure", report)
+        failed.unlink()
+        failed.hardlink_to(latest)
+        report = diagnostics.build_support_report("ok", latest, self.distro, failed_log=failed)
+        self.assertEqual(report.count("latest session"), 1)
+
     def test_nonzero_exit_reports_status_and_log_without_changing_exit_code(self):
         state = self.root / "state"
         with (
