@@ -568,9 +568,10 @@ class ServerTests(IsolatedLibrary):
             await tick();
             assert.equal(checks.length, 4);
             assert.ok(checks.every(options => options.silent));
+            flags.label = null;  // Without the message from before.
             flags.setSelectionRange = () => {};
             await applyPickedScript(flags, "/a/script.sh");
-            assert.equal(flags.label.children[0].children.at(-1).textContent, "Saved");  // Next to what changed.
+            assert.equal(flags.label?.children[0].children.at(-1).textContent, "Saved");  // Next to what changed.
             writes.pop();
 
             let finish;
