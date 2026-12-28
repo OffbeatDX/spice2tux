@@ -253,6 +253,35 @@ class CommandTests(unittest.TestCase):
         self.invoke("locate", "Cab", str(self.iidx))
         self.assertEqual(config.load_registry()[0].moved_from, [str(new)])
 
+    def test_moving_back_keeps_shortcuts_and_a_new_game_gets_no_old_settings(self):
+        new = self.root / "Arcade/moved"
+        apps = Path(os.environ["XDG_DATA_HOME"]) / "applications"
+        self.invoke("add", str(self.iidx), "Cab")
+        web_gui.shortcuts.create_desktop_shortcut(self.iidx, "Cab", "/bin/spice2tux")
+        shown = [path.read_text() for path in apps.iterdir()]
+        for old, target in ((self.iidx, new), (new, self.iidx)):
+            old.rename(target)
+            with mock.patch.object(web_gui.shortcuts, "move_steam_shortcuts", return_value=0) as steam:
+                self.invoke("locate", str(old), str(target))
+            self.assertEqual([call.args[0] for call in steam.call_args_list], [old])
+        self.assertEqual([path.read_text() for path in apps.iterdir()], shown)
+
+        # Removing a game keeps its settings for its folder. Another game that moves there doesn't get them.
+        self.invoke("remove", "Cab")
+        self.iidx.rename(new)
+        config.register_game(new, "Fresh", "LDJ")
+        new.rename(self.iidx)
+        self.iidx.with_name("link").symlink_to(self.iidx)
+        self.invoke("locate", str(new), str(self.iidx.with_name("link")))
+        self.assertFalse(config.game_state_dir(self.iidx).exists())
+        self.assertEqual(config.load_game_config(config.game_state_dir(new)).name, "Cab")
+        # A link in a saved game's place doesn't hide the game from these commands.
+        self.iidx.rename(new)
+        self.iidx.symlink_to(new)
+        self.assertIn("folder not found", self.invoke("list"))
+        self.invoke("remove", str(self.iidx))
+        self.assertEqual(config.load_registry(), [])
+
     def test_locate_refuses_a_running_game_and_undoes_a_failed_move(self):
         self.invoke("add", str(self.iidx), "Cab")
         new = self.root / "moved"

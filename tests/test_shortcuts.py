@@ -381,6 +381,22 @@ class ShortcutTests(unittest.TestCase):
         self.assertEqual(shortcuts._follow_move('Exec=s --game "/games/a" -- -e /games/a2/x /games/a', old, inside, quote),
                          f'Exec=s --game "{inside}" -- -e /games/a2/x "{inside}"')
 
+    def test_moved_shortcuts_survive_links_and_a_move_back(self):
+        apps = self.root / "applications"
+        new = self.root / "moved"
+        shortcuts.create_desktop_shortcut(self.game, "Game", self.launcher, applications_dir=apps)
+        original = next(apps.iterdir()).read_text()
+        self.assertEqual(shortcuts.move_desktop_shortcuts(self.game, self.game, apps), 0)
+        self.game.rename(new)
+        self.game.symlink_to(new)
+        self.assertEqual(shortcuts.move_desktop_shortcuts(self.game, new, apps), 1)
+        path, = apps.iterdir()
+        self.assertIn(str(new), path.read_text())
+        self.game.unlink()
+        new.rename(self.game)
+        self.assertEqual(shortcuts.move_desktop_shortcuts(new, self.game, apps), 1)
+        self.assertEqual(next(apps.iterdir()).read_text(), original)
+
     def test_steam_library_that_cannot_be_read_is_reported(self):
         self.vdf.parent.mkdir(parents=True)
         self.vdf.write_bytes(b"broken")

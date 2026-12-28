@@ -636,7 +636,7 @@ def list_games(args: list[str]) -> int:
     width = max(len(e.name) for e in entries)
     lost = False
     for e in entries:
-        missing = "" if Path(e.path).is_dir() else "  (folder not found)"
+        missing = "" if not config.is_missing(Path(e.path)) else "  (folder not found)"
         lost |= bool(missing)
         print(f"{e.name:<{width}}  {e.model or '-':<4} {e.path}{missing}")
     if lost:
@@ -677,15 +677,21 @@ def add(args: list[str]) -> int:
     return 0
 
 
+def _entry_at(query: str) -> config.GameEntry | None:
+    """The saved game with this folder, even if the folder is gone or there's a link in its place."""
+    if "/" not in query:
+        return None
+    path = Path(query).expanduser()
+    entries = {entry.path: entry for entry in config.load_registry()}
+    return entries.get(os.path.abspath(path)) or entries.get(str(path.resolve()))
+
+
 def remove(args: list[str]) -> int:
     _switches(args)
     if not args:
         raise ValueError("Usage: spice2tux remove GAME")
     query = _one_game(args)
-    # The folder may already be gone.
-    path = str(Path(query).expanduser().resolve())
-    entry = next((e for e in config.load_registry() if e.path == path), None) if "/" in query else None
-    entry = entry or _saved_game(query)
+    entry = _entry_at(query) or _saved_game(query)
     config.remove_game(Path(entry.path))
     print(f"Removed {entry.name} from your library. The game folder, settings and Wine prefix are still there.")
     return 0
@@ -695,11 +701,7 @@ def locate(args: list[str]) -> int:
     _switches(args)
     if len(args) != 2:
         raise ValueError("Usage: spice2tux locate GAME FOLDER")
-    query = args[0]
-    path = Path(query).expanduser()
-    entry = next((e for e in config.load_registry() if e.path in (str(path), str(path.resolve()))),
-                 None) if "/" in query else None
-    entry = entry or _saved_game(query)
+    entry = _entry_at(args[0]) or _saved_game(args[0])
     updated, steam = web_gui._locate(Path(entry.path), locate_game(args[1]))
     print(f"{updated['name']} is now in {updated['path']}. Its settings and Wine prefix came with it.")
     if steam:

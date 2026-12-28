@@ -1534,7 +1534,9 @@ let locating = null;
 async function locateGame(game, path) {
   const result = await api("games/locate", {path: game.path, folder: path});
   for (const saved of [reports, fingerprints, stopping, exits, launchModes, modeProblems]) saved.delete(game.path);
-  games.splice(games.indexOf(game), 1, result.game);
+  const index = games.indexOf(game);
+  if (index >= 0) games.splice(index, 1, result.game);
+  else games.push(result.game);
   if ($("picker").open) $("picker").close();
   // Someone may have moved on to another game while choosing the folder.
   if (selected === game) {
@@ -1553,8 +1555,8 @@ async function pickFolder(game = null) {
   if (!game && !invalidCommandField() && !await flushSettings()) return;
   const result = await api("games/pick-folder", {});
   if (result.path && game) return locateGame(game, result.path);
-  locating = game;
   if (result.unsupported) {
+    locating = game;
     $("picker").showModal();
     await browse("");
   } else if (result.path) await browse(result.path, true);

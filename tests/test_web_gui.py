@@ -1679,6 +1679,50 @@ class ServerTests(IsolatedLibrary):
         self.assertTrue(result["game"]["config"]["fps"])
         self.assertEqual(result["game"]["path"], str(new))
 
+    def test_locate_recognizes_the_same_game(self):
+        def folder(name, dll, model="", extra=()):
+            path = self.root / "Games" / name
+            (path / "modules").mkdir(parents=True)
+            (path / "modules" / dll).write_bytes(PE64)
+            for file, code in {"ea3-config.xml": model, **dict(extra)}.items():
+                if code:
+                    (path / "prop").mkdir(exist_ok=True)
+                    (path / "prop" / file).write_text(f"<ea3><soft><model>{code}</model></soft></ea3>")
+            return path
+
+        shared = self.root / "shared.xml"
+        outside, inside = f"-e {shared}", "-e prop/own.xml"
+        ddr, popn, iidx = "arkmdxp3.dll", "popn22.dll", "bm2dx.dll"
+        cases = [
+            ("M39", popn, "", outside, (popn, "M39"), True),
+            ("MDX", ddr, "", outside, (ddr, ""), True),
+            ("MDX", ddr, "", outside, ("jubeat.dll", "L44"), False),
+            ("MDX", ddr, "MDX", "", ("jubeat.dll", ""), False),
+            ("KDZ", iidx, "", outside, (iidx, "LDJ"), False),
+            ("KDZ", iidx, "", outside, (iidx, "KDZ"), True),
+            ("LDJ", iidx, "JDZ", inside, (iidx, "JDZ", [("own.xml", "LDJ")]), True),
+        ]
+        for i, (model, dll, own, flags, target, found) in enumerate(cases):
+            with self.subTest(model=model, target=target):
+                shared.write_text(f"<ea3><soft><model>{model}</model></soft></ea3>")
+                old = folder(f"old{i}", dll, own, [("own.xml", model)] if flags == inside else ())
+                self.path = str(old)
+                self.post_game("add")
+                self.post_game("config", config={"extra_spice_args": flags})
+                self.assertEqual(config.find_registered_game(str(old)).model, model)
+                shutil.rmtree(old)
+                self.post_game("locate", folder=str(folder(f"new{i}", *target)), status=200 if found else 400)
+
+    def test_locate_accepts_the_old_place_when_it_links_to_the_new_one(self):
+        self.make_iidx()
+        (self.game / "bm2dx.dll").write_bytes(PE64)
+        self.post_game("add")
+        new = self.root / "Games/moved"
+        self.game.rename(new)
+        self.game.symlink_to(new)
+        result = self.post_game("locate", folder=self.path)
+        self.assertEqual(result["game"]["path"], str(new))
+
     def test_locate_updates_shortcuts_from_every_earlier_move(self):
         self.make_iidx()
         (self.game / "bm2dx.dll").write_bytes(PE64)
@@ -1739,6 +1783,16 @@ class ServerTests(IsolatedLibrary):
             await locateGame(old, "/new");
             assert.equal(shown, null);
             assert.deepEqual(games.map(game => game.path), ["/new", "/other"]);
+
+            // Closing the desktop's dialog doesn't change what an open Add Game picker is for.
+            api = async () => ({path: ""});
+            await pickFolder(old);
+            assert.equal(locating, null);
+            // Another window removed the game in the meantime.
+            api = async () => ({game: moved, message: ""});
+            games = [selected];
+            await locateGame(old, "/new");
+            assert.deepEqual(games.map(game => game.path), ["/other", "/new"]);
 
             // A drive that comes back needs a new check.
             selected.folder_missing = true;

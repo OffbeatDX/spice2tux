@@ -20,7 +20,7 @@ import xml.etree.ElementTree as ET
 
 from . import __main__ as cli
 from . import amdgpu, audio, audio_health, config, display, game, hooks, lights, logs, pcsc
-from .versions import version_name
+from .versions import is_automatic_name, version_name
 
 try:
     from . import runtime_setup
@@ -69,7 +69,8 @@ def capabilities() -> dict:
     }
 
 
-def _path(value: object) -> Path:
+def _path(value: object, *, saved: bool = True) -> Path:
+    """A folder from the page. `saved` is for a game in the library, and False for a folder someone picked."""
     if not isinstance(value, str) or not value or "\0" in value:
         raise ValueError("Choose a game folder.")
     try:
@@ -77,7 +78,7 @@ def _path(value: object) -> Path:
     except (OSError, RuntimeError) as err:
         raise ValueError("Choose a valid game folder.") from err
     # There may be a link in a saved game's old place now. Following it would lose track of the game.
-    if str(resolved) != value and any(entry.path == value for entry in config.load_registry()):
+    if saved and str(resolved) != value and any(entry.path == value for entry in config.load_registry()):
         return Path(value)
     return resolved
 
@@ -443,22 +444,31 @@ def _locate(old: Path, new: Path) -> tuple[dict, str]:
     state_dir = config.game_state_dir(old)
     saved = config.load_game_config(state_dir)
     prefix = _prefix(state_dir, saved)
-    # The game's own flags can point to another config file, which may not be there anymore.
-    models = {game.resolve_game(new, prefix, args).model
-              for args in (config.follow_move(saved, old, new).extra_spice_args, [])} - {""}
-    # Flags can name the wrong model, and some folders have no config, but each of these games has its own DLL.
-    code = "LDJ" if entry.model in game.OLD_IIDX else entry.model
-    dlls = {title.dll: model for model, title in game.GAMES.items()}
-    known = dlls.get(detected.dll_name)
-    if entry.model and ((code in game.GAMES or known) and known != code or models and entry.model not in models):
-        same = code == known
-        raise ValueError(f"That folder has a different version of {detected.title}. Use Add Game for it." if same
-                         else f"That folder has {detected.title}, not {entry.name}.")
+    # A config file outside the folder says nothing about what's in it, unless the folder has none of its own.
+    info = game.resolve_game(new, prefix, config.follow_move(saved, old, new).extra_spice_args)
+    own = game.read_identity(new, prefix, None)[0]
+    ea3 = info.options.get("e")
+    inside = not ea3 or game.resolve_wine_path(new, prefix, ea3).resolve().is_relative_to(new)
+    model = info.model or own if inside else own or info.model
+    # Some folders have no config at all, so compare what the game's DLL says too.
+    known = game.GAMES.get("LDJ" if entry.model in game.OLD_IIDX else entry.model)
+    titles = {title.display_name for title in game.GAMES.values()}
+    if known:
+        same = detected.title == known.display_name
+    elif is_automatic_name(entry.name):
+        same = entry.name.startswith(detected.title)
+    else:
+        same = not entry.model or detected.title not in titles
+    if not same:
+        raise ValueError(f"That folder has {detected.title}, not {entry.name}.")
+    if entry.model and model and model != entry.model:
+        raise ValueError(f"That folder has a different version of {detected.title}. Use Add Game for it." if known
+                         else f"That folder has {detected.title}, but not the same one as {entry.name}. Use Add Game for it.")
     _outside_games(config.data_root(), config.game_state_dir(new), *([prefix] if saved.wine_prefix else []), game_dir=new)
-    config.move_game(old, new)
+    moved = config.move_game(old, new)
     problems = []
     # Older shortcuts may still open a folder from before the last move.
-    for folder in (old, *map(Path, entry.moved_from)) if shortcuts is not None else ():
+    for folder in map(Path, reversed(moved.moved_from)) if shortcuts is not None else ():
         try:
             shortcuts.move_desktop_shortcuts(folder, new)
         except (OSError, ValueError) as err:
@@ -527,6 +537,8 @@ def _action(action: str, data: dict) -> dict:
     if action in ("try-audio-advice", "dismiss-audio-advice"):
         folder = _path(data.get("path"))
         _require_registered_game(folder)
+        if config.is_missing(folder):
+            raise ValueError(f"Can’t find the folder {folder}")
         state_dir = config.game_state_dir(folder)
         _outside_games(state_dir, game_dir=folder)
         saved = config.load_game_config(state_dir)
@@ -726,6 +738,9 @@ class LauncherState:
     def post(self, route: str, data: dict) -> dict:
         if route == "/api/actions/install-spice2x":
             return self._install_spice2x(data)
+        if route in ("/api/actions/try-audio-advice", "/api/actions/dismiss-audio-advice"):
+            with self.lock:  # The game's folder could be moving.
+                return _action(route.removeprefix("/api/actions/"), data)
         if route.startswith("/api/actions/"):
             return _action(route.removeprefix("/api/actions/"), data)
         if route == "/api/games/pick-folder":
@@ -774,7 +789,7 @@ class LauncherState:
                 raise RequestError(409, "This game is already running.")
             self._require_not_installing(folder)
             if route == "/api/games/locate":
-                updated, message = _locate(folder, _path(data.get("folder")))
+                updated, message = _locate(folder, _path(data.get("folder"), saved=False))
                 self.processes.pop(folder, None)
                 self.launched.pop(folder, None)
                 return {"game": updated, "message": message}
@@ -861,7 +876,7 @@ class LauncherHandler(BaseHTTPRequestHandler):
         path = query.get("path", [None])[0]
         if self.route == "/api/fs/list":
             try:
-                return _list_folders(_path(path) if path else Path.home())
+                return _list_folders(_path(path, saved=False) if path else Path.home())
             except (FileNotFoundError, NotADirectoryError) as err:
                 raise ValueError("Can’t find that folder. Check the path and try again.") from err
             except PermissionError as err:

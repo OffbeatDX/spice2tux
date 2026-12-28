@@ -344,6 +344,8 @@ def move_game(old: Path, new: Path, *, path: Path | None = None) -> GameEntry:
             rename(source, target)
             if spare:
                 rename(spare, source)
+        elif target.is_dir():
+            rename(target, source)  # Left from another game. This one has no settings yet.
         settings = target / "config.json"
         if settings.is_file():
             cfg = load_game_config(target)

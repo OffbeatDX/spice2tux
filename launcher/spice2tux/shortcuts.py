@@ -127,7 +127,7 @@ def find_desktop_shortcuts(applications_dir: Path) -> list[Path]:
 
 def _folder_argument(folder: Path, quote) -> str:
     """A pattern for a folder in a command line, with any quotes and with or without a slash at the end."""
-    text = "(?:" + "|".join(re.escape(form) for form in {str(folder), quote(str(folder)).strip('"')}) + ")/?"
+    text = "(?:" + "|".join(re.escape(form) for form in {str(folder), quote(str(folder)).removeprefix('"').removesuffix('"')}) + ")/?"
     return rf"""(?:(?P<quote>["'])(?P<option>--game=)?{text}(?P=quote)|{text})(?=\s|$)"""
 
 
@@ -140,8 +140,12 @@ def move_desktop_shortcuts(old: Path, new: Path, applications_dir: Path | None =
     """Make a moved game's menu and desktop shortcuts open its new folder."""
     if applications_dir is None:
         applications_dir = _desktop_paths(new, "", None)[0].parent
-    before, after = (slugify("", folder)[-16:] for folder in (old, new))
+    # There may be a link in the old place now, so don't follow it.
+    before = hashlib.sha256(os.fsencode(old)).hexdigest()[:16]
+    after = slugify("", new)[-16:]
     moved = 0
+    if before == after:
+        return moved
     for path in find_desktop_shortcuts(applications_dir):
         if not path.stem.endswith(f"-{before}"):
             continue
