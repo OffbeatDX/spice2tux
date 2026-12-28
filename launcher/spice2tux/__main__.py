@@ -724,6 +724,23 @@ def _wine_version(wine_exe: str) -> str:
     return runtime_setup.wine_version(wine_exe)
 
 
+VIDEO_MODELS = ("KFC", "LDJ", "REC", "XIF", "UJK")
+
+
+def requires_gstreamer(info: game.GameInfo, arch: str) -> bool:
+    # 64-bit games that play videos through Wine's Media Foundation / GStreamer pipeline
+    # can lose video playback or crash (such as KFC on animated backgrounds) without it.
+    return arch == "x64" and info.model in VIDEO_MODELS and "cfg" not in info.options
+
+
+def _missing_video_detail(missing: list[str], *, required: bool) -> str:
+    lead = ("Install GStreamer for in-game video playback; without it, videos can fail or crash the game."
+            if required else "Install GStreamer for in-game H.264 video playback.")
+    if len(missing) == 1 and ("failed" in missing[0] or "timed out" in missing[0]):
+        return f"{lead} ({missing[0]}.)"
+    return f"{lead} Missing {', '.join(missing)}."
+
+
 def check_setup(
     game_dir: Path,
     exe_name: str,
@@ -937,9 +954,11 @@ def inspect_setup(
     video_ok, missing_video = diagnostics.check_gstreamer_h264()
     lines.append("Video (H.264)     " + ("available" if video_ok else "missing " + ", ".join(missing_video)))
     if not video_ok:
-        notes.append("For in-game H.264 playback, install GStreamer and its plugins." + hint("gstreamer"))
-        checks.add("gstreamer", "In-game video", "recommended",
-                   "Install GStreamer and its plugins to play H.264 videos.", package="gstreamer")
+        required = requires_gstreamer(info, arch)
+        detail = _missing_video_detail(missing_video, required=required)
+        (errors if required else notes).append(detail + hint("gstreamer"))
+        checks.add("gstreamer", "In-game video", "blocking" if required else "recommended",
+                   detail, package="gstreamer")
     else:
         checks.add("gstreamer", "In-game video", "ok", "H.264 playback via GStreamer")
 
@@ -1110,9 +1129,9 @@ def inspect_setup(
             lines.append("LAV Filters       available")
             checks.add("lavfilters", "LAV Filters", "ok", "Videos play inside the game")
         else:
-            notes.append("LAV Filters is missing, so videos open in a separate window instead of in the game. "
-                         "Run --install-lavfilters to install it.")
-            checks.add("lavfilters", "LAV Filters", "recommended",
+            errors.append("LAV Filters is missing, so videos open in a separate window instead of in the game. "
+                          "Run --install-lavfilters to install it.")
+            checks.add("lavfilters", "LAV Filters", "blocking",
                        "Without it, videos open in a separate window instead of in the game.",
                        action="install-lavfilters")
 

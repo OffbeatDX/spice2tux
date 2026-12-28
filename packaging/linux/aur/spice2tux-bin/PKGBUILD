@@ -14,6 +14,7 @@ optdepends=(
     'pipewire-audio: low-latency PipeWire ASIO bridge'
     'gst-plugins-good: in-game H.264 video playback'
     'gst-plugins-bad: in-game H.264 video playback'
+    'gst-plugins-ugly: in-game WMV video playback'
     'gst-libav: in-game H.264 video playback'
     'pcsclite: smart card reader support (-scard)'
     'ccid: USB CCID smart card reader driver'

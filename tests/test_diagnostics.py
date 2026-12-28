@@ -71,6 +71,7 @@ class DistroTests(unittest.TestCase):
                 self.assertTrue(gst.startswith(cmd + " "))
                 for plugin in ("base", "good", "bad", decoder):
                     self.assertIn(plugin, gst)
+                self.assertEqual("ugly" in gst, family in ("arch", "debian", "void"))
         for topic in ("wine", "vulkan", "gstreamer", "cabextract", "pcsc", "acsccid", "locale"):
             self.assertIn(topic, diagnostics.install_hint("unknown", topic).lower())
         # Its package is always there, so installing it again needs a different command.
@@ -117,21 +118,21 @@ class ProbeTests(unittest.TestCase):
         checks.add("display", "Display control", "recommended", "", package="gdctl")
         self.assertNotIn("command", checks.items[0])
 
-    def test_gstreamer_tool_missing(self):
-        with mock.patch("shutil.which", return_value=None), mock.patch("subprocess.run") as run:
-            self.assertEqual(diagnostics.check_gstreamer_h264(), (False, ["gst-inspect-1.0 (GStreamer)"]))
-            run.assert_not_called()
+    def test_gstreamer_library_missing_or_init_failed(self):
+        with mock.patch("subprocess.run", return_value=sp.CompletedProcess([], 2, "")) as run:
+            self.assertEqual(diagnostics.check_gstreamer_h264(), (False, ["GStreamer (libgstreamer-1.0.so.0)"]))
+            self.assertGreater(run.call_args.kwargs["timeout"], 0)
+        with mock.patch("subprocess.run", return_value=sp.CompletedProcess([], 3, "")):
+            self.assertEqual(diagnostics.check_gstreamer_h264(), (False, ["GStreamer check failed"]))
 
     def probe(self, elements):
         def inspect(cmd, **kwargs):
-            self.assertEqual(cmd[0], "/bin/gst-inspect-1.0")
+            self.assertEqual(cmd[:3], [diagnostics.sys.executable, "-I", "-c"])
             self.assertGreater(kwargs["timeout"], 0)
-            return sp.CompletedProcess(cmd, 0 if cmd[1] in elements else 1)
+            present = [name for name in cmd[4:] if name in elements]
+            return sp.CompletedProcess(cmd, 0, "\n".join(present) + ("\n" if present else ""))
 
-        with (
-            mock.patch("shutil.which", return_value="/bin/gst-inspect-1.0"),
-            mock.patch("subprocess.run", side_effect=inspect),
-        ):
+        with mock.patch("subprocess.run", side_effect=inspect):
             return diagnostics.check_gstreamer_h264()
 
     def test_each_decoder_is_sufficient(self):
@@ -145,12 +146,9 @@ class ProbeTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("H.264 decoder", missing[0])
 
-    def test_hung_inspector_is_nonfatal(self):
-        with (
-            mock.patch("shutil.which", return_value="gst-inspect-1.0"),
-            mock.patch("subprocess.run", side_effect=sp.TimeoutExpired("gst-inspect-1.0", 5)),
-        ):
-            self.assertFalse(diagnostics.check_gstreamer_h264()[0])
+    def test_hung_gstreamer_probe_is_nonfatal(self):
+        with mock.patch("subprocess.run", side_effect=sp.TimeoutExpired("python", 10)):
+            self.assertEqual(diagnostics.check_gstreamer_h264(), (False, ["GStreamer check failed or timed out"]))
 
 
 class ChecklistTests(unittest.TestCase):
@@ -383,6 +381,47 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             return check(self.folder, exe, self.root / "runtime", self.root / "state",
                          self.info, "wine", self.root / "prefix", "test", monitors or {}, opts or {}, {})
 
+    def test_video_games_block_setup_without_gstreamer(self):
+        missing = (False, ["h264parse"])
+        for model in cli.VIDEO_MODELS:
+            with self.subTest(model=model):
+                self.info = self.info._replace(model=model, profile=None, options={})
+                _, ok, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True, video=missing)
+                self.assertFalse(ok)
+                item = next(i for i in checks.items if i["id"] == "gstreamer")
+                self.assertEqual(item["status"], "blocking")
+                self.assertIn("crash", item["detail"])
+                self.assertIn("Missing h264parse.", item["detail"])
+        self.info = self.info._replace(model="KFC", profile=None, options={})
+        for family in ("arch", "debian", "fedora", "opensuse", "void"):
+            self.distro = diagnostics.DistroInfo(family, family)
+            _, ok, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True, video=missing)
+            self.assertFalse(ok)
+            item = next(i for i in checks.items if i["id"] == "gstreamer")
+            self.assertEqual(item["status"], "blocking")
+            self.assertEqual(item["command"], diagnostics.install_hint(family, "gstreamer"))
+        report, ok = self.check_setup(DIRECTX, tools=("wine",), video=missing)
+        self.assertFalse(ok)
+        self.assertIn("Fix   Install GStreamer", report)
+        _, _, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True,
+                                        video=(False, ["GStreamer check failed or timed out"]))
+        detail = next(i for i in checks.items if i["id"] == "gstreamer")["detail"]
+        self.assertIn("(GStreamer check failed or timed out.)", detail)
+        self.assertNotIn("Missing", detail)
+        # spicecfg, 32-bit games, and non-video games keep GStreamer optional.
+        for model, options, exe in (
+            ("KFC", {"cfg": ""}, "spice64.exe"),
+            ("LDJ", {}, "spice.exe"),
+            ("L44", {}, "spice.exe"),
+            ("M39", {}, "spice64.exe"),
+            ("PAN", {}, "spice64.exe"),
+        ):
+            with self.subTest(optional=(model, options, exe)):
+                (self.folder / exe).touch()
+                self.info = self.info._replace(model=model, profile=None, options=options)
+                _, _, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True, video=missing, exe=exe)
+                self.assertEqual(next(i for i in checks.items if i["id"] == "gstreamer")["status"], "recommended")
+
     def test_launch_scripts_are_only_listed_when_set(self):
         report, _, checks = self.check_setup({}, gui=True)
         self.assertNotIn("script", report)
@@ -413,7 +452,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         items = {item["id"]: item for item in checks.items}
         self.assertEqual(len(items), len(checks.items))
         self.assertEqual({key for key, item in items.items() if item["status"] == "blocking"},
-                         {"spice_exe", "wine", "vulkan", "directx"})
+                         {"spice_exe", "wine", "vulkan", "gstreamer", "directx"})
         self.assertFalse(items["spice_exe"]["shared"])
         for text in ("DLL", "modules", "spice64.exe"):
             self.assertIn(text, items["spice_exe"]["detail"])
@@ -423,7 +462,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             self.assertTrue(items[key]["shared"])
             self.assertEqual(items[key]["command"], diagnostics.install_hint("debian", package))
             self.assertNotIn("action", items[key])
-        self.assertEqual(items["gstreamer"]["status"], "recommended")
+        self.assertEqual(items["gstreamer"]["status"], "blocking")
         self.assertEqual(items["audio"]["status"], "ok")
         for item in checks.items:
             self.assertTrue(item["label"] and item["detail"])
@@ -551,22 +590,23 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         # Older 32-bit versions are not known to need them, so they stay optional.
         self.assertEqual(check("LDJ", "x86", "spice.exe"), ("recommended", "recommended"))
 
-    def test_lav_filters_are_recommended_for_32_bit_iidx_only(self):
+    def test_lav_filters_are_required_for_32_bit_iidx_only(self):
         def check(model, arch="x86", exe="spice.exe"):
+            (self.folder / exe).touch()
             self.info = self.info._replace(model=model, profile=None, options={})
             data = game.DetectedGameData("game.dll", self.folder / "game.dll", self.folder, arch, exe, "Game")
             with mock.patch.object(game, "detect_game_data", return_value=data):
-                _, _, checks = self.check_setup({}, tools=("wine", "bsdtar"), gui=True, exe=exe)
-                report, _ = self.check_setup({}, tools=("wine", "bsdtar"), exe=exe)
+                _, ok, checks = self.check_setup(DIRECTX, tools=("wine", "bsdtar"), gui=True, exe=exe)
+                report, cli_ok = self.check_setup(DIRECTX, tools=("wine", "bsdtar"), exe=exe)
             item = next((item for item in checks.items if item["id"] == "lavfilters"), {})
-            return item.get("status"), item.get("action"), "--install-lavfilters" in report
+            return ok, cli_ok, item.get("status"), item.get("action"), "--install-lavfilters" in report
 
         for model in ("LDJ", "JDZ", "KDZ"):
-            self.assertEqual(check(model), ("recommended", "install-lavfilters", True))
+            self.assertEqual(check(model), (False, False, "blocking", "install-lavfilters", True))
             with mock.patch.object(cli.lavfilters, "find", return_value=self.folder / "lavfilters"):
-                self.assertEqual(check(model), ("ok", None, False))
-        self.assertEqual(check("L44"), (None, None, False))
-        self.assertEqual(check("LDJ", "x64", "spice64.exe"), (None, None, False))
+                self.assertEqual(check(model), (True, True, "ok", None, False))
+        self.assertEqual(check("L44"), (True, True, None, None, False))
+        self.assertEqual(check("LDJ", "x64", "spice64.exe"), (True, True, None, None, False))
 
     def test_ujk_needs_dxvk_and_the_dll_wine_lacks(self):
         self.info = game.GameInfo("UJK", "A", None, self.folder / "modules", {}, "")
@@ -953,8 +993,10 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                 default.unlink()
 
     def test_optional_warnings_do_not_fail_setup(self):
+        (self.folder / "spice.exe").touch()
         self.info = self.info._replace(profile=None, options={})
-        report, ok = self.check_setup(DIRECTX, tools=("wine",), video=(False, ["h264parse"]))
+        with mock.patch.object(cli.lavfilters, "find", return_value=self.folder / "lavfilters"):
+            report, ok = self.check_setup(DIRECTX, tools=("wine",), video=(False, ["h264parse"]), exe="spice.exe")
         self.assertTrue(ok)
         for text in ("Wine 10.1", "--wine PATH", "h264parse"):
             self.assertIn(text, report)
