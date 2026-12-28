@@ -253,7 +253,7 @@ def _has_spicecfg(folder: Path, state_dir: Path, prefix: Path, model: str, args:
     if not _state_file(path, folder, prefix, state_dir.resolve()):
         return False
     try:
-        title = game.GAMES.get(model)
+        title = game.GAMES.get(game.series(model))
         if not title:
             return path.stat().st_size > 0
         # A shared prefix may contain settings for other titles, or only bindings.
@@ -278,7 +278,7 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
     return {
         **asdict(entry), "config": asdict(saved),
         "series": game.series(entry.model),
-        "has_setup": has_spicecfg or replace(saved, name="") != config.GameConfig(),
+        "has_setup": has_spicecfg or replace(saved, name="", wine_prefix="") != config.GameConfig(),
         "folder_missing": config.is_missing(folder),
         "has_spice_exe": (folder / (saved.exe or (detected.spice_exe if detected else "spice64.exe"))).is_file(),
         "has_game_data": detected is not None,
@@ -496,8 +496,11 @@ def _locate(old: Path, new: Path) -> tuple[dict, str]:
     return _register(new, refresh=True), steam
 
 
-def copy_setup(source: Path, target: Path, *, cards: bool = False) -> tuple[dict, str]:
-    """Copy settings and controls between two installations. Returns the game, and anything the player should know."""
+def copy_setup(source: Path, target: Path, *, cards: bool = False) -> tuple[dict, str, bool]:
+    """Copy a setup between two installations.
+
+    Returns the game, anything the player should know, and whether spicecfg's settings came along.
+    """
     entries = {entry.path: entry for entry in config.load_registry()}
     old, new = entries.get(str(source)), entries.get(str(target))
     if not old or not new:
@@ -510,15 +513,15 @@ def copy_setup(source: Path, target: Path, *, cards: bool = False) -> tuple[dict
         raise ValueError(f"{old.name} and {new.name} are different games, so their controls and options don’t match.")
     state_dir = config.game_state_dir(target)
     _outside_games(config.data_root(), state_dir, state_dir / "prefix", game_dir=target)
-    copied = setups.copy(source, target, profile=new.profile, cards=cards)
+    copied = setups.copy(old, new, cards=cards)
     notes = []
-    if copied.own_prefix:
-        notes.append(f"The controls and options from spicecfg weren’t copied, because {new.name} keeps them in a place "
-                     "you chose yourself.")
+    if copied.skipped:
+        notes.append(f"Settings from spicecfg weren’t copied, because {new.name} keeps them in a place you "
+                     "chose yourself.")
     if copied.missing:
         notes.append(f"These files are only in the other game’s folder: {', '.join(copied.missing)}. Copy them to "
                      f"{target}, or remove them from your settings.")
-    return _register(target, refresh=True), "\n\n".join(notes)
+    return _register(target, refresh=True), "\n\n".join(notes), copied.controls
 
 
 def _open_folder(folder: Path, contents: str = "The logs are") -> dict:
@@ -865,7 +868,12 @@ class LauncherState:
                 raise RequestError(409, "This game is already running.")
             self._require_not_installing(folder)
             if route == "/api/games/copy-setup":
-                updated, message = copy_setup(_path(data.get("from")), folder, cards=data.get("cards") is True)
+                source = _path(data.get("from"))
+                proc = self.processes.get(source)
+                if proc is not None and proc.poll() is None:
+                    raise RequestError(409, "The game you’re copying from is still running.")
+                self._require_not_installing(source)
+                updated, message, _ = copy_setup(source, folder, cards=data.get("cards") is True)
                 return {"game": updated, "message": message}
             if route == "/api/games/locate":
                 updated, message = _locate(folder, _path(data.get("folder"), saved=False))

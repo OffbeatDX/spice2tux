@@ -304,7 +304,8 @@ def follow_move(cfg: GameConfig, old: Path, new: Path) -> GameConfig:
     for key in ("pre_launch", "post_exit"):
         # A path without arguments is saved without quotes, even if it has spaces.
         command = getattr(cfg, key).strip()
-        if command.startswith(f"{old}/") and Path(direct := str(new) + command[len(str(old)):]).is_file():
+        direct = str(new) + command[len(str(old)):]
+        if command.startswith(f"{old}/") and (Path(command).is_file() or Path(direct).is_file()):
             setattr(cfg, key, direct)
             continue
         with contextlib.suppress(ValueError):  # Leave a command with unfinished quotes alone.

@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import html
 import os
+import re
+import shutil
 import tempfile
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import audio_health, config, game
+from . import audio_health, config, game, hooks
 
 # spice2x's own files next to spicetools.xml. Patches aren't here, because they belong to one version of a game.
 _EXTRAS = ("spicetools_presets.xml", "spicetools_screen_resize.json", "spicetools_camera_control.json")
@@ -20,7 +22,7 @@ BACKUP = "before-copy"
 @dataclass
 class Copied:
     controls: bool = False  # Whether there were spicecfg settings to copy.
-    own_prefix: bool = False  # The game uses the player's own Wine prefix, so its spicecfg settings were left alone.
+    skipped: bool = False  # spicecfg's files are in a place the player chose, so they were left alone.
     missing: list[str] = field(default_factory=list)  # Files the settings use that are only in the old folder.
 
 
@@ -43,21 +45,32 @@ def has_cards(folder: Path, state_dir: Path, saved: config.GameConfig) -> bool:
     return bool(_extra(game.spicecfg_path(folder, _prefix(state_dir, saved), None).parent, _CARDS))
 
 
-def _follow_options(data: bytes, old: Path, new: Path) -> tuple[bytes, list[str]]:
-    """spicecfg's settings with paths into the old folder updated, and the values of all options."""
-    try:
-        root = ET.fromstring(data)
-    except (ET.ParseError, ValueError, LookupError):
-        raise ValueError("Couldn’t read the spicecfg settings of the game you’re copying from.") from None
-    options = [option for option in root.iter("option") if option.get("value")]
-    changed = False
-    for option in options:
-        value = option.get("value", "")
-        if (followed := config.follow_path(value, old, new)) != value:
-            option.set("value", followed)
-            changed = True
-    values = [option.get("value", "") for option in options]
-    return ET.tostring(root, encoding="utf-8", xml_declaration=True) if changed else data, values
+def _follow_options(data: bytes, old: Path, new: Path, model: str) -> tuple[bytes, list[str]]:
+    """spicecfg's settings with paths into the old folder updated, and the values of this game's options.
+
+    Everything else stays exactly as spice2x wrote it, including device names that aren't valid UTF-8.
+    """
+    title = game.GAMES.get(game.series(model))
+    values = []
+
+    def follow(match: re.Match) -> str:
+        value = html.unescape(match[2])
+        followed = config.follow_path(value, old, new)
+        values.append(followed)
+        return match[0] if followed == value else match[1] + html.escape(followed) + match[3]
+
+    def follow_game(match: re.Match) -> str:
+        nonlocal values
+        others = list(values)
+        text = re.sub(r'(<option\b[^>]*?\svalue=")([^"]*)(")', follow, match[0])
+        name = re.match(r'<game\b[^>]*?\sname="([^"]*)"', match[0])
+        # The file has settings for every game, so ignore files that only the others use.
+        if title and not (name and html.unescape(name[1]) == title.settings_name):
+            values = others
+        return text
+
+    text = re.sub(r"<game\b.*?</game>", follow_game, data.decode("utf-8", "surrogateescape"), flags=re.S)
+    return text.encode("utf-8", "surrogateescape"), values
 
 
 def _find(folder: Path, name: str) -> bool:
@@ -86,10 +99,12 @@ def _missing(values: list[str], prefix: Path, old: Path, new: Path) -> list[str]
             continue
         path = game.resolve_wine_path(new, prefix, value)
         try:
-            name = path.relative_to(new).as_posix()
-            if name != "." and ".." not in path.parts and _find(old, name) and not _find(new, name):
+            if ".." in path.parts:
+                continue
+            name = path.resolve().relative_to(new).as_posix()  # Through Wine's link for Z:.
+            if name != "." and _find(old, name) and not _find(new, name):
                 names[name] = None
-        except (OSError, ValueError):
+        except (OSError, RuntimeError, ValueError):
             continue
     return list(names)
 
@@ -106,9 +121,9 @@ def _write(path: Path, data: bytes) -> None:
             tmp.unlink(missing_ok=True)
 
 
-def copy(source: Path, target: Path, *, profile: str | None = None, cards: bool = False) -> Copied:
+def copy(source: config.GameEntry, target: config.GameEntry, *, cards: bool = False) -> Copied:
     """Give a game the settings and controls of another installation. What this replaces is kept in a backup folder."""
-    source_state, target_state = config.game_state_dir(source), config.game_state_dir(target)
+    source_state, target_state = (config.game_state_dir(Path(entry.path)) for entry in (source, target))
     with contextlib.ExitStack() as locks:
         target_state.mkdir(mode=0o700, parents=True, exist_ok=True)
         # spicecfg uses the same lock, and saves its settings when it closes.
@@ -119,44 +134,57 @@ def copy(source: Path, target: Path, *, profile: str | None = None, cards: bool 
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     raise ValueError("One of these games is still running. Close it, then try again.") from None
-        return _copy(source, target, source_state, target_state, profile, cards)
+        return _copy(source, target, source_state, target_state, cards)
 
 
-def _copy(source: Path, target: Path, source_state: Path, target_state: Path, profile: str | None,
+def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path, target_state: Path,
           cards: bool) -> Copied:
+    old, new = Path(source.path), Path(target.path)
     before, current = config.load_game_config(source_state), config.load_game_config(target_state)
-    followed = config.follow_move(before, source, target)
-    saved = replace(followed, name=current.name, wine_prefix=current.wine_prefix,
-                    exe=before.exe if (target / before.exe).is_file() else current.exe)
+    # Another version can need another spice2x program, so keep that too.
+    saved = replace(config.follow_move(before, old, new),
+                    name=current.name, wine_prefix=current.wine_prefix, exe=current.exe)
     source_prefix, target_prefix = _prefix(source_state, before), _prefix(target_state, saved)
+    drive = (target_prefix / "drive_c").resolve()
+    managed = target_prefix.is_relative_to(target_state.resolve()) and drive.is_relative_to(target_prefix)
     result = Copied()
-    values = list(saved.extra_spice_args)
+    values = [*saved.extra_spice_args, *(config.follow_path(str(script), old, new)
+                                         for command in (before.pre_launch, before.post_exit)
+                                         if command and (script := hooks.script_path(command)))]
     files: dict[Path, bytes] = {}
 
-    settings, destination = _spicecfg(source, source_prefix, before), _spicecfg(target, target_prefix, saved)
+    def add(path: Path, destination: Path, follow: bool = False) -> bool:
+        if path.resolve() == destination.resolve():
+            return False  # Both games use the same file already.
+        if not managed or not destination.resolve().is_relative_to(drive):
+            result.skipped = True
+            return False
+        data = path.read_bytes()
+        if follow:
+            data, options = _follow_options(data, old, new, source.model)
+            values.extend(options)
+        files[destination] = data
+        return True
+
+    settings = _spicecfg(old, source_prefix, before)
+    if settings.is_file() and settings.stat().st_size:
+        result.controls = add(settings, _spicecfg(new, target_prefix, saved), follow=True)
     roaming, new_roaming = (game.spicecfg_path(folder, prefix, None).parent
-                            for folder, prefix in ((source, source_prefix), (target, target_prefix)))
-    own_prefix = target_prefix != (target_state / "prefix").resolve()
-    if settings.is_file() and settings.resolve() != destination.resolve():
-        # -cfgpath can put it anywhere, such as in the game's folder.
-        if own_prefix or not destination.resolve().is_relative_to(target_prefix):
-            result.own_prefix = True
-        else:
-            files[destination], options = _follow_options(settings.read_bytes(), source, target)
-            values += options
-            result.controls = True
-    if not own_prefix and roaming.resolve() != new_roaming.resolve():
+                            for folder, prefix in ((old, source_prefix), (new, target_prefix)))
+    if roaming.resolve() != new_roaming.resolve():
         for name in (*_EXTRAS, *([_CARDS] if cards else [])):
             if found := _extra(roaming, name):
-                files[new_roaming / "spice2x" / name] = found.read_bytes()
-    result.missing = _missing(values, target_prefix, source, target)
+                add(found, new_roaming / "spice2x" / name)
+    result.missing = _missing(values, target_prefix, old, new)
 
     originals = {path: path.read_bytes() if path.is_file() else None
                  for path in (*files, target_state / "config.json")}
-    for path, data in originals.items():
-        if data is not None:
-            _write(target_state / BACKUP / path.name, data)
+    backup = Path(tempfile.mkdtemp(prefix=f"{BACKUP}.", dir=target_state))
     try:
+        for path, data in originals.items():
+            if data is not None:
+                # -cfgpath can give spicecfg's file any name.
+                _write(backup / ("spicecfg" if path in files else "") / path.name, data)
         for path, data in files.items():
             _write(path, data)
         config.save_game_config(target_state, saved)
@@ -167,6 +195,10 @@ def _copy(source: Path, target: Path, source_state: Path, target_state: Path, pr
                     path.unlink(missing_ok=True)
                 else:
                     _write(path, data)
+        shutil.rmtree(backup, ignore_errors=True)
         raise
-    audio_health.settings_changed(target_state, profile, saved)
+    with contextlib.suppress(OSError):  # The copy itself worked.
+        shutil.rmtree(target_state / BACKUP, ignore_errors=True)
+        backup.rename(target_state / BACKUP)
+        audio_health.settings_changed(target_state, target.profile, saved)
     return result

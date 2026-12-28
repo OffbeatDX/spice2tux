@@ -714,8 +714,9 @@ def copy_setup(args: list[str]) -> int:
     if len(args) != 2:
         raise ValueError("Usage: spice2tux copy-setup FROM TO [--cards]")
     source, target = (_entry_at(query) or _saved_game(query) for query in args)
-    updated, notes = web_gui.copy_setup(Path(source.path), Path(target.path), cards="--cards" in which)
-    print(f"{updated['name']} now has the settings and controls from {source.name}. Patches aren't copied.")
+    updated, notes, controls = web_gui.copy_setup(Path(source.path), Path(target.path), cards="--cards" in which)
+    what = "settings and controls" if controls else "launch settings"
+    print(f"{updated['name']} now has the {what} from {source.name}. Patches aren't copied.")
     if notes:
         print(notes)
     return 0

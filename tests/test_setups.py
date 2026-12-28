@@ -3,6 +3,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import struct
 import tempfile
 import unittest
@@ -70,7 +71,8 @@ class CopySetupTests(unittest.TestCase):
         self.assertTrue(self.data(self.old)["has_cards"])
         self.assertEqual(self.data(self.old)["series"], self.data(self.new)["series"])
 
-        updated, notes = web_gui.copy_setup(self.old, self.new)
+        updated, notes, copied = web_gui.copy_setup(self.old, self.new)
+        self.assertTrue(copied)
         saved = self.load(self.new)
         self.assertEqual((saved.name, saved.audio_preset, saved.exe), ("New cab", "safe", ""))
         self.assertEqual(saved.extra_spice_args[-1], f"{self.new}/prop/ea3-config.xml")
@@ -88,7 +90,7 @@ class CopySetupTests(unittest.TestCase):
         self.assertTrue((copied / "spice2x/spicetools_card_manager.json").is_file())
         self.assertIn("mine", (copied / "spicetools.xml").read_text())
         backup = config.game_state_dir(self.new) / setups.BACKUP
-        self.assertIn("edited", (backup / "spicetools.xml").read_text())
+        self.assertIn("edited", (backup / "spicecfg/spicetools.xml").read_text())
         self.assertEqual(json.loads((backup / "config.json").read_text())["name"], "New cab")
 
     def test_paths_in_spicecfg_options_follow_the_new_folder(self):
@@ -105,8 +107,9 @@ class CopySetupTests(unittest.TestCase):
         self.controls(self.old)
         self.save(self.old, fps=True)
         self.save(self.new, wine_prefix=str(own))
-        _, notes = web_gui.copy_setup(self.old, self.new)
+        _, notes, controls = web_gui.copy_setup(self.old, self.new)
         self.assertIn("weren’t copied", notes)
+        self.assertFalse(controls)
         self.assertFalse(own.exists())
         self.assertEqual((self.load(self.new).fps, self.load(self.new).wine_prefix), (True, str(own)))
         # The other way round, only the settings move. The game keeps its own prefix.
@@ -114,6 +117,7 @@ class CopySetupTests(unittest.TestCase):
         path = game.spicecfg_path(self.new, own, None)
         path.parent.mkdir(parents=True)
         path.write_text("<games/>")
+        self.assertFalse(self.data(other)["has_setup"])
         web_gui.copy_setup(self.new, other)
         self.assertEqual(self.load(other).wine_prefix, "")
         self.assertEqual((self.roaming(other) / "spicetools.xml").read_text(), "<games/>")
@@ -135,12 +139,68 @@ class CopySetupTests(unittest.TestCase):
         with mock.patch.object(config, "save_game_config", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 web_gui.copy_setup(self.old, self.new)
-        self.controls(self.old).write_text("<games")
-        with self.assertRaisesRegex(ValueError, "Couldn’t read"):
-            web_gui.copy_setup(self.old, self.new)
+        self.assertEqual(list(config.game_state_dir(self.new).glob("before-copy*")), [])
         self.assertEqual((self.roaming(self.new) / "spicetools.xml").read_bytes(), before)
         self.assertTrue(self.load(self.new).guest)
         self.assertFalse(self.load(self.new).fps)
+
+    def test_everything_else_in_spicecfgs_file_stays(self):
+        path = self.controls(self.old)
+        data = (b'<?xml version="1.0" encoding="UTF-8"?>\n<!-- kept --><games><game name="Jubeat"><options>'
+                b'<option name="Hook" value="only-other.dll"/></options></game><game name="Beatmania IIDX">'
+                b'<buttons><button devid="\x83R\x83\x93"/></buttons><options><option name="Hook" value="OLD/a&amp;b.dll"/>'
+                b"</options></game></games>")
+        for name in ("only-other.dll", "a&b.dll"):
+            (self.old / name).write_bytes(b"")
+        path.write_bytes(data.replace(b"OLD", os.fsencode(self.old)))
+        _, notes, _ = web_gui.copy_setup(self.old, self.new)
+        copied = (self.roaming(self.new) / "spicetools.xml").read_bytes()
+        self.assertEqual(copied, data.replace(b"OLD", os.fsencode(self.new)))
+        self.assertIn("a&b.dll", notes)
+        self.assertNotIn("only-other", notes)
+
+    def test_wine_drives_and_links(self):
+        prefix = config.game_state_dir(self.new) / "prefix"
+        self.controls(self.old)
+        custom = config.game_state_dir(self.old) / "prefix/drive_c/cfg/my.xml"
+        custom.parent.mkdir()
+        custom.write_text("<games><game/></games>")
+        self.save(self.old, extra_spice_args=["-cfgpath", "C:\\cfg\\my.xml"])
+        web_gui.copy_setup(self.old, self.new)  # Before Wine has made its drives.
+        self.assertEqual((prefix / "drive_c/cfg/my.xml").read_text(), custom.read_text())
+        self.assertFalse((prefix / "dosdevices").exists())
+
+        (prefix / "dosdevices").mkdir()
+        (prefix / "dosdevices/z:").symlink_to("/")
+        (self.old / "hook.dll").write_bytes(b"")
+        self.save(self.old, extra_spice_args=["-k", f"Z:{self.old}/hook.dll".replace("/", "\\")])
+        self.assertIn("hook.dll", web_gui.copy_setup(self.old, self.new)[1])
+
+        # Files stay out of a folder that a link leads to.
+        outside = self.root / "outside"
+        outside.mkdir()
+        roaming = self.roaming(self.new)
+        shutil.rmtree(roaming)
+        roaming.symlink_to(outside)
+        (self.roaming(self.old) / "spicetools_presets.xml").write_text("presets")
+        self.assertIn("weren’t copied", web_gui.copy_setup(self.old, self.new)[1])
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_scripts_and_program(self):
+        for name in ("run me.sh", "after.sh"):
+            (self.old / name).write_text("#!/bin/sh")
+            (self.old / name).chmod(0o755)
+        for name in ("spice.exe", "spice64.exe"):
+            (self.new / name).write_bytes(PE64)
+        self.save(self.old, exe="spice.exe", pre_launch=f"{self.old}/run me.sh", post_exit=f"'{self.old}/after.sh' -x")
+        notes = web_gui.copy_setup(self.old, self.new)[1]
+        saved = self.load(self.new)
+        self.assertEqual((saved.exe, saved.pre_launch), ("", f"{self.new}/run me.sh"))
+        self.assertIn("run me.sh, after.sh", notes)
+
+    def test_older_codes_belong_to_the_same_game(self):
+        for older, newest in (("JDX", "MDX"), ("K44", "L44"), ("LBR", "MBR"), ("LDJ", "LDJ"), ("", "")):
+            self.assertEqual(game.series(older), newest)
 
     def test_command(self):
         self.save(self.old, fps=True)

@@ -2180,13 +2180,14 @@ async function openCopy() {
   const game = selected;
   if (!await flushSettings() || selected !== game) return;
   const sources = setupSources(game);
+  if (!sources.length) return;
   const source = () => sources[$("copy-from").selectedIndex];
   const names = sources.map(other => other.name);
   $("copy-from").replaceChildren(...sources.map(other => {
     const twice = names.filter(name => name === other.name).length > 1;
     return new Option(other.name + (twice ? " (" + other.path + ")" : ""), other.path);
   }));
-  const show = () => $("copy-cards-row").hidden = !source().has_cards;
+  const show = () => $("copy-cards-row").hidden = !source().has_cards || Boolean(game.config.wine_prefix);
   $("copy-from").onchange = show;
   $("copy-cards").checked = false;
   $("copy-error").textContent = "";
@@ -2195,20 +2196,28 @@ async function openCopy() {
   $("copy-confirm").onclick = () => perform($("copy-confirm"), async () => {
     $("copy-error").textContent = "";
     const from = source();
-    const result = await api("games/copy-setup", {
-      path: game.path, from: from.path, cards: from.has_cards && $("copy-cards").checked,
-    });
+    const cards = !$("copy-cards-row").hidden && $("copy-cards").checked;
+    $("copy-cancel").disabled = true;  // It can't be stopped halfway.
+    let result;
+    try {
+      result = await api("games/copy-setup", {path: game.path, from: from.path, cards});
+    } finally {
+      $("copy-cancel").disabled = false;
+    }
     updateGame(game, result.game);
     reports.delete(game.path);
+    fingerprints.delete(game.path);
     $("copy-dialog").close();
     renderLibrary();
     if (selected === game) {
+      showTitle(game);
       showSettings(game);
-      showHealth();
+      refreshHealth();
     }
     if (result.message) notice("Setup copied from " + from.name, result.message);
     else toast("Setup copied from " + from.name + ".");
   });
+  $("copy-dialog").oncancel = event => { if ($("copy-cancel").disabled) event.preventDefault(); };
   show();
   $("copy-dialog").showModal();
 }

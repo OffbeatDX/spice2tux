@@ -1682,7 +1682,9 @@ class ServerTests(IsolatedLibrary):
             dialog.close = () => dialog.open = false;
             Object.assign($("copy-confirm"), {setAttribute() {}, removeAttribute() {}});
             globalThis.Option = function (text, value) { Object.assign(this, {text, value}); };
+            let checked = 0;
             toast = notice = showSettings = showHealth = () => {};
+            refreshHealth = () => checked++;
             const game = {...selected, name: "New", series: "LDJ", date_code: "", has_setup: false};
             const version = (path, extra) => ({...game, path, name: path, has_setup: true, ...extra});
             selected = game;
@@ -1708,10 +1710,11 @@ class ServerTests(IsolatedLibrary):
             await $("copy-confirm").onclick();
             assert.ok(dialog.open);
             assert.equal($("copy-error").textContent, "Busy");
-            assert.deepEqual(sent, ["games/copy-setup", {path: game.path, from: "/a", cards: undefined}]);
+            assert.deepEqual(sent, ["games/copy-setup", {path: game.path, from: "/a", cards: false}]);
             api = async () => ({game: {...game, has_setup: true}, message: ""});
             await $("copy-confirm").onclick();
             assert.ok(!dialog.open);
+            assert.equal(checked, 1);  // Play stays disabled until the new setup is checked.
             showSetupOffer(false, false);
             assert.deepEqual(shown(), [false, true]);
         """)
