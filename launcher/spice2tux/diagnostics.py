@@ -62,7 +62,7 @@ _INSTALL = {
         "vulkan-intel": "vulkan-intel",
         "xrandr": "xorg-xrandr",
         "kscreen-doctor": "libkscreen",
-        "gstreamer": "gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-libav",
+        "gstreamer": "gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugins-ugly gst-libav",
         "pcsc": "pcsclite ccid acsccid",
         "acsccid": "acsccid",
         "locale": "sudo pacman -S glibc",
@@ -73,8 +73,8 @@ _INSTALL = {
         "vulkan-amd": "mesa-vulkan-drivers",
         "vulkan-intel": "mesa-vulkan-drivers",
         "xrandr": "x11-xserver-utils",
-        "gstreamer": ("gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good "
-                      "gstreamer1.0-plugins-bad gstreamer1.0-libav"),
+        "gstreamer": ("gstreamer1.0-plugins-base gstreamer1.0-plugins-good "
+                      "gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav"),
         "pcsc": "pcscd libccid libacsccid1",
         "acsccid": "libacsccid1",
         "locale": "sudo apt install --reinstall libc-bin",
@@ -98,7 +98,7 @@ _INSTALL = {
         "vulkan-amd": "libvulkan_radeon",
         "vulkan-intel": "libvulkan_intel",
         "xrandr": "xrandr",
-        "gstreamer": ("gstreamer-utils gstreamer-plugins-base gstreamer-plugins-good "
+        "gstreamer": ("gstreamer-plugins-base gstreamer-plugins-good "
                       "gstreamer-plugins-bad gstreamer-plugin-openh264"),
         "pcsc": "pcsc-lite pcsc-ccid pcsc-acsccid",
         "acsccid": "pcsc-acsccid",
@@ -110,7 +110,7 @@ _INSTALL = {
         "vulkan-amd": "mesa-vulkan-radeon",
         "vulkan-intel": "mesa-vulkan-intel",
         "xrandr": "xrandr",
-        "gstreamer": "gstreamer1 gst-plugins-base1 gst-plugins-good1 gst-plugins-bad1 gst-libav",
+        "gstreamer": "gstreamer1 gst-plugins-base1 gst-plugins-good1 gst-plugins-bad1 gst-plugins-ugly1 gst-libav",
         "pcsc": "pcsclite pcsc-ccid pcsc-acsccid",
         "acsccid": "pcsc-acsccid",
         "locale": "sudo xbps-install -Sf glibc",
@@ -121,7 +121,7 @@ _SAME_NAME = ("wine", "cabextract", "wlr-randr")
 _GENERIC = {
     "wine": "Install 64-bit Wine 10.1 or later.",
     "vulkan": "Install the 64-bit Vulkan loader (libvulkan.so.1).",
-    "gstreamer": "Install GStreamer tools and the base, good, bad and libav plugins.",
+    "gstreamer": "Install GStreamer and the base, good, bad, ugly and libav plugins.",
     "cabextract": "Install cabextract or bsdtar.",
     "locale": "Install or generate the C.UTF-8 locale.",
     "pcsc": "Install pcscd and the CCID reader driver (plus acsccid for ACS ACR122U/ACR1252U readers).",
@@ -195,21 +195,48 @@ def vulkan_driver_topic(drm: Path = Path("/sys/class/drm")) -> str | None:
     return "vulkan-amd" if "0x1002" in vendors else "vulkan-intel" if "0x8086" in vendors else None
 
 
+# Runs in its own process so GStreamer and its plugins stay out of the launcher.
+_GSTREAMER_PROBE = """
+import ctypes as c, sys
+try:
+    gst = c.CDLL("libgstreamer-1.0.so.0")
+except OSError:
+    sys.exit(2)
+gst.gst_init_check.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p]
+gst.gst_init_check.restype = c.c_int
+gst.gst_registry_get.restype = c.c_void_p
+gst.gst_element_factory_get_type.restype = c.c_size_t
+gst.gst_registry_find_feature.argtypes = [c.c_void_p, c.c_char_p, c.c_size_t]
+gst.gst_registry_find_feature.restype = c.c_void_p
+gst.gst_object_unref.argtypes = [c.c_void_p]
+if not gst.gst_init_check(None, None, None):
+    sys.exit(3)
+registry = gst.gst_registry_get()
+factory = gst.gst_element_factory_get_type()
+for name in sys.argv[1:]:
+    feature = gst.gst_registry_find_feature(registry, name.encode(), factory)
+    if feature:
+        gst.gst_object_unref(feature)
+        print(name)
+"""
+
+
 def check_gstreamer_h264() -> tuple[bool, list[str]]:
-    inspect = shutil.which("gst-inspect-1.0")
-    if not inspect:
-        return False, ["gst-inspect-1.0 (GStreamer)"]
-
-    def available(element: str) -> bool:
-        return sp.run([inspect, element], stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=5).returncode == 0
-
+    core = ("qtdemux", "h264parse", "uridecodebin")
     decoders = ("avdec_h264", "openh264dec", "vah264dec", "vaapih264dec", "nvh264dec")
     try:
-        missing = [e for e in ("qtdemux", "h264parse", "uridecodebin") if not available(e)]
-        if not any(available(e) for e in decoders):
-            missing.append("H.264 decoder (e.g. avdec_h264)")
+        result = sp.run([sys.executable, "-I", "-c", _GSTREAMER_PROBE, *core, *decoders],
+                        stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.DEVNULL, text=True, timeout=10)
     except (OSError, sp.SubprocessError):
-        return False, ["gst-inspect-1.0 failed or timed out"]
+        return False, ["GStreamer check failed or timed out"]
+    if result.returncode == 2:
+        return False, ["GStreamer (libgstreamer-1.0.so.0)"]
+    if result.returncode != 0:
+        return False, ["GStreamer check failed"]
+    found = set(result.stdout.splitlines())
+    missing = [e for e in core if e not in found]
+    if not any(e in found for e in decoders):
+        missing.append("H.264 decoder (e.g. avdec_h264)")
     return not missing, missing
 
 
