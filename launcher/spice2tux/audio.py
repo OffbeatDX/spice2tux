@@ -87,6 +87,15 @@ def use_bridge(audio_mode: str, spice_options: dict[str, str]) -> bool:
     return explicit_conflict.isdisjoint(spice_options)
 
 
+def automatic_backend(profile: str | None, options: dict[str, str], runtime: Path) -> str:
+    """What the automatic setting would use right now."""
+    if not use_bridge("auto", options):
+        return "spice2x’s own settings"
+    if profile and find_pipewire_daemon(runtime) and find_asio_dll(runtime) and pipewire_available():
+        return "PipeWire ASIO"
+    return "WASAPI"
+
+
 @contextlib.contextmanager
 def run_pipewire_daemon(
     daemon_bin: Path,

@@ -268,6 +268,7 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
     detected = game.detect_game_data(folder)
     date = game.date_code(folder, prefix, info.options)
     recent = audio_health.sessions(state_dir)
+    buffers = config.buffer_prefs(state_dir, info.profile, {})
     return {
         **asdict(entry), "config": asdict(saved),
         "has_spice_exe": (folder / (saved.exe or (detected.spice_exe if detected else "spice64.exe"))).is_file(),
@@ -276,7 +277,8 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
         "date_code": date,
         "detected_arch": detected.arch if detected else "",
         "detected_spice_exe": detected.spice_exe if detected else "",
-        "default_audio_buffer": config.ASIO_DEFAULTS.get(entry.profile, "64"),
+        "default_audio_buffer": buffers["asio-buffer"].requested if "asio-buffer" in buffers else "",
+        "auto_audio": audio.automatic_backend(info.profile, info.options, config.runtime_dir()),
         "last_audio": recent[0].summary() if recent else "",
         "audio_advice": (audio_health.advice(state_dir, info.profile, saved)
                          if audio.use_bridge(saved.audio, info.options) else None),

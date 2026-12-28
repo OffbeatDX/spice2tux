@@ -22,7 +22,7 @@ from urllib.parse import urlencode
 import zipfile
 
 from spice2tux import __main__ as cli
-from spice2tux import amdgpu, audio_health, commands, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts, web_gui
+from spice2tux import amdgpu, audio, audio_health, commands, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts, web_gui
 
 def setUpModule():
     # Don't depend on what's plugged into this computer, or keep its screen on.
@@ -812,7 +812,7 @@ class ServerTests(IsolatedLibrary):
 
     def test_settings_metadata_uses_detected_audio_profile(self):
         generic = self.post_game("config", config={"extra_spice_args": "-ea"})
-        self.assertEqual(generic["default_audio_buffer"], "64")
+        self.assertEqual(generic["default_audio_buffer"], "")
         self.assertEqual((generic["auto_refresh"], generic["has_subscreen"]), (None, False))
         (self.game / "prop").mkdir()
         (self.game / "prop/ea3-config.xml").write_text("<ea3><soft><model>LDJ</model></soft></ea3>")
@@ -1716,6 +1716,67 @@ class ServerTests(IsolatedLibrary):
             self.assertEqual(self.request("/api/state")["games"][0]["audio_advice"]["preset"], "safe")
             info.options["wasapishared"] = ""
             self.assertIsNone(self.request("/api/state")["games"][0]["audio_advice"])
+
+    def test_automatic_choices_come_from_the_game(self):
+        (self.game / "spice64.exe").touch()
+        self.post_game("add")
+        shown = self.request("/api/state")["games"][0]
+        self.assertEqual((shown["default_audio_buffer"], shown["auto_audio"]), ("", "WASAPI"))
+        info = game.GameInfo("LDJ", "A", "LDJ", self.game, {}, "")
+        with (mock.patch.object(game, "resolve_game", return_value=info),
+              mock.patch.object(audio, "find_pipewire_daemon", return_value=Path("bridge")),
+              mock.patch.object(audio, "find_asio_dll", return_value=Path("driver")),
+              mock.patch.object(audio, "pipewire_available", return_value=True) as available):
+            shown = self.request("/api/state")["games"][0]
+            self.assertEqual((shown["default_audio_buffer"], shown["auto_audio"]), ("32", "PipeWire ASIO"))
+            self.state.mkdir(parents=True, exist_ok=True)
+            (self.state / "asio-buffer").write_text("128\n")
+            self.assertEqual(self.request("/api/state")["games"][0]["default_audio_buffer"], "128")
+            available.return_value = False
+            self.assertEqual(self.request("/api/state")["games"][0]["auto_audio"], "WASAPI")
+            info.options["wasapishared"] = ""
+            self.assertIn("spice2x", self.request("/api/state")["games"][0]["auto_audio"])
+
+    @unittest.skipUnless(NODE, "Node.js is needed to label the settings")
+    def test_automatic_choices_say_what_they_pick(self):
+        _, page = self.request("/")
+        code = page[page.index("function updateSettings(game)"):page.index("function selectGame(")]
+        result = sp.run([NODE, "--input-type=module"], input="""
+            import assert from "node:assert/strict";
+            const nodes = {}, hasAmdgpu = false, syncFlagControls = () => {}, updateAdvancedBadge = syncFlagControls;
+            const $ = id => nodes[id] ??= {querySelector: () => null};
+            const field = value => { const label = {}; return {value, label, closest: () => label}; };
+            const c = $("settings").elements = {panel: field(""), audio_preset: field(""), sub_refresh: field("keep"),
+                guest: field(""), fps: field(""), gpu_profile: field("auto"), wine_effects: field(""), wine_keysounds: field("")};
+            let monitors = [{name: "DP-1", width: 2560, height: 1440, refresh_hz: 143.9},
+                            {name: "DP-2", width: 1920, height: 1080, refresh_hz: 60},
+                            {name: "DP-3", width: 1920, height: 1080, refresh_hz: 75}];
+            const text = id => $(id).textContent;
+        """ + code + """
+            const game = {config: {}, default_audio_buffer: "32", auto_audio: "PipeWire ASIO", auto_refresh: 120, has_subscreen: true};
+            updateSettings(game);
+            assert.equal(text("audio-default"), "Default (32 frames)");
+            assert.equal(text("backend-default"), "Automatic (PipeWire ASIO)");
+            assert.equal(text("refresh-default"), "Automatic (120 Hz)");
+            assert.equal(text("sub-refresh-default"), "Keep desktop rate (60 Hz)");
+            assert.equal(text("orientation-default"), "Keep desktop orientation (landscape)");
+            assert.deepEqual([c.panel.label.hidden, c.audio_preset.label.hidden], [false, false]);
+            c.panel.value = "DP-3";
+            updateSettings(game);
+            assert.equal(text("sub-refresh-default"), "Keep desktop rate (75 Hz)");
+            const other = {config: {}, default_audio_buffer: "", auto_audio: "WASAPI", auto_refresh: null, has_subscreen: false};
+            updateSettings(other);
+            assert.equal(text("refresh-default"), "Automatic (desktop rate, 144 Hz)");
+            assert.deepEqual([c.panel.label.hidden, c.audio_preset.label.hidden], [false, true]);  // One is saved.
+            c.panel.value = "";
+            c.audio_preset.value = "safe";
+            updateSettings(other);
+            assert.deepEqual([c.panel.label.hidden, c.audio_preset.label.hidden], [true, false]);
+            monitors = [];
+            updateSettings(other);
+            assert.equal(text("refresh-default"), "Automatic (desktop rate)");
+        """, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(NODE, "Node.js is needed to try a buffer")
     def test_audio_advice_buttons(self):

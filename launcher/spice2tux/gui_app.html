@@ -459,14 +459,14 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
         </label>
         <label>Subscreen refresh rate
           <select name="sub_refresh">
-            <option value="keep">Keep desktop rate</option>
+            <option value="keep" id="sub-refresh-default">Keep desktop rate</option>
             <option value="60">60 Hz</option><option value="120">120 Hz</option>
           </select>
           <small>Changes your second monitor’s rate while you play.</small>
         </label>
         <label>Display orientation
           <select id="autoorientation">
-            <option value="">Keep desktop orientation</option>
+            <option value="" id="orientation-default">Keep desktop orientation</option>
             <option value="0">Portrait (90° left)</option>
             <option value="1">Portrait (90° right)</option>
             <option value="2">Landscape</option>
@@ -480,10 +480,10 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
         <div class="grid">
           <label>Audio backend
             <select name="audio">
-              <option value="auto">Automatic</option><option value="pipewire">PipeWire ASIO</option>
+              <option value="auto" id="backend-default">Automatic</option><option value="pipewire">PipeWire ASIO</option>
               <option value="wineasio">WineASIO</option><option value="wasapi">WASAPI</option>
             </select>
-            <small>Automatic uses PipeWire ASIO when supported.</small>
+            <small>Try another one if you have no sound.</small>
           </label>
           <label data-cap="can_choose_wine">Wine version
             <select id="wine" name="wine"></select>
@@ -1247,7 +1247,7 @@ async function loadWine(game) {
 function showSettings(game) {
   showWine(game, game.config.wine);
   const panel = $("panel");
-  panel.replaceChildren(new Option("Automatic", ""));
+  panel.replaceChildren(new Option(monitors[1] ? "Automatic (" + monitors[1].name + ")" : "Automatic", ""));
   // The CLI uses the first monitor as the main display.
   for (const m of monitors.slice(1)) {
     const hz = m.refresh_hz ? " · " + Math.round(m.refresh_hz) + " Hz" : "";
@@ -1257,7 +1257,6 @@ function showSettings(game) {
   if (saved && !Array.from(panel.options).some(option => option.value === saved)) {
     panel.add(new Option(saved + " (unavailable)", saved));
   }
-  panel.closest("label").hidden = monitors.length <= 1 && !saved;
   for (const field of fields) {
     if (field.type === "checkbox") field.checked = game.config[field.name];
     else if (field.name === "name") field.value = game.name;
@@ -1269,11 +1268,23 @@ function showSettings(game) {
 
 // Refresh profile-dependent hints without replacing the draft, cursor or selection.
 function updateSettings(game) {
-  $("audio-default").textContent = game.profile ? "Default (" + game.default_audio_buffer + " frames)" : "Default";
+  const buffer = game.default_audio_buffer;
+  $("audio-default").textContent = buffer ? "Default (" + buffer + " frames)" : "Default (not used)";
+  $("backend-default").textContent = "Automatic (" + game.auto_audio + ")";
   $("last-audio").textContent = game.last_audio ? "Last session: " + game.last_audio + "." : "";
   $("last-audio").hidden = !game.last_audio;
   const controls = $("settings").elements;
-  $("refresh-default").textContent = "Automatic (" + (game.auto_refresh ? game.auto_refresh + " Hz" : "desktop rate") + ")";
+  const rate = monitor => monitor?.refresh_hz ? Math.round(monitor.refresh_hz) + " Hz" : "";
+  const main = monitors[0], panel = controls.panel.value;
+  const sub = panel ? monitors.find(monitor => monitor.name === panel) : monitors[1];
+  $("refresh-default").textContent = "Automatic (" +
+    (game.auto_refresh ? game.auto_refresh + " Hz" : ["desktop rate", rate(main)].filter(Boolean).join(", ")) + ")";
+  $("sub-refresh-default").textContent = "Keep desktop rate" + (rate(sub) ? " (" + rate(sub) + ")" : "");
+  $("orientation-default").textContent = "Keep desktop orientation" +
+    (main ? main.width < main.height ? " (portrait)" : " (landscape)" : "");
+  // Only some games use these. A saved choice stays visible.
+  controls.audio_preset.closest("label").hidden = !buffer && !controls.audio_preset.value;
+  controls.panel.closest("label").hidden = !(game.has_subscreen && monitors.length > 1) && !panel;
   controls.sub_refresh.closest("label").hidden = controls.sub_refresh.value === "keep" &&
     !(game.has_subscreen && monitors.length > 1);
   const iidx = game.model === "LDJ";
