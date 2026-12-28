@@ -198,8 +198,10 @@ def back_up(folder: Path, state_dir: Path, reason: str, *, source: str = "", als
     present = {name: data for name, data in files.items() if data is not None}
     kept = backups(state_dir)
     same = next((backup for backup in kept if backup.folder == str(folder) and files.keys() <= backup.files.keys()
-                 and {name: data for name, data in backup.files.items() if data is not None} == present), None)
-    if same and reason == "spicecfg" != same.reason:
+                 and {name: data for name, data in backup.files.items() if data is not None} == present
+                 and not any((root / name).is_file() for name in backup.files.keys() - present.keys())), None)
+    # The way back from a copy or restore stays one, unless it's the next to go.
+    if same and reason == "spicecfg" and same in [backup for backup in kept if backup.reason != "spicecfg"][:_KEEP]:
         return same.id
     newest = int(kept[0].id) if kept else 0
     new_id = f"{max(int(time.time() * 1000), newest + 1):013}"
@@ -253,7 +255,7 @@ def compare(entry: config.GameEntry, backup: Backup, *, cards: bool = False) -> 
         if data == (path.read_bytes() if path.is_file() else None):
             continue
         if path.name == _CARDS:
-            change.cards = "remove" if data is None and not change.cards else "replace"
+            change.cards = "replace" if data is not None else change.cards or "remove"
             if not cards:
                 continue
         change.files[path] = data
@@ -286,7 +288,9 @@ def restore(entry: config.GameEntry, backup_id: str, *, cards: bool = False) -> 
         # Going back and forth between setups needs no more backups of them.
         root, now = state_dir.resolve(), config.load_game_config(state_dir)
         places = {path.relative_to(root).as_posix() for path in (*_setup_files(folder, state_dir, now), *change.files)}
+        # Opening spicecfg soon removes its own backups, so only rely on one when undoing a restore.
         undo = next((old.id for old in kept if places <= old.files.keys()
+                     and (old.reason != "spicecfg" or backup.reason == "restore")
                      and not (same := compare(entry, old)).parts and not same.cards), "")
         undo = undo or back_up(folder, state_dir, "restore", also=change.files)
         _apply(state_dir, change.saved, change.files)

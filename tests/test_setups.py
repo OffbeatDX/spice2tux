@@ -388,6 +388,66 @@ class CopySetupTests(unittest.TestCase):
         self.assertIn("copy 0", (self.roaming(self.new) / "spicetools.xml").read_text())
         self.assertEqual([backup.id for backup in self.backups(self.new)], kept)
 
+    def test_opening_spicecfg_after_a_restore_keeps_both_setups(self):
+        def has(text):
+            return any(text.encode() in b"".join(filter(None, backup.files.values()))
+                       for backup in self.backups(self.new))
+
+        for number in range(5):
+            self.controls(self.new, f"copy {number}")
+            self.back_up(self.new, "copy")
+        self.controls(self.new, "now")
+        web_gui.restore_setup(self.new, self.backups(self.new)[-1].id)
+        self.back_up(self.new)
+        self.assertTrue(has("copy 0"))
+        self.controls(self.new, "edited")
+        self.back_up(self.new)
+        self.assertTrue(has("copy 0") and has("now"))
+
+    def test_opening_spicecfg_often_keeps_the_way_back_from_a_restore(self):
+        for number in range(5):
+            self.controls(self.new, f"visit {number}")
+            self.back_up(self.new)
+        self.controls(self.new, "visit 0")  # The oldest one.
+        undo = web_gui.restore_setup(self.new, self.backups(self.new)[0].id)[2]
+        for number in range(8):
+            self.controls(self.new, f"later {number}")
+            self.back_up(self.new)
+        web_gui.restore_setup(self.new, undo)
+        self.assertIn("visit 0", (self.roaming(self.new) / "spicetools.xml").read_text())
+
+    def test_undoing_a_restore_costs_no_copies(self):
+        for number in range(4):
+            self.controls(self.new, f"copy {number}")
+            self.back_up(self.new, "copy")
+        self.controls(self.new, "visit")
+        visit = self.back_up(self.new)
+        self.controls(self.new, "now")
+        undo = web_gui.restore_setup(self.new, visit)[2]
+        kept = [backup.id for backup in self.backups(self.new)]
+        for _ in range(3):
+            web_gui.restore_setup(self.new, undo)
+            self.assertEqual(web_gui.restore_setup(self.new, visit)[2], undo)
+        self.assertEqual([backup.id for backup in self.backups(self.new)], kept)
+
+    def test_files_that_were_absent_make_a_setup_different(self):
+        self.controls(self.new)
+        state = config.game_state_dir(self.new)
+        custom = state.resolve() / "prefix/drive_c/cfg/my.xml"
+        first = setups.back_up(self.new, state, "copy", also=[custom])
+        custom.parent.mkdir()
+        custom.write_text("later")
+        self.assertNotEqual(self.back_up(self.new), first)
+        self.assertEqual(len(self.backups(self.new)), 2)
+
+    def test_cards_in_both_places_are_removed(self):
+        roaming = self.controls(self.new).parent
+        self.back_up(self.new)
+        for folder in (roaming, roaming / "spice2x"):
+            folder.mkdir(exist_ok=True)
+            (folder / "spicetools_card_manager.json").write_text("cards")
+        self.assertEqual(web_gui.list_backups(self.new)[0]["cards"], "remove")
+
     def test_settings_outside_the_prefix_stay(self):
         (self.new / "my.xml").write_text("first")
         self.save(self.new, extra_spice_args=["-cfgpath", "my.xml"], fps=True)
