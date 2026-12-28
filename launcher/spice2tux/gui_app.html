@@ -101,7 +101,7 @@ nav .tile svg { width: 21px; height: 21px; color: var(--accent) }
 /* The first game */
 main { margin-left: var(--sidebar-size); --gutter: clamp(20px, 3.5vw, 48px); padding: 34px var(--gutter) }
 h1 { font-size: clamp(26px, 3vw, 35px); line-height: 1.25; letter-spacing: -.035em; overflow-wrap: anywhere }
-h2 { font-size: 18px; font-weight: 640; letter-spacing: -.015em }
+h2 { font-size: 18px; font-weight: 640; letter-spacing: -.015em; overflow-wrap: anywhere }
 #welcome { min-height: 78vh; display: grid; place-items: center; text-align: center }
 #welcome p { margin-top: 12px; font-size: 13px }
 #welcome svg.art { width: min(155px, 48%); height: auto; margin: 0 auto 10px; stroke: none }
@@ -116,7 +116,8 @@ h2 { font-size: 18px; font-weight: 640; letter-spacing: -.015em }
 /* A game's name, buttons and messages */
 #game { max-width: 1040px; margin: auto }
 .titlebar { display: flex; align-items: center; gap: 6px; min-height: 46px }
-#title input { height: 46px; width: min(420px, 60vw); margin: 0 0 0 -11px; padding: 0 10px; font: inherit; letter-spacing: inherit }
+#title:has(input) { flex: 0 1 409px; min-width: 0 }
+#title input { height: 46px; width: calc(100% + 11px); margin: 0 0 0 -11px; padding: 0 10px; font: inherit; letter-spacing: inherit }
 #remove { margin-left: auto; margin-right: -10px; padding-inline: 10px; font-size: 13px; color: var(--quiet); flex: none }
 #open-folder { display: flex; width: fit-content; max-width: 100%; min-height: 28px; margin: 2px 0 0 -8px; padding: 3px 8px;
                font-size: 13px; font-weight: 420; text-align: left; overflow-wrap: anywhere }
@@ -303,6 +304,7 @@ dialog p:empty { display: none }
 #version-list label, #backup-list label { display: flex; align-items: start; gap: 12px; padding: 12px 14px; cursor: pointer;
                       background: #231b1d; border: 1px solid var(--edge); border-radius: 10px }
 #version-list label:has(:checked), #backup-list label:has(:checked) { background: #34191d; border-color: #7f3139 }
+#version-list label > span, #backup-list label > span { min-width: 0; overflow-wrap: anywhere }
 #version-list b, #backup-list b { font-size: 14px; font-weight: 600 }
 #version-list small, #backup-list small { display: block; margin-top: 1px; font-size: 13px; font-weight: 420; text-wrap: pretty }
 #backup-list { max-height: 45vh; overflow: auto }
@@ -760,7 +762,9 @@ const token = __SPICE2TUX_TOKEN__;
 const $ = id => document.getElementById(id);
 const fields = document.querySelectorAll("#settings [name]");
 let games = [], monitors = [], hasAmdgpu = false, selected = null, toastTimer, closed = false;
-let capabilities = {}, fixProgress = "", fixing = "";
+let capabilities = {}, fixProgress = "", fixing = "", fixGame = null;
+// spice2x goes in one game's folder. Everything else is shared, so no game can start while it's installed.
+const fixBusy = () => Boolean(fixProgress) && (fixing !== "install-spice2x" || fixGame === selected);
 let dirty = false, saveTimer, edited = null;
 let tab = "settings", logChoice = "", logShown = null;
 const fingerprints = new Map();
@@ -825,7 +829,7 @@ function notice(title, message, then) {
   $("notice-title").textContent = title;
   $("message").textContent = message;
   $("notice").onclose = () => then?.();
-  $("notice").showModal();
+  if (!$("notice").open) $("notice").showModal();
 }
 $("dismiss").onclick = () => $("notice").close();
 
@@ -1137,7 +1141,7 @@ function setupState() {
   const installable = status => installActions.map(action => items.find(item => item.action === action))
     .filter(item => item?.status === status && canFix(item));
   const state = {items, blocking, installs: installable("blocking"), recommended: installable("recommended")};
-  if (fixProgress) return {...state, kind: "busy", text: fixProgress};
+  if (fixBusy()) return {...state, kind: "busy", text: fixProgress};
   if (report?.error) return {...state, kind: "error", text: "Couldn’t check your setup"};
   if (!report?.result) return {...state, kind: "checking", text: "Checking your setup…"};
   if (blocking.length || report.result.status === "blocking" || !selected.has_spice_exe) {
@@ -1150,7 +1154,7 @@ function setupState() {
 
 function checklistRow(item, busy) {
   const row = document.createElement("li");
-  const working = busy && item.action && item.action === fixing;
+  const working = fixBusy() && item.action && item.action === fixing;
   const mark = icon(working ? "refresh-icon" : item.status === "ok" ? "i-ok" : "i-warn");
   mark.setAttribute("class", working ? "spin" : {blocking: "bad", recommended: "warning", ok: "ok"}[item.status] || "muted");
   const text = document.createElement("div");
@@ -1222,9 +1226,9 @@ $("details").onclick = () => {
 };
 
 function updateHealthButtons() {
-  const busy = Boolean(fixProgress || reports.get(selected.path)?.pending);
+  const busy = fixBusy() || Boolean(reports.get(selected.path)?.pending);
   for (const id of ["check", "diagnostics", "crash-share", "install-all", "install-recommended"]) {
-    $(id).disabled = busy || $(id).hasAttribute("aria-busy");
+    $(id).disabled = busy || Boolean(fixProgress) && id.startsWith("install-") || $(id).hasAttribute("aria-busy");
   }
 }
 
@@ -1238,7 +1242,7 @@ function invalidateHealth(path) {
 function refreshHealth() {
   if (!selected) return;
   const report = reports.get(selected.path);
-  if (!selected.folder_missing && (!report?.result || report.stale) && !report?.pending && !fixProgress) return checkSetup({silent: true});
+  if (!selected.folder_missing && (!report?.result || report.stale) && !report?.pending && !fixBusy()) return checkSetup({silent: true});
   else updateStatus();
 }
 
@@ -1255,12 +1259,14 @@ function updateStatus() {
   const path = selected.path, active = running.has(path);
   const pending = ["play", "cfg", "audio-try", "audio-keep", "audio-dismiss", "lights-fix", "setup-offer-copy", "copy-confirm", "restore-confirm"]
     .some(id => $(id).hasAttribute("aria-busy"));
-  const busy = pending || Boolean(fixProgress);
+  const busy = pending || fixBusy();
+  // Installing spice2x can update the saved settings.
+  $("settings").inert = fixing === "install-spice2x" && fixGame === selected;
   const {kind, text, installs, blocking, items} = setupState();
   const lost = kind === "lost", ready = kind === "ready", crashed = !active && !lost && crashes.has(path);
   $("locate").hidden = !lost;
   $("install-all").hidden = active || lost || !installs.length || kind === "error";
-  $("install-label").textContent = fixProgress ? "Installing…" : installs?.length > 1 ? "Install All" : "Install";
+  $("install-label").textContent = fixBusy() ? "Installing…" : installs?.length > 1 ? "Install All" : "Install";
   installAll("install-all", installs || []);
   $("play").hidden = active || lost || !$("install-all").hidden;
   $("play").disabled = busy || !ready;
@@ -1322,7 +1328,7 @@ function showLightsOffer(hidden, busy, items) {
   // Screen readers only announce text that changes while it's shown.
   const text = hidden ? "" : off.map(item => item.detail).join(" ");
   if ($("lights-text").textContent !== text) $("lights-text").textContent = text;
-  $("lights-fix").disabled = busy;
+  $("lights-fix").disabled = busy || Boolean(fixProgress);
 }
 
 function showAudioAdvice(hidden, busy) {
@@ -1529,13 +1535,16 @@ function commandFields() {
   ];
 }
 
+// The launcher accepts what's already saved, such as a path with an apostrophe from the command line.
+const validCommand = input => Boolean(parseFlags(input.value)) || Boolean(input.value) && input.value === selected?.config[input.name];
+
 function invalidCommandField() {
-  return commandFields().find(({input}) => input && !parseFlags(input.value)) || null;
+  return commandFields().find(({input}) => input && !validCommand(input)) || null;
 }
 
 function syncFlagControls() {
   for (const {input, error} of commandFields()) {
-    if (input && error) error.hidden = Boolean(parseFlags(input.value));
+    if (input && error) error.hidden = validCommand(input);
   }
   const args = parseFlags($("flags").value);
   $("autoorientation").disabled = !args;
@@ -1543,7 +1552,7 @@ function syncFlagControls() {
   const orientation = args.find(arg => arg.key === "autoorientation");
   const rotation = ["0", "1", "2", "3"].includes(orientation?.rotation) ? orientation.rotation : "";
   $("autoorientation").value = rotation;
-  $("autoorientation").closest("label").hidden = !["KFC", "L44"].includes(selected.model) && !rotation;
+  $("autoorientation").closest("label").hidden = !["KFC", "L44"].includes(selected.series) && !rotation;
 }
 
 function updateAdvancedBadge() {
@@ -1602,6 +1611,12 @@ function showSettings(game) {
     else field.value = game.config[field.name];
   }
   updateSettings(game);
+}
+
+// Show new settings from somewhere else, unless that would replace an edit.
+function showSavedSettings(game) {
+  if (dirty || game.saving || invalidCommandField()) updateSettings(game);
+  else showSettings(game);
 }
 
 // Refresh profile-dependent hints without replacing the draft, cursor or selection.
@@ -1681,7 +1696,10 @@ async function start() {
   monitors = state.monitors;
   capabilities = state.capabilities;
   hasAmdgpu = state.has_amdgpu;
-  for (const path of state.running) running.add(path);
+  for (const [path, mode] of Object.entries(state.running)) {
+    running.add(path);
+    launchModes.set(path, mode);
+  }
   $("version").textContent = state.version === "dev" ? "Development build" : "Version " + state.version;
   for (const element of document.querySelectorAll("[data-cap]")) {
     element.hidden = !state.capabilities[element.dataset.cap];
@@ -1912,8 +1930,9 @@ $("picker").onclose = () => {
 };
 $("cancel").onclick = () => $("picker").close();
 
-let scriptBrowseRequest = 0, scriptTarget = null;
-async function applyPickedScript(input, path) {
+let scriptBrowseRequest = 0, scriptTarget = null, scriptGame = null;
+async function applyPickedScript(input, path, game) {
+  if (game !== selected) return;  // The file picker is its own window, so another game can be open by now.
   input.value = quoteScriptPath(path);
   edited = input;
   syncFlagControls();
@@ -1936,7 +1955,7 @@ async function browseScripts(path) {
     if (request !== scriptBrowseRequest) return;
     if (folder.file) {
       $("script-picker").close();
-      if (scriptTarget) await applyPickedScript(scriptTarget, folder.file);
+      if (scriptTarget) await applyPickedScript(scriptTarget, folder.file, scriptGame);
       return;
     }
     $("script-location").value = $("script-location").title = folder.path;
@@ -1966,7 +1985,7 @@ async function browseScripts(path) {
       }
       button.onclick = () => {
         $("script-picker").close();
-        if (scriptTarget) perform(button, () => applyPickedScript(scriptTarget, file.path));
+        if (scriptTarget) perform(button, () => applyPickedScript(scriptTarget, file.path, scriptGame));
       };
       row.append(button);
       $("script-files").append(row);
@@ -1986,14 +2005,17 @@ async function browseScripts(path) {
 }
 
 async function pickScript(input, title) {
+  const game = selected;
   const result = await api("games/pick-script", {start: input.value});
+  if (game !== selected) return;
   if (result.unsupported) {
     scriptTarget = input;
+    scriptGame = game;
     $("script-pick-title").textContent = title;
     $("script-picker").showModal();
     await browseScripts(result.start || "");
   } else if (result.path) {
-    await applyPickedScript(input, result.path);
+    await applyPickedScript(input, result.path, game);
   }
 }
 onClick("pick-pre-launch", () => pickScript($("pre-launch"), "Choose a script to run before the game"));
@@ -2039,7 +2061,7 @@ async function removeGames(list) {
   }
   if (removed.includes(selected)) selectGame(games[Math.min(index, games.length - 1)]);
   else renderLibrary();
-  if (focused) $("library").children[games.indexOf(selected)]?.focus();
+  if (focused) (selected ? $("library").children[games.indexOf(selected)] : $("first"))?.focus();
   if (removed.length) toast("Removed " + (removed.length > 1 ? removed.length + " games" : removed[0].name) + " from your library.");
   if (failed.length) notice("Some games weren’t removed", failed.join("\n\n"));
 }
@@ -2075,7 +2097,7 @@ function editSettings(target) {
   updateAdvancedBadge();
   // Unfinished quotes wait for a fix. Every other setting still saves.
   const isCommand = commandFields().some(({input}) => input === target);
-  if (!isCommand || parseFlags(target.value)) dirty = true;
+  if (!isCommand || validCommand(target)) dirty = true;
   clearTimeout(saveTimer);
   if (!dirty) {
     saveStatus(flagsUnsaved, true);
@@ -2093,7 +2115,7 @@ function pendingConfig() {
     config[field.name] = field.type === "checkbox" ? field.checked : field.value;
   }
   for (const {input} of commandFields()) {
-    if (input && !parseFlags(input.value)) delete config[input.name];
+    if (input && !validCommand(input)) delete config[input.name];
   }
   return config;
 }
@@ -2122,7 +2144,7 @@ async function saveSettings(game) {
     else saveStatus(flagsUnsaved, true);
     if (edited !== invalidCommandField()?.input) showSaved(message);
   }
-  if (!fixProgress) checkSetup({silent: true});
+  if (!fixBusy()) checkSetup({silent: true});
   return true;
 }
 
@@ -2141,7 +2163,11 @@ async function flushSettings({leaving = false, automatic = false} = {}) {
     if (!game.saving) {
       game.saving = saveSettings(game).finally(() => { delete game.saving; });
     }
-    if (!await game.saving) return false;
+    if (!await game.saving) {
+      if (!leaving || game !== selected || !confirm("Your last change couldn’t be saved. Discard it?")) return false;
+      dirty = false;
+      return true;
+    }
     // A newer text edit starts its own debounce unless an action needs it now.
     if (automatic && saveTimer) break;
   }
@@ -2195,7 +2221,7 @@ document.addEventListener("keydown", event => {
 });
 
 async function refreshGame(game) {
-  const {config, hidden_hints} = game;
+  const {config, flags, hidden_hints} = game;
   const updated = await api("games/info?path=" + encodeURIComponent(game.path));
   // A concurrent save or install supersedes this snapshot.
   if (game.saving || game.config !== config || !games.includes(game)) return false;
@@ -2208,7 +2234,9 @@ async function refreshGame(game) {
   }
   if (game === selected) {
     showTitle(game);
-    updateSettings(game);
+    // Another window or a command can change these too.
+    if (JSON.stringify([config, flags]) !== JSON.stringify([game.config, game.flags])) showSavedSettings(game);
+    else updateSettings(game);
     updateStatus();
   }
   return true;
@@ -2245,7 +2273,7 @@ async function checkSetup({refresh = false, silent = false} = {}) {
 async function syncSetup() {
   const game = selected;
   const canSync = () => game === selected && !closed && document.visibilityState === "visible" &&
-    !fixProgress && !game.saving;
+    !fixBusy() && !game.saving;
   if (!game || game.syncing || !canSync()) return;
   game.syncing = true;
   try {
@@ -2406,11 +2434,10 @@ async function runFixes(actions) {
   if (approved === null) return;
   if (!await flushSettings()) return;
   const channel = actions.includes("install-spice2x") ? await chooseVersion() : undefined;
-  if (channel === null) return;
+  if (channel === null || fixProgress) return;
   let sharedChanged = false;
   let message;
-  // This can update the saved game configuration.
-  if (actions.includes("install-spice2x")) $("settings").inert = true;
+  fixGame = game;
   try {
     for (const [index, action] of actions.entries()) {
       const step = actions.length > 1 ? " (" + (index + 1) + "/" + actions.length + ")" : "";
@@ -2425,7 +2452,7 @@ async function runFixes(actions) {
         if (result.stubs_installed || action === "fix-lights") sharedChanged = true;
         if (game === selected) {
           showTitle(game);
-          showSettings(game);
+          showSavedSettings(game);
         }
         renderLibrary();
       } else {
@@ -2437,8 +2464,8 @@ async function runFixes(actions) {
   } finally {
     // Earlier installs may have succeeded even if a later one failed.
     if (sharedChanged) for (const path of reports.keys()) invalidateHealth(path);
-    $("settings").inert = false;
     fixProgress = fixing = "";
+    fixGame = null;
     await refreshHealth();
   }
 }
@@ -2687,6 +2714,7 @@ function showSessions(logs) {
     row.setAttribute("role", "option");
     row.setAttribute("aria-selected", String(log === chosen));
     row.tabIndex = log === chosen ? 0 : -1;
+    row.dataset.log = log.name;
     const kind = document.createElement("em");
     kind.className = log.failed ? "bad" : log.live ? "ok" : "";
     const configure = log.mode === "cfg";
@@ -2710,7 +2738,13 @@ const dayTime = seconds => new Date(seconds * 1000).toLocaleTimeString([], {time
 
 function chooseLog(name) {
   logChoice = name;
-  $("sessions").querySelector("[tabindex='0']")?.focus();
+  // Don't wait for the log, so holding an arrow key keeps moving.
+  for (const row of $("sessions").querySelectorAll("[role=option]")) {
+    const chosen = row.dataset.log === name;
+    row.setAttribute("aria-selected", String(chosen));
+    row.tabIndex = chosen ? 0 : -1;
+    if (chosen) row.focus();
+  }
   return loadLog();
 }
 

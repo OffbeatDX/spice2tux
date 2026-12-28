@@ -324,12 +324,17 @@ def spicecfg_path(game_dir: Path, prefix: Path, override: str | None) -> Path:
     return users / user / "AppData/Roaming/spicetools.xml"
 
 
+def read_spicecfg(xml_path: Path) -> ET.Element:
+    """spicecfg's settings. spice2x can save device names that aren't valid UTF-8."""
+    return ET.fromstring(xml_path.read_bytes().decode("utf-8-sig", "replace"))
+
+
 def saved_options(xml_path: Path, model: str) -> dict[str, str]:
     title = GAMES.get("LDJ" if model in OLD_IIDX else model)
     if not title:
         return {}
     try:
-        root = ET.parse(xml_path).getroot()
+        root = read_spicecfg(xml_path)
     except (OSError, ET.ParseError, ValueError, LookupError):
         return {}
     for node in root.findall("game"):

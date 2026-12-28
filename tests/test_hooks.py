@@ -1,4 +1,5 @@
 """Scripts that run before a game starts and after it exits."""
+import shlex
 import io
 import os
 from pathlib import Path
@@ -54,6 +55,11 @@ class HookTests(unittest.TestCase):
         self.assertEqual(hooks.format_command(script, []), str(script))
         self.assertEqual(hooks.format_command(script, ["--mode", "high res"]), f"'{script}' --mode 'high res'")
         self.assertEqual(hooks.script_path(f"'{script}' --mode 1"), script)
+        odd = self.script("it's mine.sh", "")
+        self.assertEqual(hooks.validate_command(hooks.format_command(odd)), (odd, []))
+        self.assertEqual(shlex.split(hooks.format_command(odd)), [str(odd)])  # The launcher's page needs this.
+        with self.assertRaisesRegex(ValueError, "home folder"):
+            hooks.validate_command("~nobody-by-this-name/hook.sh")
         self.assertIsNone(hooks.script_path("'unclosed"))
         with self.assertRaisesRegex(ValueError, "quotes and backslashes"):
             hooks.validate_command(f"'{script}' 'unclosed", "Pre-launch script")

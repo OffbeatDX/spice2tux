@@ -416,7 +416,9 @@ def find_registered_game(query: str, *, path: Path | None = None) -> GameEntry |
     for entry in entries:
         if query in map(str.casefold, entry.moved_from):
             return entry
-    return None
+    # Automatic names had no version before.
+    versions = [entry for entry in entries if entry.name.casefold().startswith(query + " ")]
+    return versions[0] if len(versions) == 1 else None
 
 
 @dataclass(frozen=True)

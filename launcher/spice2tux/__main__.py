@@ -72,6 +72,7 @@ Options:
   --install-lavfilters    Download LAV Filters, which 32-bit IIDX needs for its videos, into the runtime and exit
   --check                 Print detected setup and diagnostics without launching
   --gui                   Open the desktop launcher (default with no arguments on a desktop)
+  --setup                 Same as --gui, for shortcuts from the first release
   --diagnostics           Print setup, desktop details and full logs with private details hidden
   --fix-card-reader       Fix ACR122U driver conflicts and enable pcscd.socket (requires root)
   --create-shortcut       Add this game to the desktop applications menu
@@ -91,7 +92,7 @@ BOOL_FLAGS = {
     "--refresh-120", "--keep-refresh", "--wine-effects", "--wine-keysounds",
     "--software-recorder", "--guest", "--fps", "--install-dxvk", "--install-directx", "--install-lavfilters",
     "--install-spice2x", "--install-nvidia-stubs",
-    "--no-profile", "--check", "--diagnostics", "--fix-card-reader", "--gui",
+    "--no-profile", "--check", "--diagnostics", "--fix-card-reader", "--gui", "--setup",
     "--create-shortcut", "--add-to-steam", "--version", "--help",
 }
 
@@ -1336,7 +1337,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             print("Downloading LAV Filters...", flush=True)
             print(f"Installed LAV Filters {lavfilters.VERSION} at {runtime_setup.install_lavfilters(runtime)}")
         return 0
-    if opts.get("gui"):
+    if opts.get("gui") or opts.get("setup"):
         from . import web_gui
         return web_gui.serve_gui(initial_game=game_dir if opts.get("game") else None)
     registering = opts.get("add-game") or opts.get("save-config")

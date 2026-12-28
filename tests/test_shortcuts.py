@@ -445,8 +445,11 @@ class ShortcutTests(unittest.TestCase):
                 if custom_root:
                     install_root = self.root / "custom install"
                     env["SPICE2TUX_HOME"] = str(install_root)
+                install_root.mkdir(parents=True, exist_ok=True)
+                (install_root / "VERSION").write_text("2026.1.1")  # From an older release.
                 subprocess.run(["bash", ROOT / "install.sh"], env=env, check=True, capture_output=True)
                 self.assertEqual(self.launcher.resolve(), install_root / "bin/spice2tux")
+                self.assertEqual((install_root / "VERSION").exists(), (ROOT / "VERSION").exists())
                 lines = (self.share / "applications/spice2tux.desktop").read_text().splitlines()
                 for line in ("[Desktop Entry]", "Type=Application", "Name=Spice2Tux",
                              "Comment=Run spice2x arcade games on Linux", f'Exec="{self.launcher}"',

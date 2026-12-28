@@ -47,6 +47,8 @@ cp -a "$src_dir/launcher/spice2tux" "$install_root/launcher/spice2tux"
 find "$install_root/launcher/spice2tux" -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true
 if [[ -f "$src_dir/VERSION" ]]; then
     install -m 644 "$src_dir/VERSION" "$install_root/VERSION"
+else
+    rm -f "$install_root/VERSION"  # From a release that was here before.
 fi
 
 # Copy runtime binaries & DLLs (supports release `runtime/` or source `out/` layout)
