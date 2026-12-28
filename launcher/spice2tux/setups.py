@@ -126,7 +126,7 @@ class Backup:
     reason: str  # "spicecfg", "copy" or "restore".
     source: str  # The game a copy came from.
     folder: str  # Where the game was at the time.
-    files: dict[str, bytes]  # By their place in the game's state folder.
+    files: dict[str, bytes | None]  # By their place in the game's state folder. None means it wasn't there.
 
     @property
     def time(self) -> float:
@@ -143,10 +143,9 @@ class Backup:
 class Change:
     """What restoring a backup would do."""
     saved: config.GameConfig
-    files: dict[Path, bytes | None]  # None removes a file that wasn't there yet.
-    parts: list[str]  # What's different from now, for the player.
-    cards: bool  # Whether it has other cards than the game has now.
-    skipped: bool  # spicecfg's files are in a place the player chose, so they stay as they are.
+    files: dict[Path, bytes | None] = field(default_factory=dict)  # None removes a file that wasn't there yet.
+    parts: list[str] = field(default_factory=list)  # What's different from now, for the player.
+    cards: str = ""  # "replace" if it has other cards than now, or "remove" if it has none.
 
 
 def _drive(state_dir: Path, saved: config.GameConfig) -> Path | None:
@@ -158,13 +157,20 @@ def _drive(state_dir: Path, saved: config.GameConfig) -> Path | None:
 
 
 def _setup_files(folder: Path, state_dir: Path, saved: config.GameConfig) -> list[Path]:
-    """Every place where spice2x can keep this game's setup, in the prefix Spice2Tux made."""
-    prefix = state_dir.resolve() / "prefix"
-    default = game.spicecfg_path(folder, prefix, None)
-    paths = [_spicecfg(folder, prefix, saved), default,
-             *(place / name for name in _FILES for place in (default.parent / "spice2x", default.parent))]
-    return [path for path in dict.fromkeys(paths) if path.resolve().is_relative_to(prefix / "drive_c")
-            and path.is_relative_to(prefix)]
+    """Every place where spice2x can keep this game's setup, in the prefix Spice2Tux made.
+
+    These are the real places, because Wine adds links to them later, such as for drive C and Proton's user.
+    """
+    if not (drive := _drive(state_dir, saved)):
+        return []
+    default = game.spicecfg_path(folder, drive.parent, None)
+    found = {}
+    for path in (_spicecfg(folder, drive.parent, saved), default,
+                 *(place / name for name in _FILES for place in (default.parent / "spice2x", default.parent))):
+        with contextlib.suppress(OSError, RuntimeError):
+            if (path := path.resolve()).is_relative_to(drive):
+                found[path] = None
+    return list(found)
 
 
 def backups(state_dir: Path) -> list[Backup]:
@@ -177,36 +183,47 @@ def backups(state_dir: Path) -> list[Backup]:
             with zipfile.ZipFile(path) as archive:
                 about = json.loads(archive.read("backup.json"))
                 files = {name.removeprefix("files/"): archive.read(name) for name in archive.namelist()
-                         if name.startswith("files/")}
+                         if name.startswith("files/")} | {str(name): None for name in about["absent"]}
             found.append(Backup(path.stem, *(str(about.get(key, "")) for key in ("reason", "source", "folder")), files))
-        except (OSError, ValueError, KeyError, AttributeError, RuntimeError, zipfile.BadZipFile, zlib.error):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, zipfile.BadZipFile, zlib.error):
             continue
     return found
 
 
 def back_up(folder: Path, state_dir: Path, reason: str, *, source: str = "", also: Iterable[Path] = ()) -> str:
-    """Keep the setup a game has now, and return the backup's ID. The caller holds the game's lock."""
+    """Keep the setup a game has now, and return the backup's ID. The caller holds the game's lock, and prunes."""
     root, saved = state_dir.resolve(), config.load_game_config(state_dir)
-    files = {path.relative_to(root).as_posix(): path.read_bytes()
-             for path in dict.fromkeys((root / "config.json", *_setup_files(folder, state_dir, saved), *also))
-             if path.is_file()}
+    files = {path.relative_to(root).as_posix(): path.read_bytes() if path.is_file() else None
+             for path in dict.fromkeys((root / "config.json", *_setup_files(folder, state_dir, saved), *also))}
+    present = {name: data for name, data in files.items() if data is not None}
     kept = backups(state_dir)
-    same = next((backup for backup in kept if backup.files == files and backup.folder == str(folder)), None)
+    same = next((backup for backup in kept if backup.folder == str(folder) and files.keys() <= backup.files.keys()
+                 and {name: data for name, data in backup.files.items() if data is not None} == present), None)
     if same and reason == "spicecfg" != same.reason:
         return same.id
     newest = int(kept[0].id) if kept else 0
-    new = Backup(f"{max(int(time.time() * 1000), newest + 1):013}", reason, source, str(folder), files)
+    new_id = f"{max(int(time.time() * 1000), newest + 1):013}"
+    about = {"reason": reason, "source": source, "folder": str(folder), "absent": [*(files.keys() - present.keys())]}
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        archive.writestr("backup.json", json.dumps({"reason": reason, "source": source, "folder": str(folder)}))
-        for name, content in files.items():
+        archive.writestr("backup.json", json.dumps(about))
+        for name, content in present.items():
             archive.writestr(f"files/{name}", content)
-    _write(state_dir / BACKUPS / f"{new.id}.zip", data.getvalue())
-    alike = [backup for backup in kept if (backup.reason == "spicecfg") == (reason == "spicecfg") and backup is not same]
-    for old in (*alike[_KEEP - 1:], *([same] if same else [])):
+    _write(state_dir / BACKUPS / f"{new_id}.zip", data.getvalue())
+    if same:
         with contextlib.suppress(OSError):
-            (state_dir / BACKUPS / f"{old.id}.zip").unlink()
-    return new.id
+            (state_dir / BACKUPS / f"{same.id}.zip").unlink()
+    return new_id
+
+
+def prune(state_dir: Path, *keep: str) -> None:
+    """Remove the oldest backups, once whatever they were made for has worked."""
+    found = backups(state_dir)
+    for often in (True, False):
+        for old in [backup for backup in found if (backup.reason == "spicecfg") == often][_KEEP:]:
+            if old.id not in keep:
+                with contextlib.suppress(OSError):
+                    (state_dir / BACKUPS / f"{old.id}.zip").unlink()
 
 
 def compare(entry: config.GameEntry, backup: Backup, *, cards: bool = False) -> Change:
@@ -214,27 +231,29 @@ def compare(entry: config.GameEntry, backup: Backup, *, cards: bool = False) -> 
     folder, state_dir = Path(entry.path), config.game_state_dir(Path(entry.path))
     root, current = state_dir.resolve(), config.load_game_config(state_dir)
     with tempfile.TemporaryDirectory() as tmp:  # So old settings are checked like any others.
-        if "config.json" in backup.files:
-            (Path(tmp) / "config.json").write_bytes(backup.files["config.json"])
-        saved = replace(config.load_game_config(Path(tmp)), name=current.name)
+        if data := backup.files.get("config.json"):
+            (Path(tmp) / "config.json").write_bytes(data)
+        saved = replace(config.load_game_config(Path(tmp)), name=current.name, wine_prefix=current.wine_prefix)
     before = Path(backup.folder or entry.path)
     if before != folder:
         saved = config.follow_move(saved, before, folder)
-    change = Change(saved, {}, [], False, False)
+    change = Change(saved)
     if saved != current:
         change.parts.append("launch settings")
     drive = _drive(state_dir, saved)
-    places = _setup_files(folder, state_dir, saved) if drive else []
-    settings = _spicecfg(folder, _prefix(state_dir, saved), saved)
-    change.skipped = settings not in places
-    for path in places:
-        data = backup.files.get(path.relative_to(root).as_posix())
+    for name, data in backup.files.items():
+        try:
+            path = (root / name).resolve()
+        except (OSError, RuntimeError):
+            continue
+        if not drive or not path.is_relative_to(drive):
+            continue
         if data is not None and before != folder and path.name not in _FILES:
             data, _ = _follow_options(data, before, folder, entry.model)
         if data == (path.read_bytes() if path.is_file() else None):
             continue
         if path.name == _CARDS:
-            change.cards = change.cards or data is not None
+            change.cards = "remove" if data is None and not change.cards else "replace"
             if not cards:
                 continue
         change.files[path] = data
@@ -244,17 +263,34 @@ def compare(entry: config.GameEntry, backup: Backup, *, cards: bool = False) -> 
     return change
 
 
+def left_alone(entry: config.GameEntry, saved: config.GameConfig) -> str:
+    """What a restore can't bring back, because it's in a place the player chose."""
+    folder, state_dir = Path(entry.path), config.game_state_dir(Path(entry.path))
+    if not (drive := _drive(state_dir, saved)):
+        return "Only the launch settings came back, because this game uses a Wine prefix you chose yourself."
+    if not _spicecfg(folder, drive.parent, saved).resolve().is_relative_to(drive):
+        return "Controls and options stay as they are, because you chose where spicecfg keeps them."
+    return ""
+
+
 def restore(entry: config.GameEntry, backup_id: str, *, cards: bool = False) -> tuple[Change, str]:
-    """Bring back a backup. Also returns the ID of a new one with the setup this replaces."""
+    """Bring back a backup. Also returns the ID of the one that undoes this."""
     folder = Path(entry.path)
     state_dir = config.game_state_dir(folder)
     with _locked(state_dir, busy="This game is still running. Close it, then try again."):
-        backup = next((backup for backup in backups(state_dir) if backup.id == backup_id), None)
+        kept = backups(state_dir)
+        backup = next((backup for backup in kept if backup.id == backup_id), None)
         if not backup:
             raise ValueError("This backup is no longer there. Choose another one.")
         change = compare(entry, backup, cards=cards)
-        undo = back_up(folder, state_dir, "restore", also=change.files)
+        # Going back and forth between setups needs no more backups of them.
+        root, now = state_dir.resolve(), config.load_game_config(state_dir)
+        places = {path.relative_to(root).as_posix() for path in (*_setup_files(folder, state_dir, now), *change.files)}
+        undo = next((old.id for old in kept if places <= old.files.keys()
+                     and not (same := compare(entry, old)).parts and not same.cards), "")
+        undo = undo or back_up(folder, state_dir, "restore", also=change.files)
         _apply(state_dir, change.saved, change.files)
+        prune(state_dir, backup_id, undo)
         with contextlib.suppress(OSError):
             audio_health.settings_changed(state_dir, entry.profile, change.saved)
         return change, undo
@@ -345,7 +381,7 @@ def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path
         if follow:
             data, options = _follow_options(data, old, new, source.model)
             values.extend(options)
-        files[destination] = data
+        files[destination.resolve()] = data
         return True
 
     settings = _spicecfg(old, source_prefix, before)
@@ -361,6 +397,7 @@ def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path
 
     back_up(new, target_state, "copy", source=source.name, also=files)
     _apply(target_state, saved, files)
+    prune(target_state)
     # The copy itself worked, so don't fail over the rest.
     with contextlib.suppress(OSError):
         audio_health.settings_changed(target_state, target.profile, saved)

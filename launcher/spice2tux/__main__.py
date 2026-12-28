@@ -1463,7 +1463,8 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         if "cfg" in info.options:
             try:
                 setups.back_up(game_dir, state_dir, "spicecfg")
-            except (OSError, ValueError) as err:
+                setups.prune(state_dir)
+            except (OSError, RuntimeError, ValueError) as err:
                 print(f"Could not back up this setup: {err}", file=log, flush=True)
 
         if "pre-launch" in scripts:

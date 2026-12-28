@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest import mock
 
-from spice2tux import commands, config, game, setups, web_gui
+from spice2tux import __main__ as cli, commands, config, game, setups, web_gui
 
 PE64 = b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0" + struct.pack("<H", 0x8664)
 
@@ -59,7 +59,9 @@ class CopySetupTests(unittest.TestCase):
         return setups.backups(config.game_state_dir(folder))
 
     def back_up(self, folder, reason="spicecfg"):
-        return setups.back_up(folder, config.game_state_dir(folder), reason)
+        made = setups.back_up(folder, config.game_state_dir(folder), reason)
+        setups.prune(config.game_state_dir(folder))
+        return made
 
     def test_settings_and_controls_are_copied(self):
         (self.old / "hook.dll").write_bytes(b"")
@@ -245,7 +247,7 @@ class CopySetupTests(unittest.TestCase):
         patches.write_text("patches")
         shown, = web_gui.list_backups(self.new)
         self.assertEqual((shown["changes"], shown["cards"]),
-                         (["launch settings", "controls", "options", "patches"], True))
+                         (["launch settings", "controls", "options", "patches"], "replace"))
 
         game_data, note, undo = web_gui.restore_setup(self.new, first)
         self.assertEqual((note, game_data["has_backups"]), ("", True))
@@ -271,8 +273,9 @@ class CopySetupTests(unittest.TestCase):
         controls = self.controls(self.old)
         (controls.parent / "spicetools_card_manager.json").write_text("cards")
         web_gui.copy_setup(self.old, self.new, cards=True)
-        backup, = self.backups(self.new)
-        web_gui.restore_setup(self.new, backup.id, cards=True)
+        backup, = web_gui.list_backups(self.new)
+        self.assertEqual(backup["cards"], "remove")
+        web_gui.restore_setup(self.new, backup["id"], cards=True)
         self.assertFalse(self.data(self.new)["has_setup"])
         self.assertFalse(self.data(self.new)["has_cards"])
 
@@ -286,7 +289,7 @@ class CopySetupTests(unittest.TestCase):
             self.back_up(self.new)
         kept = self.backups(self.new)
         self.assertEqual([backup.reason for backup in kept], ["spicecfg"] * 5 + ["copy"])
-        self.assertIn(b"visit 7", b"".join(kept[0].files.values()))
+        self.assertIn(b"visit 7", b"".join(filter(None, kept[0].files.values())))
         self.assertEqual(len({backup.id for backup in kept}), 6)
         path = config.game_state_dir(self.new) / setups.BACKUPS / f"{copied}.zip"
         self.assertEqual(path.stat().st_mode & 0o77, 0)  # It can have cards.
@@ -318,9 +321,81 @@ class CopySetupTests(unittest.TestCase):
         first = self.back_up(self.new)
         self.save(self.new, wine_prefix=str(own))
         path.write_text("second")
-        self.assertIn("Only the launch settings", web_gui.restore_setup(self.new, first)[1])
+        self.assertIn("a Wine prefix you chose", web_gui.restore_setup(self.new, first)[1])
         self.assertTrue(self.load(self.new).fps)
         self.assertEqual(path.read_text(), "second")
+
+    def test_links_that_wine_adds_later_change_nothing(self):
+        drive = config.game_state_dir(self.new) / "prefix/drive_c"
+        settings = drive / "users/steamuser/AppData/Roaming/spicetools.xml"
+        settings.parent.mkdir(parents=True)
+        settings.write_text("first")
+        custom = drive / "cfg/my.xml"
+        custom.parent.mkdir()
+        custom.write_text("custom")
+        for args in ([], ["-cfgpath", "C:\\cfg\\my.xml"],
+                     ["-cfgpath", "C:\\users\\steamuser\\AppData\\Roaming\\spicetools.xml"]):
+            self.save(self.new, extra_spice_args=args)
+            self.back_up(self.new, "copy")
+        cli.share_user_folder(drive.parent, io.StringIO())
+        (drive.parent / "dosdevices").mkdir()
+        (drive.parent / "dosdevices/c:").symlink_to("../drive_c")
+        for backup in web_gui.list_backups(self.new):
+            self.assertLessEqual(set(backup["changes"]), {"launch settings"})
+            web_gui.restore_setup(self.new, backup["id"])
+            self.assertEqual((settings.read_text(), custom.read_text()), ("first", "custom"))
+
+    def test_undo_is_exact_with_other_places_and_prefixes(self):
+        drive = config.game_state_dir(self.new) / "prefix/drive_c"
+        custom = drive / "cfg/my.xml"
+        custom.parent.mkdir(parents=True)
+        custom.write_text("custom")
+        self.save(self.new, extra_spice_args=["-cfgpath", "C:\\cfg\\my.xml"])
+        first = self.back_up(self.new)
+        custom.unlink()
+        self.save(self.new)
+        settings = self.controls(self.new, "later")
+        undo = web_gui.restore_setup(self.new, first)[2]
+        self.assertTrue(custom.is_file())
+        web_gui.restore_setup(self.new, undo)
+        self.assertFalse(custom.exists())
+        self.assertIn("later", settings.read_text())
+        # A game that has its own prefix by now keeps it, and the files in the old one.
+        self.save(self.new, wine_prefix=str(self.root / "own"))
+        self.assertIn("Wine prefix", web_gui.restore_setup(self.new, first)[1])
+        self.assertEqual(self.load(self.new).wine_prefix, str(self.root / "own"))
+        self.assertIn("later", settings.read_text())
+        self.save(self.new, wine_prefix=str(self.root / "own"), guest=True)
+        self.back_up(self.new)
+        self.assertEqual(list(self.backups(self.new)[0].files), ["config.json"])
+
+    def test_restoring_never_costs_the_backup_or_other_copies(self):
+        for number in range(5):
+            self.controls(self.new, f"copy {number}")
+            self.back_up(self.new, "copy")
+        copies = [backup.id for backup in self.backups(self.new)]
+        self.controls(self.new, "now")
+        with mock.patch.object(config, "save_game_config", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                web_gui.restore_setup(self.new, copies[-1])
+        self.assertLessEqual(set(copies), {backup.id for backup in self.backups(self.new)})
+        undo = web_gui.restore_setup(self.new, copies[-1])[2]
+        kept = [backup.id for backup in self.backups(self.new)]
+        self.assertIn(copies[-1], kept)
+        for _ in range(3):
+            web_gui.restore_setup(self.new, undo)
+            web_gui.restore_setup(self.new, copies[-1])
+        self.assertIn("copy 0", (self.roaming(self.new) / "spicetools.xml").read_text())
+        self.assertEqual([backup.id for backup in self.backups(self.new)], kept)
+
+    def test_settings_outside_the_prefix_stay(self):
+        (self.new / "my.xml").write_text("first")
+        self.save(self.new, extra_spice_args=["-cfgpath", "my.xml"], fps=True)
+        first = self.back_up(self.new)
+        self.save(self.new, extra_spice_args=["-cfgpath", "my.xml"])
+        (self.new / "my.xml").write_text("second")
+        self.assertIn("stay as they are", web_gui.restore_setup(self.new, first)[1])
+        self.assertEqual((self.new / "my.xml").read_text(), "second")
 
     def test_backups_follow_a_moved_game(self):
         self.save(self.new, extra_spice_args=["-k", f"{self.new}/hook.dll"])
@@ -345,6 +420,12 @@ class CopySetupTests(unittest.TestCase):
             run([str(self.new)])
             self.assertIn("Before opening spicecfg. Changes launch settings", out.getvalue())
             self.assertEqual(run([str(self.new), "1"]), 0)
+            self.assertRegex(out.getvalue(), r"To undo this: spice2tux restore \S+ 1\n")
+            cards = self.roaming(self.new) / "spice2x/spicetools_card_manager.json"
+            cards.parent.mkdir(parents=True)
+            cards.write_text("cards")
+            run([str(self.new)])
+            self.assertIn("cards (only with --cards)", out.getvalue())
         self.assertTrue(self.load(self.new).fps)
         with self.assertRaisesRegex(ValueError, "number from the list"):
             run([str(self.new), "9"])

@@ -733,13 +733,17 @@ def restore(args: list[str]) -> int:
             print(f"No backups of {entry.name} yet. They're made before you open spicecfg or copy a setup.")
         for number, backup in enumerate(found, 1):
             when = time.strftime("%Y-%m-%d %H:%M", time.localtime(backup["time"]))
-            changes = f"Changes {', '.join(backup['changes'])}" if backup["changes"] else "Same as now"
+            parts = [*backup["changes"], *(["cards (only with --cards)"] if backup["cards"] else [])]
+            changes = f"Changes {', '.join(parts)}" if parts else "Same as now"
             print(f"{number:>2}  {when}  {backup['label']}. {changes}")
         return 0
     if not args[1].isascii() or not args[1].isdigit() or not 1 <= int(args[1]) <= len(found):
         raise ValueError(f"Choose a number from the list: spice2tux restore {shlex.quote(args[0])}")
-    updated, note, _ = web_gui.restore_setup(Path(entry.path), found[int(args[1]) - 1]["id"], cards="--cards" in which)
-    print(f"Restored {updated['name']}. The setup it had until now is number 1 in the list, if you want it back.")
+    updated, note, undo = web_gui.restore_setup(Path(entry.path), found[int(args[1]) - 1]["id"],
+                                                cards="--cards" in which)
+    number = [backup["id"] for backup in web_gui.list_backups(Path(entry.path))].index(undo) + 1
+    print(f"Restored {updated['name']}. To undo this: spice2tux restore {shlex.quote(args[0])} {number}"
+          + (" --cards" if "--cards" in which else ""))
     if note:
         print(note)
     return 0

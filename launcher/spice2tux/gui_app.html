@@ -244,8 +244,8 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
 #folders small.owned { color: var(--muted) }
 #folders p, #script-files p { text-align: center; margin: 32px 0; color: var(--muted) }
 #folder-status, #script-status { font-size: 13px; margin: 14px 0; min-height: 2.9em; overflow-wrap: anywhere }
-#folder-status:empty, #folder-error:empty, #script-status:empty, #script-error:empty, #share-error:empty, #copy-error:empty, #copy-replaces:empty { display: none }
-#folder-error, #script-error, #share-error, #copy-error, #message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 15px 0 }
+#folder-status:empty, #folder-error:empty, #script-status:empty, #script-error:empty, #share-error:empty, #copy-error:empty, #restore-error:empty, #copy-replaces:empty { display: none }
+#folder-error, #script-error, #share-error, #copy-error, #restore-error, #message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 15px 0 }
 #version-status { font-size: 13px; margin: 8px 0 14px }
 #version-list, #backup-list { display: grid; gap: 8px; margin-bottom: 18px }
 #version-list label, #backup-list label { display: flex; align-items: start; gap: 11px; padding: 13px 15px; cursor: pointer;
@@ -641,7 +641,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
   <h2 id="restore-title">Restore Setup</h2>
   <p>Go back to earlier launch settings, controls, lights, options and patches. Scores and game files stay as they are.</p>
   <div id="backup-list" role="radiogroup" aria-labelledby="restore-title"></div>
-  <label id="restore-cards-row" class="check"><input type="checkbox" id="restore-cards"> Replace my cards with the ones from then</label>
+  <label id="restore-cards-row" class="check"><input type="checkbox" id="restore-cards"> <span id="restore-cards-text"></span></label>
   <p class="muted">The setup you have now is backed up first, so you can undo this.</p>
   <p class="warning" id="restore-error" role="alert"></p>
   <div class="spread"><button class="quiet" id="restore-cancel">Cancel</button><button id="restore-confirm" class="primary">Restore Setup</button></div>
@@ -704,8 +704,16 @@ function toast(message, undo) {
     const button = document.createElement("button");
     button.textContent = "Undo";
     button.onclick = () => {
-      $("toast").hidden = true;
-      perform(button, undo);
+      clearTimeout(toastTimer);
+      // It's replaced once this works. Otherwise it stays, to try again.
+      perform(button, async () => {
+        const current = toastTimer;
+        try {
+          await undo();
+        } finally {
+          if (toastTimer === current) toastTimer = setTimeout(() => $("toast").hidden = true, 12000);
+        }
+      });
     };
     $("toast").append(button);
   }
@@ -1398,6 +1406,7 @@ function selectGame(game, {keepMarks = false} = {}) {
   clearTimeout(saveTimer);
   dirty = false;
   saveStatus("");
+  if (game !== selected && $("toast").children.length) $("toast").hidden = true;  // Undo is for the other game.
   selected = game;
   if (!keepMarks) {
     setMarked(game ? [game.path] : []);
@@ -2268,11 +2277,16 @@ async function openRestore() {
   let chosen;
   const choose = backup => {
     chosen = backup;
-    $("restore-confirm").disabled = !backup;
     $("restore-cards-row").hidden = !backup?.cards;
+    $("restore-cards-text").textContent = backup?.cards === "remove" ? "Remove my cards. There were none then"
+      : "Replace my cards with the ones from then";
     $("restore-cards").checked = Boolean(backup?.cards && !backup.changes.length);
+    $("restore-cards").onchange();
   };
-  const first = backups.find(useful);
+  $("restore-cards").onchange = () => {
+    $("restore-confirm").disabled = !chosen || !(chosen.changes.length || $("restore-cards").checked);
+  };
+  const first = backups.find(backup => backup.changes.length);
   $("backup-list").replaceChildren(...backups.map(backup => {
     const row = document.createElement("label");
     const input = document.createElement("input");
@@ -2296,7 +2310,7 @@ async function openRestore() {
   $("restore-confirm").onclick = () => chosen && perform($("restore-confirm"), async () => {
     $("restore-error").textContent = "";
     const backup = chosen;
-    const cards = backup.cards && $("restore-cards").checked;
+    const cards = Boolean(backup.cards) && $("restore-cards").checked;
     $("restore-cancel").disabled = true;  // It can't be stopped halfway.
     let result;
     try {
@@ -2306,13 +2320,18 @@ async function openRestore() {
     }
     $("restore-dialog").close();
     showReplacedSetup(game, result.game);
-    if (result.message) return notice("Setup restored", result.message);
-    toast("Setup restored.", async () => {
-      // Settings changed since then belong to the restored setup, so save them first. They stay in its backup.
-      if (selected === game && !await flushSettings()) return;
-      const undone = await api("games/restore-setup", {path: game.path, backup: result.undo, cards});
-      showReplacedSetup(game, undone.game);
-      toast("Your setup is back to how it was.");
+    const note = result.message ? " " + result.message : "";
+    toast("Setup restored." + note, async () => {
+      // Settings changed since then belong to the restored setup, so save them first.
+      if (!await flushSettings()) return;
+      $("settings").inert = true;
+      try {
+        const undone = await api("games/restore-setup", {path: game.path, backup: result.undo, cards});
+        showReplacedSetup(game, undone.game);
+        toast("Your setup is back to how it was.");
+      } finally {
+        $("settings").inert = false;
+      }
     });
   });
   $("restore-dialog").oncancel = event => { if ($("restore-cancel").disabled) event.preventDefault(); };

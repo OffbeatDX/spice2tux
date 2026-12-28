@@ -1735,14 +1735,14 @@ class ServerTests(IsolatedLibrary):
             let message, undo;
             toast = (...args) => [message, undo] = args;
             const now = Date.now() / 1000;
-            const backups = [{id: "3", time: now, label: "Before opening spicecfg", changes: [], cards: false},
-                             {id: "2", time: now, label: "Before copying from A", changes: ["patches"], cards: true},
-                             {id: "1", time: 0, label: "Before opening spicecfg", changes: ["launch settings"], cards: false}];
+            const backups = [{id: "3", time: now, label: "Before opening spicecfg", changes: [], cards: ""},
+                             {id: "2", time: now, label: "Before copying from A", changes: ["patches"], cards: "replace"},
+                             {id: "1", time: 0, label: "Before opening spicecfg", changes: [], cards: "remove"}];
             const sent = [];
             api = async (url, data) => {
                 if (url === "games/backups") return {backups};
                 sent.push([data.backup, data.cards]);
-                return {game: {...selected}, message: "", undo: "4"};
+                return {game: {...selected}, message: "Kept.", undo: "4"};
             };
             await openRestore();
             const inputs = rows.map(row => row.children[0]);
@@ -1753,13 +1753,19 @@ class ServerTests(IsolatedLibrary):
             $("restore-cards").checked = true;
             await $("restore-confirm").onclick();
             assert.ok(!dialog.open);
-            assert.equal(message, "Setup restored.");
+            assert.equal(message, "Setup restored. Kept.");
             await undo();
             assert.deepEqual(sent, [["2", true], ["4", true]]);
 
             await openRestore();
             rows[2].children[0].onchange();
-            assert.ok($("restore-cards-row").hidden);
+            assert.match($("restore-cards-text").textContent, /^Remove/);
+            assert.ok(!$("restore-confirm").disabled);
+            $("restore-cards").checked = false;  // Then there's nothing left to restore.
+            $("restore-cards").onchange();
+            assert.ok($("restore-confirm").disabled);
+            $("restore-cards").checked = true;
+            $("restore-cards").onchange();
             api = async () => { throw new Error("Busy"); };
             await $("restore-confirm").onclick();
             assert.ok(dialog.open);

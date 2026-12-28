@@ -551,8 +551,7 @@ def restore_setup(folder: Path, backup: str, *, cards: bool = False) -> tuple[di
     state_dir = config.game_state_dir(folder)
     _outside_games(config.data_root(), state_dir, state_dir / "prefix", game_dir=folder)
     change, undo = setups.restore(entry, backup, cards=cards)
-    note = ("Only the launch settings were restored, because this game keeps its spicecfg settings in a place you "
-            "chose yourself.") if change.skipped else ""
+    note = setups.left_alone(entry, change.saved)
     return _register(folder, refresh=True), note, undo
 
 
