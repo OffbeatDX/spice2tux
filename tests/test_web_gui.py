@@ -228,24 +228,23 @@ class ServerTests(IsolatedLibrary):
         self.assertNotIn(self.server.state.token, self.output.getvalue())
         self.open_ui.assert_not_called()
 
-    def test_setup_is_one_line_with_everything_else_in_details(self):
+    def test_the_page_has_one_place_for_each_thing(self):
         _, page = self.request("/")
-        card = page.split('id="setup"', 1)[1].split("</section>", 1)[0]
-        before, details = card.split('<div id="setup-details" hidden>', 1)
-        for control in ("health-title", "install-all", "details-toggle", "required"):
-            self.assertIn(f'id="{control}"', before)
-        for control in ("checklist", "check", "diagnostics", "report"):
-            self.assertIn(f'id="{control}"', details)
-        self.assertNotIn("data-action=", card)
+        checks = page.split('id="checks"', 1)[1].split("</section>", 1)[0]
+        for control in ("check-error", "checklist", "check", "report-toggle", "install-recommended", "report"):
+            self.assertIn(f'id="{control}"', checks)
+        settings = page.split('id="settings-panel"', 1)[1].split('id="logs-panel"', 1)[0]
+        for control in ("settings", "copy-setup", "restore-setup", "shortcuts"):
+            self.assertIn(f'id="{control}"', settings)
+        logs = page.split('id="logs-panel"', 1)[1].split("</main>", 1)[0]
+        for control in ("sessions", "log-status", "refresh", "copy", "open-logs", "log"):
+            self.assertIn(f'id="{control}"', logs)
+        self.assertCountEqual(re.findall(r'data-place="(\w+)"', page), ["menu", "desktop"])
 
     def test_guest_mode_does_not_claim_the_prop_server_wins(self):
         _, page = self.request("/")
         self.assertIn('name="guest"', page)
         self.assertNotIn("still takes priority", page)
-
-    def test_desktop_shortcut_is_opt_in(self):
-        _, page = self.request("/")
-        self.assertIn('<input type="checkbox" id="desktop-copy">', page)
 
     @unittest.skipUnless(NODE, "Node.js is needed to check the inline script")
     def test_inline_script_syntax(self):
@@ -266,26 +265,74 @@ class ServerTests(IsolatedLibrary):
             const clearTimeout = fn => timers.delete(fn);
             const setInterval = (fn, delay) => { events[delay] = fn; };
             const addEventListener = (name, fn) => { events[name] = fn; };
-            const window = {addEventListener};
+            const window = {addEventListener, scrollTo() {}};
             const fetch = () => new Promise(() => {});  // Keeps the window connection open.
             class ResizeObserver { observe() {} }
-            const name = {type: "text", name: "name", value: "Cabinet"};
-            const flags = {type: "text", name: "extra_spice_args", value: ""};
-            const audio = {type: "select-one", name: "audio", value: "auto"};
+            // Just enough of a page for the handlers. Buttons and dialogs behave like real ones.
+            class Element {
+                constructor(tag, props) {
+                    this.classes = new Set();
+                    Object.assign(this, {tag, hidden: false, disabled: false, className: "", dataset: {}, attributes: {}, options: [],
+                                         children: [], own: "", isConnected: true, addEventListener,
+                                         classList: {toggle: (name, on) => on ? this.classes.add(name) : this.classes.delete(name)}}, props);
+                }
+                get textContent() { return this.own + this.children.map(item => item.textContent ?? item).join(""); }
+                set textContent(text) { this.children = []; this.own = String(text); }
+                get firstElementChild() {
+                    if (!this.children.length) this.children.push(new Element("use"));
+                    return this.children[0];
+                }
+                get offsetParent() { return this.hidden || this.parent?.hidden ? null : {}; }
+                append(...items) { this.children.push(...items); }
+                replaceChildren(...items) { this.own = ""; this.children = items; if (this.tag === "select") this.options = items; }
+                setAttribute(key, value) { this.attributes[key] = value; }
+                getAttribute(key) { return this.attributes[key] ?? null; }
+                hasAttribute(key) { return key in this.attributes; }
+                removeAttribute(key) { delete this.attributes[key]; }
+                toggleAttribute(key, on) { if (on) this.attributes[key] = ""; else delete this.attributes[key]; }
+                closest() { return this.label ??= new Element("label"); }
+                contains(item) { return item === this || this.children.some(child => child.contains?.(item)); }
+                querySelector() { return null; }
+                scrollIntoView() {}
+                remove() {}
+                focus() { document.activeElement = this; }
+                select() {}
+                showModal() { this.open = true; }
+                close(value) { if (value !== undefined) this.returnValue = value; this.open = false; this.onclose?.(); }
+            }
+            class Option extends Element {
+                constructor(text, value) { super("option", {text, value}); }
+            }
+            const text = new Element("input", {type: "text", name: "note", value: "Cabinet"});
+            const flags = new Element("input", {type: "text", name: "extra_spice_args", value: ""});
+            const audio = new Element("select", {type: "select-one", name: "audio", value: "auto"});
+            const preset = new Element("select", {type: "select-one", name: "audio_preset", value: "",
+                                                  options: [new Option("Low latency (32 frames)", "low"), new Option("Balanced (64 frames)", "balanced")]});
             const aside = {};
             const document = {
-                addEventListener, visibilityState: "visible", querySelector: tag => tag === "aside" ? aside : null,
-                querySelectorAll: selector => selector === "#settings [name]" ? [name, flags, audio] : [],
-                getElementById: id => nodes[id] ??= {id, addEventListener, closest: () => ({}), classList: {toggle() {}}}
+                addEventListener, visibilityState: "visible", activeElement: null, body: new Element("body"),
+                querySelector: tag => tag === "aside" ? aside : null,
+                querySelectorAll: selector => selector === "#settings [name]" ? [text, flags, audio] : [],
+                createElement: tag => new Element(tag), createElementNS: (_, tag) => new Element(tag),
+                getElementById: id => nodes[id] ??= new Element(["copy-from", "offer-from"].includes(id) ? "select" : "div", {id})
             };
             nodes.flags = flags;
-            nodes.settings = {elements: {name}, addEventListener};
+            nodes.settings = new Element("form", {elements: {audio_preset: preset}});
         """
         setup = """
-            selected = {path: "/game #1", name: name.value, config: {}, model: "LDJ"};
+            selected = {path: "/game #1", name: "Cabinet", config: {}, model: "LDJ"};
             games = [selected];
             const realUpdateStatus = updateStatus;
             renderLibrary = showTitle = updateSettings = updateStatus = updateAdvancedBadge = () => {};
+            // Everything the open game shows right now, by id.
+            const visible = (...ids) => ids.filter(id => !$(id).hidden).join(" ");
+            const ready = {result: {status: "ready", items: [{id: "wine", label: "Wine", status: "ok"}]}};
+            const playable = () => {
+                updateStatus = realUpdateStatus;
+                Object.assign(selected, {has_spice_exe: true, has_spicecfg: true, has_prefix: true});
+                reports.set(selected.path, ready);
+                updateStatus();
+            };
         """
         result = sp.run([NODE, "--input-type=module"], input=harness + script + setup + body,
                         capture_output=True, text=True, timeout=5)
@@ -375,25 +422,47 @@ class ServerTests(IsolatedLibrary):
         """)
 
     @unittest.skipUnless(NODE, "Node.js is needed to exercise the library")
-    def test_new_automatic_name_is_not_saved_as_the_players_choice(self):
+    def test_renaming_a_game_in_its_title(self):
         self.run_gui_script("""
-            const field = $("settings").elements.name;
-            api = async () => ({name: "Newer version", config: {}});
-            assert.ok(await refreshGame(selected));
-            assert.equal(field.value, "Newer version");
-            assert.ok(!("name" in pendingConfig(selected)));
-            // A name that's still being typed stays.
-            field.value = "Mine";
-            api = async () => ({name: "Newest version", config: {}});
-            assert.ok(await refreshGame(selected));
-            assert.equal(pendingConfig(selected).name, "Mine");
+            const saved = [];
+            api = async (route, data) => { saved.push([route, data]); return {name: data.config.name || "Automatic"}; };
+            const rename = async (value, key) => {
+                startRename();
+                const field = document.activeElement;
+                assert.equal(field.value, selected.name);
+                assert.ok($("rename").hidden);
+                field.value = value;
+                if (key) field.onkeydown({key, preventDefault() {}});
+                else field.onblur();
+                field.onblur?.();  // The field also loses the focus when it's removed.
+                await tick();
+                assert.ok(!$("rename").hidden);
+            };
+            await rename("Mine", "Escape");
+            await rename(" Cabinet ", "Enter");  // Nothing changed.
+            assert.deepEqual(saved, []);
+            await rename("Mine", "Enter");
+            assert.equal(document.activeElement, $("rename"));
+            assert.equal(selected.name, "Mine");
+            await rename("");  // An empty name goes back to the automatic one.
+            assert.equal(selected.name, "Automatic");
+            assert.deepEqual(saved, ["Mine", ""].map(name => ["games/config", {path: selected.path, config: {name}}]));
+            assert.ok(!("name" in pendingConfig()));
+            api = async () => { throw new Error("Read-only"); };
+            await rename("Other", "Enter");
+            assert.equal(selected.name, "Automatic");
+            assert.equal($("message").textContent, "Read-only");
         """)
 
     @unittest.skipUnless(NODE, "Node.js is needed to exercise the library")
     def test_removing_several_games_keeps_the_ones_that_failed(self):
         self.run_gui_script("""
-            const confirm = () => true, notices = [];
-            nodes.library = {children: [], contains: () => false, addEventListener};
+            const notices = [];
+            const remove = async (list, answer) => {
+                const removing = removeGames(list);
+                $(answer).onclick();
+                await removing;
+            };
             toast = () => {};
             notice = (title, message) => notices.push(message);
             selectGame = game => { selected = game; };
@@ -401,12 +470,16 @@ class ServerTests(IsolatedLibrary):
             games = [..."abcd"].map(path => ({path, name: path.toUpperCase()}));
             selected = games[1];
             api = async (route, {path}) => { if (path === "c") throw new Error("Running."); };
-            await removeGames(games.slice(1, 3));
+            await remove(games.slice(1, 3), "remove-cancel");
+            assert.equal(games.length, 4);
+            await remove(games.slice(1, 3), "remove-confirm");
+            assert.equal($("remove-title").textContent, "Remove 2 games?");
+            assert.equal($("remove-names").textContent, "B\\nC");
             assert.equal(games.map(game => game.path).join(""), "acd");
             assert.equal(selected.path, "c");
             assert.deepEqual(notices, ["C\\nRunning."]);
             api = async () => {};
-            await removeGames([...games]);
+            await remove([...games], "remove-confirm");
             assert.equal(selected, undefined);
         """)
 
@@ -446,15 +519,15 @@ class ServerTests(IsolatedLibrary):
             api = async (route, data) => {
                 assert.equal(route, "games/config");
                 writes.push(data.config);
-                return {name: data.config.name ?? selected.name};
+                return {note: data.config.note};
             };
             const type = (target, value) => { target.value = value; form.oninput({target}); };
-            type(name, "A");
-            type(name, "Arcade");
+            type(text, "A");
+            type(text, "Arcade");
             assert.deepEqual([...timers.values()], [450]);
             assert.equal(writes.length, 0);
             await saveTimer();
-            assert.equal(writes[0].name, "Arcade");
+            assert.equal(writes[0].note, "Arcade");
             assert.equal($("save-status").textContent, "Saved");
 
             type(flags, '-k "unfinished');
@@ -494,20 +567,20 @@ class ServerTests(IsolatedLibrary):
             let finish;
             api = (route, data) => new Promise(resolve => {
                 writes.push(data.config);
-                finish = () => resolve({name: data.config.name});
+                finish = () => resolve({note: data.config.note});
             });
-            type(name, "First");
+            type(text, "First");
             events.keydown({key: "s", metaKey: true, preventDefault() {}});
             assert.equal($("save-status").textContent, "Saving…");
-            type(name, "Second");
+            type(text, "Second");
             const leaving = flushSettings({leaving: true});
             assert.equal(writes.length, 5);
             finish();
             await tick();
-            assert.equal(writes[5].name, "Second");
+            assert.equal(writes[5].note, "Second");
             finish();
             assert.ok(await leaving);
-            assert.equal(selected.name, "Second");
+            assert.equal(selected.note, "Second");
             assert.equal(writes.length, 6);
         """)
 
@@ -518,14 +591,14 @@ class ServerTests(IsolatedLibrary):
             api = async (...args) => { calls.push(args); };
             events.pagehide();
             assert.equal(calls.length, 0);
-            name.value = "Last edit";
-            $("settings").oninput({target: name});
+            text.value = "Last edit";
+            $("settings").oninput({target: text});
             events.pagehide();
             assert.equal(calls.length, 1);
             const [route, data, options] = calls[0];
             assert.equal(route, "games/config");
             assert.equal(data.path, selected.path);
-            assert.equal(data.config.name, "Last edit");
+            assert.equal(data.config.note, "Last edit");
             assert.equal(options.keepalive, true);
             assert.equal(timers.size, 0);
         """)
@@ -535,7 +608,10 @@ class ServerTests(IsolatedLibrary):
         self.run_gui_script("""
             const calls = [], progress = [];
             let fingerprint = "first", finish;
-            showHealth = () => progress.push(reports.get(selected.path).pending);
+            updateStatus = () => {
+                const pending = reports.get(selected.path)?.pending;
+                if (pending !== undefined && pending !== progress.at(-1)) progress.push(pending);
+            };
             api = async route => {
                 calls.push(route);
                 if (route.startsWith("games/fingerprint?")) return {fingerprint};
@@ -571,7 +647,7 @@ class ServerTests(IsolatedLibrary):
             assert.deepEqual(progress, [true, false]);
             finish({status: "blocking"});
             await checking;
-            assert.deepEqual(progress, [true, false, false]);
+            assert.deepEqual(progress, [true, false]);
             assert.equal(reports.get(selected.path).result.status, "blocking");
             const manual = checkSetup({refresh: true});
             await tick();
@@ -589,51 +665,43 @@ class ServerTests(IsolatedLibrary):
             api = async (route, data) => {
                 calls.push(route);
                 if (calls.length === 1) throw Error("Read-only file system");
-                if (route === "games/config") return {name: data.config.name};
+                if (route === "games/config") return {note: data.config.note};
             };
-            name.value = "My game";
-            $("settings").oninput({target: name});
+            text.value = "My game";
+            $("settings").oninput({target: text});
             await launch("cfg");
             assert.deepEqual(calls, ["games/config"]);
             assert.match($("save-status").textContent, /Not saved/);
-            assert.equal(name.value, "My game");
+            assert.equal(text.value, "My game");
             await launch("cfg");
             assert.deepEqual(calls, ["games/config", "games/config", "games/launch"]);
-            assert.equal(selected.name, "My game");
+            assert.equal(selected.note, "My game");
         """)
 
     def test_settings_sections_and_config_fields(self):
         _, page = self.request("/")
         settings = page.split('id="settings">', 1)[1].split("</form>", 1)[0]
-        common, rest = settings.split('<details id="advanced-settings">')
-        advanced, actions = rest.split("</details>")
+        common, advanced = settings.split('<details id="advanced-settings">')
         self.assertCountEqual(re.findall(r'name="(\w+)"', common), [
-            "name", "controller_mode", "audio_preset", "panel", "main_refresh", "sub_refresh",
+            "controller_mode", "audio_preset", "panel", "main_refresh", "sub_refresh",
         ])
         self.assertCountEqual(re.findall(r'name="(\w+)"', advanced), [
             "audio", "gpu_profile", "keep_refresh", "guest", "fps",
             "wine_effects", "wine_keysounds", "extra_spice_args", "pre_launch", "post_exit", "wine",
         ])
-        self.assertIn('<small id="save-status" role="status">', common)
-        self.assertIn("save automatically", actions)
+        self.assertIn('id="save-status"', page)
         for obsolete in ('id="save"', 'id="dirty"', "Save Settings", "Unsaved changes",
                          "Discard your unsaved settings?", "Settings saved."):
             self.assertNotIn(obsolete, page)
-        for label in re.findall(r"<label>(.*?)</label>", settings, re.S):
-            self.assertIn("<small>", label)
         # Options spicecfg already has don't get a second switch here.
         for control in ("scard", "iidxtdj"):
             self.assertNotIn(f'id="{control}"', page)
-        self.assertNotIn("TDJ", settings)
         for control in ("autoorientation", "audio-default"):
             self.assertIn(f'id="{control}"', common)
         orientation = common.split('id="autoorientation">', 1)[1].split("</select>", 1)[0]
         self.assertEqual(re.findall(r'value="(\d*)"', orientation), ["", "0", "1", "2", "3"])
-        for text in ("Advanced &amp; Troubleshooting", "Customized", "System default",
-                     "Audio Compatibility Fallbacks", "Extra spice2x flags"):
+        for text in ("Advanced", "Customized", "System default", "Extra spice2x flags"):
             self.assertIn(text, advanced)
-        for text in ("Main screen refresh rate", "Subscreen refresh rate"):
-            self.assertIn(text, common)
         self.assertNotIn("Quick add", page)
         self.assertNotIn("data-flag", page)
 
@@ -646,76 +714,88 @@ class ServerTests(IsolatedLibrary):
             self.assertNotIn(old, page)
 
     @unittest.skipUnless(NODE, "Node.js is needed to exercise the readiness steps")
-    def test_readiness_distinguishes_blockers_from_recommendations_and_configuration(self):
-        _, page = self.request("/")
-        script = page[page.index("function showReadiness("):page.index("function updateStatus(")] + """
-            const assert = require("node:assert/strict");
-            const selected = {path: "/game", has_spice_exe: false, has_spicecfg: false};
-            const report = {pending: true}, reports = new Map([[selected.path, report]]);
-            const fixProgress = "", steps = {}, strip = {}, red = {};
-            const $ = id => id === "readiness" ? strip
-                : {classList: {toggle: (name, on) => { assert.equal(name, "primary"); red[id] = on; }}};
-            function setStep(id, label, style) { steps[id] = style; steps[id + "-label"] = label; }
-            assert.ok(showReadiness());
-            assert.equal(steps["controls-step-label"], "Configure");
-            report.pending = false;
-            report.result = {status: "blocking", summary: "You need spice2x to play."};
-            assert.equal(showReadiness(), report.result.summary);
-            assert.equal(steps["setup-step"], "next");
-            assert.deepEqual(red, {cfg: false, play: false});
+    def test_play_is_the_red_button_unless_something_is_missing(self):
+        self.run_gui_script("""
+            updateStatus = realUpdateStatus;
+            for (const action of installActions) capabilities[fixes[action].cap] = true;
+            const buttons = () => visible("locate", "install-all", "play", "stop") + ($("play").disabled ? "" : " on");
+            const show = (status, items = []) => {
+                reports.set(selected.path, {result: {status, items}});
+                updateStatus();
+                return buttons();
+            };
+            updateStatus();
+            assert.equal(buttons(), "play");
+            assert.equal($("status-text").textContent, "Checking your setup…");
+            const missing = {id: "dxvk", label: "DXVK", status: "blocking", action: "install-dxvk", action_label: "Install"};
             selected.has_spice_exe = true;
-            assert.ok(showReadiness());  // Other missing requirements still block Play.
-            report.result = {status: "recommended"};
-            assert.equal(showReadiness(), "");
-            assert.equal(steps["setup-step"], "done");
-            assert.equal(steps["controls-step"], "next");
-            assert.deepEqual(red, {cfg: true, play: false});
-            assert.equal(steps["controls-step-label"], "Configure");
-            assert.equal(strip.hidden, false);
-            report.result = {status: "ready"};
-            assert.equal(showReadiness(), "");
-            assert.equal(strip.hidden, false);
-            selected.has_spicecfg = true;
-            assert.equal(showReadiness(), "");
-            assert.equal(strip.hidden, true);
-            assert.deepEqual(red, {cfg: false, play: true});
-            assert.equal(steps["controls-step-label"], "Configured");
-        """
-        result = sp.run([NODE, "-e", script], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
+            assert.equal(show("blocking", [missing]), "install-all");
+            assert.equal($("status-text").textContent, "1 thing to install first");
+            assert.equal($("install-label").textContent, "Install");
+            assert.equal(visible("checks", "check-tools", "hint", "details"), "checks");
+            assert.ok(!$("status-icon").hasAttribute("hidden"));
+            // The launcher can't do this one, so there's a way to check again.
+            assert.equal(show("blocking", [{id: "wine", label: "Wine", status: "blocking", command: "pacman"}]), "play");
+            assert.equal($("status-text").textContent, "1 thing to fix first");
+            assert.equal(visible("checks", "check-tools"), "checks check-tools");
+
+            // It isn't configured yet, but that doesn't keep anyone from playing.
+            assert.equal(show("ready", [{...missing, status: "ok"}]), "play on");
+            assert.equal(visible("hint", "details", "checks"), "hint details");
+            assert.equal($("details-label").textContent, "Details");
+            $("details").onclick();  // Change Version is still one click away.
+            assert.equal(visible("hint", "checks"), "hint checks");
+            $("details").onclick();
+            const sent = [];
+            api = async (...args) => { sent.push(args); return {hidden_hints: ["configure"]}; };
+            $("hint-dismiss").parent = $("hint");
+            $("hint-dismiss").focus();
+            await $("hint-dismiss").onclick();
+            assert.deepEqual(sent, [["games/hide-hint", {path: selected.path, hint: "configure"}]]);
+            assert.equal(visible("hint", "details"), "details");
+            assert.equal($("details-label").textContent, "Ready to play");
+            assert.equal(document.activeElement, $("details"));
+            assert.equal(show("recommended", [{...missing, status: "recommended"}]), "play on");
+            assert.equal($("details-count").textContent, "1 recommended");
+
+            running.add(selected.path);
+            updateStatus();
+            assert.equal(buttons(), "stop on");
+            assert.equal(visible("hint", "details", "checks"), "");
+            running.clear();
+            selected.has_spice_exe = false;  // Someone deleted it since the last check.
+            updateStatus();
+            assert.equal(buttons(), "play");
+        """)
 
     @unittest.skipUnless(NODE, "Node.js is needed to exercise the install button")
     def test_one_button_installs_everything_that_is_missing(self):
         self.run_gui_script("""
-            checklistRow = () => ({});
-            updateHealthButtons = () => {};
+            updateStatus = realUpdateStatus;
             perform = (button, task) => task();
             let installed;
             runFixes = actions => installed = actions;
-            for (const id of ["required", "checklist"]) $(id).replaceChildren = () => {};
+            selected.has_spice_exe = true;
             for (const action of installActions) capabilities[fixes[action].cap] = true;
-            const show = statuses => {
+            const show = (id, statuses) => {
                 const items = Object.entries(statuses).map(([id, status]) => ({
-                    id, label: id, status, shared: id !== "spice2x", ...(status === "ok" ? {} : {action: "install-" + id})
+                    id, label: id, status, action: "install-" + id, action_label: "Install"
                 }));
-                reports.set(selected.path, {result: {items, status: "", summary: ""}});
-                showHealth();
-                if ($("install-all").hidden) return null;
-                $("install-all").onclick();
-                return [$("install-all").textContent, $("summary").textContent, installed.join(" ")];
+                reports.set(selected.path, {result: {items, status: ""}});
+                updateStatus();
+                if ($(id).hidden) return null;
+                $(id).onclick();
+                return installed.join(" ");
             };
-            assert.deepEqual(show({spice2x: "blocking", dxvk: "blocking", directx: "blocking"}),
-                ["Install all", "Adds spice2x, dxvk and directx.", "install-spice2x install-dxvk install-directx"]);
-            assert.deepEqual(show({"nvidia-stubs": "blocking", dxvk: "blocking", directx: "ok"}),
-                ["Install all", "Adds nvidia-stubs and dxvk for all your games.", "install-nvidia-stubs install-dxvk"]);
-            const both = ["Adds dxvk and directx for all your games.", "install-dxvk install-directx"];
-            assert.deepEqual(show({dxvk: "blocking", directx: "blocking"}), ["Install all", ...both]);
-            assert.deepEqual(show({dxvk: "recommended", directx: "recommended"}), ["Install recommended", ...both]);
-            assert.deepEqual(show({dxvk: "recommended", directx: "ok"}),
-                ["Install recommended", "Adds dxvk for all your games.", "install-dxvk"]);
-            assert.equal(show({spice2x: "blocking", dxvk: "ok"}), null);  // It has its own button.
-            assert.equal(show({spice2x: "blocking", dxvk: "recommended"}), null);
-            assert.equal(show({dxvk: "ok", directx: "ok"}), null);
+            assert.equal(show("install-all", {directx: "blocking", dxvk: "blocking", spice2x: "blocking"}),
+                "install-spice2x install-dxvk install-directx");
+            assert.equal($("install-label").textContent, "Install All");
+            assert.equal($("status-text").textContent, "3 things to install first");
+            assert.equal(show("install-all", {spice2x: "ok", dxvk: "blocking", directx: "recommended"}), "install-dxvk");
+            assert.equal($("checklist").children.length, 1);  // Only what's needed is in the way.
+            assert.equal(show("install-all", {dxvk: "recommended", directx: "recommended"}), null);
+            assert.equal(show("install-recommended", {dxvk: "recommended", directx: "recommended"}), "install-dxvk install-directx");
+            assert.equal(show("install-recommended", {dxvk: "recommended", directx: "ok"}), null);  // It has its own button.
         """)
 
     @unittest.skipUnless(NODE, "Node.js is needed to exercise the JavaScript flag editor")
@@ -1581,28 +1661,20 @@ class ServerTests(IsolatedLibrary):
     @unittest.skipUnless(NODE, "Node.js is needed to check log selection")
     def test_missing_selected_log_reloads_latest(self):
         self.run_gui_script("""
-            class Option {
-                constructor(text, value) { Object.assign(this, {text, value}); }
-            }
             const old = "launcher.1.log";
-            nodes["log-choice"] = {
-                value: old, options: [new Option("Play", old)],
-                replaceChildren(...options) { this.options = options; }
-            };
+            logChoice = old;
             $("log").textContent = "previous";
-            $("copy").disabled = false;
             const logs = [{name: "launcher.log", ended: 1}];
             const requests = [];
             api = async url => {
                 requests.push(url);
                 assert.equal($("log").textContent, "previous");
-                assert.equal($("copy").disabled, false);
                 return {running: false, logs, log: requests.length === 1 ? "" : "latest"};
             };
             await readLog(selected.path);
             const url = "games/log?path=" + encodeURIComponent(selected.path);
             assert.deepEqual(requests, [url + "&log=" + old, url]);
-            assert.equal($("log-choice").value, "");
+            assert.equal(logChoice, "");
             assert.equal($("log").textContent, "latest");
             assert.equal($("copy").disabled, false);
         """)
@@ -1634,10 +1706,7 @@ class ServerTests(IsolatedLibrary):
     def test_diagnostics_are_shown_before_saving(self):
         self.run_gui_script("""
             const share = $("share");
-            share.showModal = () => share.open = true;
-            share.close = () => share.open = false;
-            updateStatus = () => {};
-            for (const id of ["diagnostics", "share-save"]) Object.assign($(id), {setAttribute() {}, removeAttribute() {}});
+            const lines = () => $("share-text").children.map(row => row.textContent.trim()).join("|");
             let logs = "Log", opened = false;
             const saved = [];
             api = async (url, data) => {
@@ -1649,7 +1718,7 @@ class ServerTests(IsolatedLibrary):
             };
             await $("diagnostics").onclick();
             assert.ok(share.open);
-            assert.equal($("share-text").textContent, "Setup\\n\\nLog");
+            assert.equal(lines(), "Setup||Log");
             await $("share-save").onclick();
             assert.equal($("share-error").textContent, "Out of date");
             await $("share-save").onclick();
@@ -1658,7 +1727,7 @@ class ServerTests(IsolatedLibrary):
 
             $("share-logs").checked = false;
             $("share-logs").onchange();
-            assert.equal($("share-text").textContent, "Setup");
+            assert.equal(lines(), "Setup");
             assert.equal($("share-error").textContent, "");
             opened = true;
             await $("share-save").onclick();
@@ -1674,69 +1743,80 @@ class ServerTests(IsolatedLibrary):
     @unittest.skipUnless(NODE, "Node.js is needed to check copying a setup")
     def test_a_new_game_offers_the_setup_of_another_version(self):
         self.run_gui_script("""
-            $("copy-from").replaceChildren = (...options) => {
-                Object.assign($("copy-from"), {options, selectedIndex: 0});
-            };
             const dialog = $("copy-dialog");
-            dialog.showModal = () => dialog.open = true;
-            dialog.close = () => dialog.open = false;
-            Object.assign($("copy-confirm"), {setAttribute() {}, removeAttribute() {}});
-            globalThis.Option = function (text, value) { Object.assign(this, {text, value}); };
-            let checked = 0;
-            toast = notice = showSettings = showHealth = () => {};
-            refreshHealth = () => checked++;
-            const game = {...selected, name: "New", series: "LDJ", date_code: "", has_setup: false};
+            const messages = [];
+            toast = (...args) => messages.push(args);
+            showSettings = () => {};
+            const settled = () => { reports.set(selected.path, ready); updateStatus(); };
+            refreshHealth = settled;
+            const game = Object.assign(selected, {name: "New", series: "LDJ", date_code: "", has_setup: false});
             const version = (path, extra) => ({...game, path, name: path, has_setup: true, ...extra});
-            selected = game;
             games = [game, version("/kfc", {series: "KFC"}), version("/empty", {has_setup: false}), version("/a", {date_code: "2015000000"})];
-            const shown = () => [!$("setup-offer").hidden, !$("copy-setup").hidden];
-            showSetupOffer(false, false);
-            assert.deepEqual(shown(), [true, false]);
-            assert.match($("setup-offer-text").textContent, /in \\/a\\?/);
-            showSetupOffer(true, false);  // It can't be replaced while the game runs.
-            assert.deepEqual(shown(), [false, true]);
+            playable();
+            const shown = () => visible("setup-offer", "copy-setup");
+            assert.equal(shown(), "setup-offer");
+            assert.equal($("setup-offer-title").textContent, "Import your setup from /a?");
+            assert.ok($("offer-from").hidden);
+            running.add(game.path);  // It can't be replaced while the game runs.
+            updateStatus();
+            assert.equal(shown(), "copy-setup");
             assert.ok($("copy-setup").disabled);
+            running.clear();
+            crashes.add(game.path);  // One message at a time.
+            updateStatus();
+            assert.equal(shown(), "copy-setup");
+            crashes.clear();
+            updateStatus();
 
-            games.push(version("/b", {date_code: "2016000000", has_cards: true}));
+            games.push(version("/b", {date_code: "2016000000"}));
             await openCopy();
             assert.deepEqual($("copy-from").options.map(option => option.value), ["/b", "/a"]);
-            assert.ok(!$("copy-cards-row").hidden);
-            $("copy-cards").checked = true;
+            assert.ok($("copy-account").checked);
+            $("copy-account").checked = false;
             $("copy-from").selectedIndex = 1;
-            $("copy-from").onchange();
-            assert.ok($("copy-cards-row").hidden);
             let sent;
             api = async (url, data) => { sent = [url, data]; throw new Error("Busy"); };
             await $("copy-confirm").onclick();
             assert.ok(dialog.open);
             assert.equal($("copy-error").textContent, "Busy");
-            assert.deepEqual(sent, ["games/copy-setup", {path: game.path, from: "/a", cards: false}]);
-            api = async () => ({game: {...game, has_setup: true}, message: ""});
+            assert.deepEqual(sent, ["games/copy-setup", {path: game.path, from: "/a", account: false}]);
+            api = async (url, data) => { sent = [url, data]; return {game: {has_setup: true}, message: "", undo: "5"}; };
             await $("copy-confirm").onclick();
             assert.ok(!dialog.open);
-            assert.equal(checked, 1);  // Play stays disabled until the new setup is checked.
-            showSetupOffer(false, false);
-            assert.deepEqual(shown(), [false, true]);
+            assert.equal(messages.at(-1)[0], "Setup imported from /a.");
+            assert.equal(shown(), "copy-setup");
+            api = async (url, data) => { sent = [url, data]; return {game: {has_setup: false}}; };
+            await messages.at(-1)[1]();
+            assert.deepEqual(sent, ["games/restore-setup", {path: game.path, backup: "5", cards: false}]);
+
+            // The offer brings the same things, and can be hidden for good.
+            assert.equal(shown(), "setup-offer");
+            assert.equal($("setup-offer-title").textContent, "Import your setup from another version?");
+            $("offer-from").value = "/b";
+            $("offer-account").checked = true;
+            api = async (url, data) => { sent = [url, data]; return {game: {}, message: "Kept your server.", undo: "6"}; };
+            await $("setup-offer-copy").onclick();
+            assert.deepEqual(sent, ["games/copy-setup", {path: game.path, from: "/b", account: true}]);
+            assert.equal($("message").textContent, "Kept your server.");
+            const before = messages.length;
+            $("notice").close();
+            assert.equal(messages.length, before + 1);  // Undo comes after the message.
+            api = async (url, data) => { sent = [url, data]; return {hidden_hints: ["import"]}; };
+            await $("offer-dismiss").onclick();
+            assert.deepEqual(sent, ["games/hide-hint", {path: game.path, hint: "import"}]);
+            assert.equal(shown(), "copy-setup");
         """)
 
     @unittest.skipUnless(NODE, "Node.js is needed to check restoring a setup")
     def test_restoring_a_setup_can_be_undone_from_the_message(self):
         self.run_gui_script("""
-            const made = () => ({children: [], append(...items) { this.children.push(...items); },
-                                 setAttribute() {}, removeAttribute() {}, classList: {toggle() {}}});
-            document.createElement = made;
-            let rows;
-            $("backup-list").replaceChildren = (...items) => rows = items;
             const dialog = $("restore-dialog");
-            dialog.showModal = () => dialog.open = true;
-            dialog.close = () => dialog.open = false;
-            Object.assign($("restore-confirm"), {setAttribute() {}, removeAttribute() {}});
-            showSettings = showHealth = refreshHealth = () => {};
+            showSettings = refreshHealth = () => {};
             let message, undo;
             toast = (...args) => [message, undo] = args;
             const now = Date.now() / 1000;
             const backups = [{id: "3", time: now, label: "Before opening spicecfg", changes: [], cards: ""},
-                             {id: "2", time: now, label: "Before copying from A", changes: ["patches"], cards: "replace"},
+                             {id: "2", time: now, label: "Before copying from A", reason: "copy", source: "A", changes: ["patches"], cards: "replace"},
                              {id: "1", time: 0, label: "Before opening spicecfg", changes: [], cards: "remove"}];
             const sent = [];
             api = async (url, data) => {
@@ -1745,7 +1825,9 @@ class ServerTests(IsolatedLibrary):
                 return {game: {...selected}, message: "Kept.", undo: "4"};
             };
             await openRestore();
+            let rows = $("backup-list").children;
             const inputs = rows.map(row => row.children[0]);
+            assert.equal(rows[1].children[1].children[1].textContent, "Before importing from A");
             assert.deepEqual(inputs.map(input => [input.disabled, input.checked]), [[true, false], [false, true], [false, false]]);
             assert.match(rows[1].children[1].children[0].textContent, /^Today, /);
             assert.ok(!$("restore-cards-row").hidden);
@@ -1758,8 +1840,9 @@ class ServerTests(IsolatedLibrary):
             assert.deepEqual(sent, [["2", true], ["4", true]]);
 
             await openRestore();
+            rows = $("backup-list").children;
             rows[2].children[0].onchange();
-            assert.match($("restore-cards-text").textContent, /^Remove/);
+            assert.match($("restore-cards-text").textContent, /^Also remove/);
             assert.ok(!$("restore-confirm").disabled);
             $("restore-cards").checked = false;  // Then there's nothing left to restore.
             $("restore-cards").onchange();
@@ -1956,28 +2039,27 @@ class ServerTests(IsolatedLibrary):
     @unittest.skipUnless(NODE, "Node.js is needed to check missing folders")
     def test_missing_folder_offers_to_locate_it(self):
         self.run_gui_script("""
-            for (const id of ["locate", "select", "details-toggle", "check", "diagnostics", "install-all", "stop", "remove"]) {
-                Object.assign($(id), {hasAttribute: () => false, setAttribute() {}, removeAttribute() {}});
-            }
-            for (const id of ["required", "folders"]) Object.assign($(id), {replaceChildren() {}});
-            $("picker").close = () => {};
             toast = () => {};
+            updateStatus = realUpdateStatus;
             const old = selected;
             const requests = [];
             const moved = {...old, path: "/new"};
             api = async (url, data) => {
                 requests.push([url, data]);
                 if (url.startsWith("games/fingerprint")) return {fingerprint: "a", folder_missing: true};
+                if (url.startsWith("games/log")) return {running: false, logs: [], log: ""};
                 if (url === "games/pick-folder") return {path: "/new"};
                 if (url === "games/locate") return {game: moved, message: ""};
                 throw new Error("Unexpected " + url);
             };
             await syncSetup();
-            assert.ok(!$("locate").hidden);
-            assert.ok($("settings").hidden);  // They can't be saved without the folder.
-            assert.match(showReadiness(), /Locate/);  // This keeps Play disabled.
-            assert.match($("health-title").textContent, /folder/);
-            assert.equal(requests.length, 1);  // There's nothing to check without the folder.
+            await tick();
+            assert.equal(visible("locate", "install-all", "play", "cfg", "stop"), "locate");
+            // Settings can't be saved without the folder, but the logs are still there.
+            assert.equal(visible("settings-tab", "settings-panel", "logs-tab", "logs-panel"), "logs-tab logs-panel");
+            assert.match($("log").textContent, /after you play/);
+            assert.match($("status-text").textContent, /folder/);
+            assert.deepEqual(requests.map(([url]) => url.split("?")[0]), ["games/fingerprint", "games/log"]);  // Nothing to check.
 
             // Unsaved changes can't be saved now, and mustn't block leaving.
             dirty = true;
@@ -1986,7 +2068,6 @@ class ServerTests(IsolatedLibrary):
 
             let shown;
             selectGame = game => shown = game;
-            $("library").children = [];
             await $("locate").onclick();
             assert.deepEqual(requests.at(-1), ["games/locate", {path: old.path, folder: "/new"}]);
             assert.equal(shown, moved);
@@ -2014,7 +2095,7 @@ class ServerTests(IsolatedLibrary):
             selected.config = {};
             reports.set("/other", {result: {status: "ready"}});
             let checkedAgain = false;
-            showHealth = () => checkedAgain = !selected.folder_missing;
+            updateStatus = () => checkedAgain = !selected.folder_missing;
             api = async () => ({...selected, folder_missing: false, config: {}});
             await refreshGame(selected);
             assert.ok(!reports.has("/other"));
@@ -2144,7 +2225,6 @@ class ServerTests(IsolatedLibrary):
                 audio_health.record(self.state, audio_health.Session(1.0, "PipeWire", "", 32, 32, 600, 9))
             shown = self.request("/api/state")["games"][0]
             self.assertEqual(shown["audio_advice"], {"kind": "try", "preset": "balanced", "sessions": 2})
-            self.assertEqual(shown["last_audio"], "PipeWire, 32 frames, 9 dropouts in 10 minutes")
             self.request("/api/actions/dismiss-audio-advice", {"path": str(self.root / "other")}, status=400)
             self.request("/api/actions/try-audio-advice", {"path": self.path})
             shown = self.request("/api/state")["games"][0]
@@ -2154,7 +2234,6 @@ class ServerTests(IsolatedLibrary):
             self.request("/api/actions/dismiss-audio-advice", {"path": self.path})
             shown = self.request("/api/state")["games"][0]
             self.assertIsNone(shown["audio_advice"])
-            self.assertTrue(shown["last_audio"])
             before = web_gui._fingerprint(self.game)
             audio_health.record(self.state, audio_health.Session(4e9, "PipeWire", "", 64, 64, 600, 9))
             self.assertNotEqual(web_gui._fingerprint(self.game), before)
@@ -2229,19 +2308,19 @@ class ServerTests(IsolatedLibrary):
             assert.equal(text("audio-default"), "Default (32 frames)");
             assert.equal(text("backend-default"), "Automatic (PipeWire ASIO)");
             assert.equal(text("refresh-default"), "Automatic (120 Hz)");
-            assert.equal(text("sub-refresh-default"), "Keep desktop rate (60 Hz)");
-            assert.equal(text("orientation-default"), "Keep desktop orientation (landscape)");
+            assert.equal(text("sub-refresh-default"), "Same as desktop (60 Hz)");
+            assert.equal(text("orientation-default"), "Same as desktop (landscape)");
             assert.deepEqual([c.panel.label.hidden, c.audio_preset.label.hidden], [false, false]);
-            assert.doesNotMatch(text("panel-hint"), /TDJ/);
+            assert.ok($("panel-hint").hidden);
             updateSettings({...game, auto_refresh: 60, refresh_by_mode: true, subscreen_by_mode: true});
             assert.equal(text("refresh-default"), "Automatic (120 Hz in TDJ, 60 Hz in LDJ)");
-            assert.match(text("panel-hint"), /in TDJ mode/);
+            assert.ok(!$("panel-hint").hidden);
             c.panel.value = "DP-3";
             updateSettings(game);
-            assert.equal(text("sub-refresh-default"), "Keep desktop rate (75 Hz)");
+            assert.equal(text("sub-refresh-default"), "Same as desktop (75 Hz)");
             const other = {config: {}, default_audio_buffer: "", auto_audio: "WASAPI", auto_refresh: null, has_subscreen: false};
             updateSettings(other);
-            assert.equal(text("refresh-default"), "Automatic (desktop rate, 144 Hz)");
+            assert.equal(text("refresh-default"), "Automatic (same as desktop, 144 Hz)");
             assert.deepEqual([c.panel.label.hidden, c.audio_preset.label.hidden], [false, true]);  // One is saved.
             c.panel.value = "";
             c.audio_preset.value = "safe";
@@ -2249,62 +2328,119 @@ class ServerTests(IsolatedLibrary):
             assert.deepEqual([c.panel.label.hidden, c.audio_preset.label.hidden], [true, false]);
             monitors = [];
             updateSettings(other);
-            assert.equal(text("refresh-default"), "Automatic (desktop rate)");
+            assert.equal(text("refresh-default"), "Automatic (same as desktop)");
         """, capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(NODE, "Node.js is needed to try a buffer")
     def test_audio_advice_buttons(self):
         self.run_gui_script("""
-            const calls = [], preset = {type: "select-one", name: "audio_preset", value: "",
-                                        options: [{value: "balanced", text: "Balanced (64 frames)"}]};
-            nodes.settings.elements.audio_preset = preset;
+            const calls = [];
             api = async (route, data) => { calls.push([route, data]); return {}; };
             flushSettings = async () => true;
             editSettings = field => calls.push(["edit", field.value]);
-            renderLibrary = () => {};
-            for (const id of ["audio-try", "audio-keep", "audio-dismiss", "play", "cfg", "stop", "remove"]) {
-                const set = new Set();
-                Object.assign($(id), {setAttribute: key => set.add(key), removeAttribute: key => set.delete(key),
-                                      hasAttribute: key => set.has(key)});
-            }
-            showAudioAdvice(false);
-            assert.equal($("audio-advice").hidden, true);
-            selected.audio_advice = {kind: "try", preset: "balanced", sessions: 2};
-            showAudioAdvice(true);
-            assert.equal($("audio-advice").hidden, true);
-            showAudioAdvice(false);
-            assert.equal($("audio-advice").hidden, false);
-            assert.match($("audio-advice-text").textContent, /in 2 recent sessions. Balanced/);
             refreshGame = async game => calls.push(["refresh", game.path]);
-            updateStatus = realUpdateStatus;
-            showReadiness = updateHealthButtons = () => "";
+            playable();
+            const advise = advice => { selected.audio_advice = advice; updateStatus(); };
+            assert.equal($("audio-advice").hidden, true);
+            selected.default_audio_buffer = "32";
+            advise({kind: "try", preset: "balanced", sessions: 2});
+            assert.equal($("audio-advice").hidden, false);
+            assert.match($("audio-advice-text").textContent, /in 2 recent sessions. A larger audio buffer, 64 frames instead of 32,/);
+            running.add(selected.path);
             updateStatus();
-            assert.equal($("audio-try").disabled, false);
+            assert.equal($("audio-advice").hidden, true);
+            running.clear();
+            updateStatus();
             $("audio-try").onclick();
             const buttons = ["audio-try", "audio-keep", "audio-dismiss", "play", "cfg", "remove"];
             assert.deepEqual(buttons.filter(id => !$(id).disabled), []);  // Play waits for the choice.
             await tick();
             assert.equal($("audio-try").disabled, false);
             assert.equal($("play").disabled, false);
-            updateStatus = () => {};
             assert.deepEqual(calls.splice(0), [["actions/try-audio-advice", {path: selected.path}], ["refresh", selected.path]]);
-            selected.audio_advice.kind = "next";
-            showAudioAdvice(false);
-            assert.match($("audio-advice-text").textContent, /next launch will use Balanced/);
+            advise({kind: "next", preset: "balanced"});
+            assert.match($("audio-advice-title").textContent, /next launch uses/);
             assert.deepEqual([$("audio-try").hidden, $("audio-keep").hidden, $("audio-dismiss").textContent], [true, true, "Cancel"]);
-            selected.audio_advice.kind = "keep";
-            showAudioAdvice(false);
-            assert.equal($("audio-try").hidden, true);
+            advise({kind: "keep", preset: "balanced"});
+            assert.equal(visible("audio-try", "audio-keep"), "audio-keep");
+            assert.equal($("audio-dismiss").textContent, "Go Back to 32");
             $("audio-keep").onclick();
             await tick();
             assert.deepEqual(calls.pop(), ["edit", "balanced"]);
             $("audio-dismiss").onclick();
             await tick();
             assert.deepEqual(calls, [["actions/dismiss-audio-advice", {path: selected.path}], ["refresh", selected.path]]);
-            selected.audio_advice = {kind: "keep", preset: "gone"};
-            showAudioAdvice(false);
+            advise({kind: "keep", preset: "gone"});
             assert.equal($("audio-advice").hidden, true);
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the page")
+    def test_a_crash_opens_its_log(self):
+        self.run_gui_script("""
+            playable();
+            capabilities.can_diagnostics = true;
+            let result = {running: true, logs: [{name: "launcher.log", mode: "play", ended: 5, live: true}], log: "I:a: b"};
+            api = async url => url.startsWith("games/log") ? result : {...selected};
+            const log = exit_code => result = {running: false, exit_code, log: "F:a: b",
+                logs: [{name: "launcher.log", mode: "play", ended: 5, ...(exit_code ? {failed: true, exit_code} : {})}]};
+            const begin = async () => { running.add(selected.path); updateStatus(); await readLog(selected.path); };
+            await begin();
+            assert.equal(visible("settings-panel", "logs-panel"), "settings-panel");
+            assert.equal($("log-status").textContent, "Updates while you play");
+            log(3);
+            await readLog(selected.path);
+            assert.equal(visible("crash", "settings-panel", "logs-panel", "diagnostics"), "crash logs-panel");
+            assert.equal($("crash-title").textContent, "Cabinet closed unexpectedly");
+            assert.equal($("log-status").textContent, "Exit code 3");
+            assert.match($("sessions").textContent, /Crashed/);
+            $("crash-dismiss").onclick();
+            assert.equal(visible("crash", "logs-panel", "diagnostics"), "logs-panel diagnostics");
+
+            // Closing it from here or from the game isn't a crash.
+            showTab("settings");
+            result = {...result, running: true};
+            await begin();
+            stopping.add(selected.path);
+            log(143);
+            await readLog(selected.path);
+            assert.equal(visible("crash", "settings-panel", "logs-panel"), "settings-panel");
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the page")
+    def test_log_colours_come_from_the_level_letter_only(self):
+        self.run_gui_script("""
+            const paint = line => {
+                paintLog($("log"), line);
+                const [row] = $("log").children;
+                assert.equal(row.textContent.replace(/\\s+/g, " ").trim().endsWith(line.replace(/^.*?(?=[IMWF]:)/, "").trim()), true);
+                return row.className;
+            };
+            assert.equal(paint("W:audio: late"), "W");
+            assert.equal(paint("[2026/01/01 00:00:00] F:audio: gone"), "F");
+            assert.equal(paint("10:00:01 I:game: fatal error, warning"), "");
+            assert.equal(paint("M:game: W:x"), "");
+            assert.equal(paint("Failed to load F:/games"), "none");
+            paintLog($("log"), "a\\n\\nb");
+            assert.equal($("log").children.length, 3);
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the page")
+    def test_tabs_work_with_the_arrow_keys(self):
+        self.run_gui_script("""
+            playable();
+            showLog = async () => {};
+            const press = async (id, key) => { $(id + "-tab").onkeydown({key, preventDefault() {}}); await tick(); };
+            const open = () => [visible("settings-panel", "logs-panel"), document.activeElement?.id,
+                                $("settings-tab").tabIndex, $("logs-tab").tabIndex, $("logs-tab").attributes["aria-selected"]];
+            await press("settings", "ArrowRight");
+            assert.deepEqual(open(), ["logs-panel", "logs-tab", -1, 0, "true"]);
+            await press("logs", "Home");
+            assert.deepEqual(open(), ["settings-panel", "settings-tab", 0, -1, "false"]);
+            selected.folder_missing = true;  // Then only its logs are left.
+            updateStatus();
+            await press("logs", "ArrowLeft");
+            assert.equal(open()[0], "logs-panel");
         """)
 
     def test_mode_problem_comes_only_from_the_current_launch(self):

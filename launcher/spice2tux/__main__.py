@@ -860,7 +860,7 @@ def inspect_setup(
         errors.append(f"Cannot find {wine}. Choose another with --wine NAME, or --wine auto. "
                       "See --list-wine." + hint("wine"))
         checks.add("wine", "Wine", "blocking",
-                   "The Wine version chosen for this game is missing. Choose another in Advanced & Troubleshooting.")
+                   "The Wine version chosen for this game is missing. Choose another in Advanced.")
     elif not wine_exe:
         errors.append(f"Cannot find {wine}. Install 64-bit Wine 10.1+ or pass --wine PATH." + hint("wine"))
         checks.add("wine", "Wine", "blocking", "Install 64-bit Wine 10.1 or later to run Windows games.", package="wine")
@@ -993,9 +993,9 @@ def inspect_setup(
             fastest = display.fastest_rate(main_name)
             if fastest and fastest < refresh_hz - 1:
                 detail = (f"Your monitor can’t reach the game’s {refresh_hz} Hz at this resolution. "
-                          "If you use a 60 Hz patch, set Main screen refresh rate to 60 Hz.")
+                          "If you use a 60 Hz patch, set the screen refresh rate to 60 Hz.")
                 notes.append(detail if gui else detail.replace(
-                    "set Main screen refresh rate to 60 Hz", "add --main-refresh 60"))
+                    "set the screen refresh rate to 60 Hz", "add --main-refresh 60"))
                 checks.add("refresh", "Monitor refresh rate", "recommended", detail)
 
     if info.model == "L44" and monitors and "cfg" not in info.options:

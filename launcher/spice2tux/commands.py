@@ -279,9 +279,9 @@ def _advice(item: dict, ref: str) -> str:
     """Setup details are written for the launcher window, so point to commands instead of its buttons."""
     detail = item["detail"]
     for old, new in (
-        ("Choose another in Advanced & Troubleshooting.",
+        ("Choose another in Advanced.",
          f"Run `spice2tux wine` to see what's installed, then `spice2tux settings {ref} wine=NAME`."),
-        ("set Main screen refresh rate to 60 Hz", f"run `spice2tux settings {ref} main-refresh=60`"),
+        ("set the screen refresh rate to 60 Hz", f"run `spice2tux settings {ref} main-refresh=60`"),
         (", then click Check Again", ""),
         ("Choose a portrait display orientation in the game’s settings.",
          "Turn on a portrait orientation in spicecfg, or add -autoorientation 0 or 1 to this game's flags."),

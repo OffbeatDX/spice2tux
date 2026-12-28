@@ -273,7 +273,6 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
         info = game.resolve_game(folder, prefix, saved.extra_spice_args)
     detected = game.detect_game_data(folder)
     date = game.date_code(folder, prefix, info.options)
-    recent = audio_health.sessions(state_dir)
     buffers = config.buffer_prefs(state_dir, info.profile, {})
     has_spicecfg = _has_spicecfg(folder, state_dir, prefix, entry.model, saved.extra_spice_args)
     return {
@@ -289,7 +288,6 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
         "detected_spice_exe": detected.spice_exe if detected else "",
         "default_audio_buffer": buffers["asio-buffer"].requested if "asio-buffer" in buffers else "",
         "auto_audio": audio.automatic_backend(info.profile, info.options, config.runtime_dir()),
-        "last_audio": recent[0].summary() if recent else "",
         "audio_advice": (audio_health.advice(state_dir, info.profile, saved)
                          if audio.use_bridge(saved.audio, info.options) else None),
         "auto_refresh": info.refresh_hz,

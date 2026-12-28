@@ -8,8 +8,8 @@
 <style>
 :root {
   color-scheme: dark;
-  --bg: #100c0d; --sidebar: #161113; --card: #1d1618; --field: #120e10;
-  --line: #3e2e33; --muted: #c3b0b6; --accent: #ff8178; --primary: #cf2526;
+  --bg: #0f0c0d; --sidebar: #151112; --card: #1a1516; --field: #110d0e;
+  --line: #33272b; --edge: #403237; --muted: #c3b0b6; --quiet: #b3a1a7; --accent: #ff8178; --primary: #cf2526;
   --green: #69db9e; --amber: #ffca7a; --red: #ff8e99;
   font: 14px/1.5 system-ui, sans-serif;
   color: #f7f2f3;
@@ -18,289 +18,360 @@
   scrollbar-width: thin;
 }
 * { box-sizing: border-box }
-body, h1, h2, p { margin: 0 }
+body, h1, h2, h3, p { margin: 0 }
 [hidden] { display: none !important }
 button, input, select { font: inherit; color: inherit; border-radius: 8px; min-width: 0 }
 button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;
-  background: #2b2024; border: 1px solid #443137; padding: 8px 14px; font-weight: 580;
-  transition: background .14s, border-color .14s;
+  min-height: 36px; padding: 6px 13px; font-size: 13.5px; font-weight: 580;
+  background: #282022; border: 1px solid var(--edge); transition: background .14s, border-color .14s;
 }
 button:enabled:hover { background: #39292e; border-color: #80565f }
 button:disabled { opacity: .58; cursor: default }
 button[aria-busy=true] { cursor: progress }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
-.primary { color: white; background: var(--primary); border-color: #f25c54 }
+.primary { color: white; background: var(--primary); border-color: #e8453f }
 .primary:enabled:hover { background: #df302e; border-color: #ff928b }
-.quiet { color: var(--muted); background: transparent; border-color: transparent }
+.quiet { color: var(--muted); background: none; border-color: transparent }
 .quiet:enabled:hover { color: white; background: #ffffff0b; border-color: transparent }
-.danger:enabled:hover, #stop { color: var(--red); background: #3b171d; border-color: #87323f }
+.danger:enabled:hover { color: var(--red); background: #3b171d; border-color: #87323f }
+.icon { width: 32px; min-height: 32px; padding: 0; color: var(--quiet); background: none; border-color: transparent; flex: none }
+.icon:enabled:hover { color: white; background: #ffffff0d; border-color: transparent }
 svg { display: block; width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
       stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+button svg { width: 17px; height: 17px }
+.icon svg { width: 16px; height: 16px }
+button .chevron, summary .chevron { width: 15px; height: 15px; transition: transform .14s }
+[aria-expanded=true] > .chevron, details[open] > summary > .chevron { transform: rotate(180deg) }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 .row, .spread { display: flex; align-items: center; flex-wrap: wrap; gap: 10px }
 .spread { justify-content: space-between }
 .muted, small { color: var(--muted) }
-.eyebrow { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase }
+.ok { color: var(--green) }
+.bad { color: var(--red) }
+.warning, .todo { color: var(--amber) }
+
 /* Leave room for the game's own settings, however wide the player made the sidebar. */
 body { --sidebar-size: clamp(212px, var(--sidebar-width, 250px), min(560px, 100vw - 500px)) }
 aside { position: fixed; inset: 0 auto 0 0; width: var(--sidebar-size); display: flex; flex-direction: column;
         padding: 26px 16px 16px; background: var(--sidebar); border-right: 1px solid var(--line) }
-.brand { display: flex; align-items: center; gap: 12px; padding: 0 8px 27px; line-height: 1.2 }
+.brand { display: flex; align-items: center; gap: 12px; padding: 0 8px 24px; line-height: 1.2 }
 .brand strong { display: block; font-size: 18px; letter-spacing: -.03em }
 .brand svg { width: 42px; height: 42px; stroke: none }
 .brand small { display: block; margin-top: 4px }
-#add { background: #2f171b; border-color: #662b32; color: #ffb5b0; padding: 10px }
-#add:hover { background: #411e24 }
-.library-label { margin: 28px 8px 10px }
+#add { min-height: 42px; font-size: 14px }
+#add svg { color: var(--accent) }
+.library-label { margin: 26px 9px 8px; color: var(--quiet); font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase }
 nav { overflow-y: auto; flex: 1; scrollbar-width: thin; user-select: none }
 #splitter { position: absolute; inset: 0 -5px 0 auto; width: 9px; cursor: col-resize; touch-action: none; z-index: 1 }
 #splitter::after { content: ""; position: absolute; inset: 0 3px; transition: background .14s }
 #splitter:hover::after, #splitter:active::after, #splitter:focus-visible::after { background: var(--accent) }
 #splitter:focus-visible { outline: none }
 #selection { padding: 10px 0 0 8px; font-size: 13px; flex-wrap: nowrap }
-#selection button { font-size: 13px; padding: 6px 11px }
 nav button:focus-visible, #folders button:focus-visible { outline-offset: -2px }
-nav button { width: 100%; text-align: left; background: none; border-color: transparent;
-             justify-content: start; padding: 11px 9px; gap: 10px; margin-bottom: 5px }
-nav button[aria-pressed=true] { background: #2e1b1f; border-color: #55303a }
-nav button[aria-current=true] { background: #371a1f; border-color: #703038 }
+nav button { width: 100%; min-height: 54px; text-align: left; justify-content: start; padding: 8px 9px; gap: 12px;
+             margin-bottom: 4px; border-radius: 10px; font-size: 14px; background: none; border-color: transparent }
+nav button[aria-pressed=true] { background: #2a1a1d; border-color: #55303a }
+nav button[aria-current=true] { background: #34191d; border-color: #6a2d35 }
 nav.dragging, nav.dragging button { cursor: grabbing }
 nav button.moving { opacity: .45 }
 nav button.drop-before { box-shadow: 0 -3px var(--accent) }
 nav button.drop-after { box-shadow: 0 3px var(--accent) }
 nav span { min-width: 0; flex: 1 }
-nav small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 /* The version comes last, so give long names a second line. */
 nav b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
-        overflow-wrap: anywhere; font-weight: 610; line-height: 1.3 }
-nav small { font-size: 12px; font-weight: 450; margin-top: 2px }
-nav svg, h2 svg { color: var(--accent) }
-nav svg { width: 23px; height: 23px }
-.tile { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px;
-        border: 1px solid #ffffff1c; background: #2b2024 }
-.tile svg { width: 21px; height: 21px }
-#quit { justify-content: start; margin-top: 12px }
-main { margin-left: var(--sidebar-size); padding: clamp(20px, 2.8vw, 40px) clamp(20px, 3.5vw, 48px) }
-#game { max-width: 1100px; margin: auto }
-h1 { font-size: clamp(26px, 3vw, 38px); line-height: 1.2; letter-spacing: -.035em; overflow-wrap: anywhere }
-h2 { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 640; letter-spacing: -.015em }
-h2 svg { width: 21px; height: 21px }
-#welcome { min-height: 78vh; display: grid; place-items: center; text-align: center;
-           background: radial-gradient(ellipse at center, #d9262620, transparent 65%) }
+        overflow-wrap: anywhere; font-weight: 560; line-height: 1.3 }
+nav [aria-current=true] b { font-weight: 640 }
+nav small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+            font-size: 12px; font-weight: 450; margin-top: 2px }
+nav small.ok { color: var(--green) }
+.tile { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 8px;
+        border: 1px solid #3b2e32; background: #241c1e }
+nav [aria-current=true] .tile { background: #4a1d22; border-color: #7f3139 }
+nav .tile svg { width: 21px; height: 21px; color: var(--accent) }
+#quit { justify-content: start; margin-top: 12px; color: var(--quiet) }
+
+/* The first game */
+main { margin-left: var(--sidebar-size); --gutter: clamp(20px, 3.5vw, 48px); padding: 34px var(--gutter) }
+h1 { font-size: clamp(26px, 3vw, 35px); line-height: 1.25; letter-spacing: -.035em; overflow-wrap: anywhere }
+h2 { font-size: 18px; font-weight: 640; letter-spacing: -.015em }
+#welcome { min-height: 78vh; display: grid; place-items: center; text-align: center }
 #welcome p { margin-top: 12px; font-size: 13px }
 #welcome svg.art { width: min(155px, 48%); height: auto; margin: 0 auto 10px; stroke: none }
-#welcome .primary { padding: 12px 23px }
-.steps { display: grid; list-style: none; padding: 0; gap: 16px; text-align: left;
+#welcome .primary { padding: 12px 23px; font-size: 14px }
+.steps { display: grid; list-style: none; padding: 0; margin: 28px auto; max-width: 465px; gap: 20px; text-align: left;
          color: var(--muted); counter-reset: step }
-.steps li { display: flex; align-items: center; gap: 12px; counter-increment: step }
-.steps li::before { content: counter(step); display: grid; place-items: center; flex: none;
-                    width: 28px; height: 28px; border-radius: 50%; font-weight: 650;
-                    border: 1px solid currentColor; background: var(--card) }
-.steps b { display: block; color: #f7f2f3; font-weight: 610 }
-#welcome .steps { margin: 28px auto; max-width: 465px; gap: 20px }
-#welcome li { align-items: start; gap: 15px; text-wrap: pretty }
-#welcome li::before { color: #ffb5b0; border-color: #86444a; background: #371a1f }
-#welcome b { margin-bottom: 3px; font-size: 15px }
-#readiness { display: flex; align-items: center; margin: 20px 0 0; gap: 10px; max-width: 550px;
-             font-size: 13px; font-weight: 550 }
-#readiness li { gap: 8px }
-#readiness li::before { width: 22px; height: 22px; font-size: 12px; border-color: #634a52 }
-#readiness li:not(:last-child) { flex: auto }
-#readiness li:not(:last-child)::after { content: ""; height: 1px; background: #543c43; flex: 1; margin-left: 3px }
-#readiness .done { color: var(--green) }
-#readiness .done::before { content: "✓"; border-color: #327154; background: #152e27 }
-#readiness .next { color: #ffb5b0 }
-#readiness .next::before { color: #ffb5b0; background: #371a1f; border-color: var(--accent) }
-.hero { margin-bottom: 22px }
-#title { margin: 0 0 6px; flex: 1 }
-.hero > .spread { align-items: start; flex-wrap: nowrap }
-#profile { color: var(--accent); margin-bottom: 5px }
-#remove { flex: none }
-#remove { font-size: 12px; padding: 6px 8px }
-#directory { overflow-wrap: anywhere; font-size: 13px }
-.folder-path { flex-wrap: nowrap; color: var(--muted) }
-.folder-path svg { width: 16px }
-.actions { margin-top: 20px }
-.actions button { min-height: 44px; padding-inline: 20px }
-#play, #stop { min-width: 130px; font-size: 16px }
-.actions .row:has(#launch-status:empty) { display: none }
-#launch-status { font-weight: 550; font-size: 13px; overflow-wrap: anywhere }
-#view-log { min-height: 0; font-size: 13px; padding: 5px 10px }
-.live { color: var(--green) }
-.live::before, nav button.running::after {
-  content: ""; display: inline-block; vertical-align: middle; width: 7px; height: 7px;
-  border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px #69db9e18; margin: 0 7px 2px 3px;
-}
-.warning { color: var(--amber) }
-#audio-advice, #setup-offer { margin-top: 12px }
-#audio-advice-text, #setup-offer-text { flex-basis: 100% }
-#mode-problem:not(:empty) { margin-top: 12px; max-width: 70ch }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 15px;
-        padding: 21px 23px; margin-top: 16px; box-shadow: 0 3px 8px #0002 }
-#setup { padding: 14px 18px }
-#health { font-size: 13px; overflow-wrap: anywhere }
-#health [role=status] { flex: 1 1 220px }
-#health strong { display: block; font-size: 14.5px; font-weight: 630 }
-#summary:not(:empty) { display: block; margin-top: 2px; color: var(--muted); text-wrap: pretty }
-#health button, #setup-tools button { font-size: 13px; padding: 6px 11px }
-#health.ready strong, #health.recommended strong { color: var(--green) }
-#health.blocking strong { color: var(--red) }
-#setup:has(.blocking) { border-color: #87323f }
-#details-toggle .chevron { width: 15px; margin-left: -2px }
-#details-toggle[aria-expanded=true] .chevron { transform: rotate(180deg) }
-#setup-details { border-top: 1px solid var(--line); margin-top: 14px }
-#setup-tools { margin-top: 10px }
-.checklist { list-style: none; padding: 0; margin: 0 }
-#required { margin-top: 10px }
-#required:empty { display: none }
-#required li { background: #2b2024; border-radius: 9px; padding: 13px 15px; margin-top: 8px }
-#checklist li + li { border-top: 1px solid var(--line) }
-.checklist li { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; padding: 13px 0 }
-.checklist li > div { flex: 1 1 250px; overflow-wrap: anywhere }
-.checklist strong { font-weight: 620 }
-.checklist p { font-size: 13px; margin-top: 2px; color: var(--muted); text-wrap: pretty }
-.checklist .row { gap: 8px }
-.checklist .indicator { font-size: 12px; font-weight: 600; color: var(--muted) }
-.checklist .indicator.blocking { color: var(--red) }
-.checklist .indicator.recommended { color: var(--amber) }
-.checklist .indicator.ok { color: var(--green) }
-summary { cursor: pointer; color: var(--accent); font-weight: 560; width: fit-content; border-radius: 3px }
-summary:hover { color: #ffb5b0 }
-#report-details { margin: 0 }
-#report-details[open] { flex-basis: 100% }
-#report-details summary { font-size: 13px }
+.steps li { display: flex; align-items: start; gap: 15px; counter-increment: step; text-wrap: pretty }
+.steps li::before { content: counter(step); display: grid; place-items: center; flex: none; width: 28px; height: 28px;
+                    border-radius: 50%; font-weight: 650; color: #ffb5b0; border: 1px solid #86444a; background: #371a1f }
+.steps b { display: block; margin-bottom: 3px; color: #f7f2f3; font-weight: 610; font-size: 15px }
+
+/* A game's name, buttons and messages */
+#game { max-width: 1040px; margin: auto }
+.titlebar { display: flex; align-items: center; gap: 6px; min-height: 46px }
+#title input { height: 46px; width: min(420px, 60vw); margin: 0 0 0 -11px; padding: 0 10px; font: inherit; letter-spacing: inherit }
+#remove { margin-left: auto; margin-right: -10px; padding-inline: 10px; font-size: 13px; color: var(--quiet); flex: none }
+#open-folder { display: flex; width: fit-content; max-width: 100%; min-height: 28px; margin: 2px 0 0 -8px; padding: 3px 8px;
+               font-size: 13px; font-weight: 420; text-align: left; overflow-wrap: anywhere }
+#open-folder svg { width: 16px; height: 16px }
+.actions { margin-top: 18px }
+.actions > button { min-height: 44px; padding-inline: 20px; font-size: 15px }
+.actions > .big { min-width: 136px; font-size: 16px }
+#stop { color: #ffc2c7; background: #3b171d; border-color: #87323f }
+.actions > .state { display: inline-flex; align-items: center; gap: 8px; margin-left: 4px; padding-inline: 10px;
+                    font-size: 14px; font-weight: 560; overflow-wrap: anywhere }
+.actions > button.state { background: none; border-color: transparent }
+.actions > button.state:enabled:hover { background: #ffffff0b }
+.state small { font-size: 13px; font-weight: 500; color: var(--amber) }
+.state small:empty { display: none }
+.state .chevron { color: var(--quiet) }
+.state .icon { margin: 0 -8px }
+#mode-problem:not(:empty) { margin-top: 14px; max-width: 70ch }
+
+.notice, #checks { margin-top: 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--card) }
+.notice { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 12px 20px; padding: 14px 16px 14px 18px }
+.notice > div:first-child { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere }
+.notice strong { font-size: 15px; font-weight: 620 }
+.notice p { color: var(--muted); font-size: 13px; margin-top: 2px; text-wrap: pretty }
+.notice .row { gap: 8px }
+.notice select { width: auto; max-width: 100% }
+#crash { background: #29151a; border-color: #7a2f3a }
+#setup-offer { align-items: end }
+#setup-offer strong { display: block; padding-right: 32px }
+#setup-offer .check { margin-top: 10px }
+#offer-dismiss { position: absolute; top: 8px; right: 8px }
+.check { display: flex; align-items: center; gap: 10px; cursor: pointer }
+.check input[type=checkbox] { margin: 0 }
+
+.checklist { list-style: none; margin: 0; padding: 4px 18px }
+.checklist li { display: flex; align-items: center; gap: 8px 13px; min-height: 50px; padding: 7px 0 }
+.checklist li + li { border-top: 1px solid var(--line) }
+.checklist li > div { flex: 1; min-width: 0; overflow-wrap: anywhere }
+.checklist b { font-weight: 580; margin-right: 10px }
+.checklist small { font-size: 13px; text-wrap: pretty }
+#checks button { font-size: 13px; min-height: 32px }
+#checks footer { padding: 8px 12px; border-top: 1px solid var(--line) }
+#check-error { padding: 14px 18px; overflow-wrap: anywhere }
+#check-error:empty { display: none }
+.spin { animation: spin 1.1s linear infinite }
+@keyframes spin { to { transform: rotate(360deg) } }
 pre { font: 12px/1.65 ui-monospace, monospace; background: var(--field); white-space: pre-wrap;
-      overflow-wrap: anywhere; padding: 14px; border-radius: 8px; max-height: 320px; overflow: auto; margin-bottom: 0 }
-#report { max-height: 55vh }
-.checklist button, #logs button { font-size: 13px; padding: 6px 11px }
-.grid, .checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 24px; margin-top: 20px }
+      overflow-wrap: anywhere; padding: 14px; border-radius: 8px; max-height: 320px; overflow: auto; margin: 0 }
+#report { max-height: 55vh; margin: 0 12px 12px }
+
+/* Tabs */
+.tabs { display: flex; align-items: center; gap: 4px; margin-top: 24px; border-bottom: 1px solid var(--line) }
+.tabs [role=tablist] { display: flex; gap: 4px }
+.tabs [role=tab] { height: 46px; margin-bottom: -1px; padding: 2px 14px 0; font-size: 14.5px; color: var(--muted); background: none;
+                   border: 0; border-bottom: 2px solid transparent; border-radius: 8px 8px 0 0 }
+.tabs [role=tab]:hover { color: white; background: #ffffff08 }
+.tabs [aria-selected=true] { color: white; border-bottom-color: var(--accent) }
+.tabs [aria-selected=true] svg { color: var(--accent) }
+.tabs :focus-visible { outline-offset: -3px }
+#diagnostics { margin-left: auto; margin-right: -10px; padding-inline: 10px }
+[role=tabpanel] { padding-top: 16px }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; --pad: 22px; padding: 20px var(--pad) }
+
+/* Settings */
+.grid, .checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 24px }
 label { display: block; color: #f0e2e7; font-size: 13px; font-weight: 570 }
-#settings label small { display: block; font-size: 12.5px; line-height: 1.45; font-weight: 400; margin-top: 5px; text-wrap: pretty }
+#settings .grid > label > span:first-child { display: flex; justify-content: space-between; gap: 8px }
+#settings label small { display: block; margin-top: 5px; font-size: 12.5px; line-height: 1.45; font-weight: 400; color: var(--quiet); text-wrap: pretty }
+#settings label small.warning { color: var(--amber) }
 #settings .checks small { margin-top: 2px }
+#save-status:not(.sr) { margin-bottom: 14px; font-size: 13px; overflow-wrap: anywhere }
+.saved { color: var(--green); font-weight: 500; font-size: 12.5px }
+.checks .saved { margin-left: auto }
 input:not([type=checkbox], [type=radio]), select {
-  display: block; width: 100%; height: 40px; margin-top: 7px; background: var(--field);
-  color: #f7f0f2; padding: 0 10px; font-size: 14px; font-weight: 430; border: 1px solid #443137;
+  display: block; width: 100%; height: 40px; margin-top: 7px; background-color: var(--field);
+  color: #f7f0f2; padding: 0 10px; font-size: 14px; font-weight: 430; border: 1px solid var(--edge);
 }
 input::placeholder { color: #a59098 }
 select, input[type=checkbox], input[type=radio] { cursor: pointer }
 select:hover, input:not([type=checkbox], [type=radio]):hover { border-color: #80565f }
 select {
-  appearance: none; padding-right: 28px;
-  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-                    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-  background-position: right 16px center, right 11px center;
-  background-size: 5px 5px; background-repeat: no-repeat;
+  appearance: none; padding-right: 34px; background-repeat: no-repeat; background-size: 6px 6px;
+  background-image: linear-gradient(45deg, transparent 42%, var(--muted) 42% 60%, transparent 60%),
+                    linear-gradient(-45deg, transparent 42%, var(--muted) 42% 60%, transparent 60%);
+  background-position: right 17px center, right 12px center;
 }
-.checks label, #shortcuts label { display: flex; align-items: start; gap: 10px; cursor: pointer }
-#shortcuts label { align-items: center; font-weight: 440 }
+.checks label { display: flex; align-items: start; gap: 10px; cursor: pointer }
 input[type=checkbox], input[type=radio] { margin: 2px 0 0; width: 16px; height: 16px; accent-color: var(--primary); flex: none }
-#shortcuts input[type=checkbox] { margin: 0 }
-#advanced-settings { margin: 20px 0; padding: 16px 0; border-block: 1px solid var(--line) }
-#customized { margin-left: 6px; padding: 2px 7px; border-radius: 6px; font-size: 11px; background: #39292e; color: #e6d7dc }
-#audio-fallbacks { margin: 22px 0 0; padding: 0; border: 0; min-width: 0 }
-#audio-fallbacks legend { padding: 0; font-weight: 560 }
-#audio-fallbacks .checks { margin-top: 12px }
-#advanced-settings > label { margin-top: 20px }
-#own-prefix { margin-top: 20px; font-size: 12.5px; overflow-wrap: anywhere }
+#advanced-settings { margin: 20px calc(-1 * var(--pad)) -20px; border-top: 1px solid var(--line) }
+#advanced-settings > summary { display: flex; align-items: center; gap: 8px; padding: 13px var(--pad); cursor: pointer;
+                               font-weight: 560; list-style: none; border-radius: 0 0 11px 11px }
+#advanced-settings > summary::-webkit-details-marker { display: none }
+#advanced-settings > summary:hover { background: #ffffff06 }
+#advanced-settings > summary:focus-visible { outline-offset: -3px }
+#advanced-settings > summary .chevron { color: var(--quiet) }
+#advanced-settings > div { display: grid; gap: 20px; padding: 8px var(--pad) 22px }
+#customized { padding: 2px 7px; border-radius: 6px; font-size: 11px; background: #39292e; color: #e6d7dc }
+#own-prefix { font-size: 12.5px; overflow-wrap: anywhere }
 #flags, .script-field input { font-family: ui-monospace, monospace; font-size: 13px }
 .script-field { flex-wrap: nowrap; gap: 8px; margin-top: 7px }
-.script-field input { flex: 1; margin-top: 0 }
-.script-field button { flex: none; height: 40px; padding-inline: 14px }
-#logs summary { display: flex; align-items: center; gap: 10px; width: 100%; color: inherit }
-#logs summary::-webkit-details-marker { display: none }
-.chevron { margin-left: auto }
-#logs[open] .chevron { transform: rotate(180deg) }
-#logs .row, #shortcuts .grid { margin-top: 15px }
-#shortcuts label, #shortcuts p { margin-top: 10px; color: var(--muted); font-size: 13px }
-#log-choice { width: auto; max-width: 100%; margin-top: 0; font-size: 13px }
-#exit { margin-left: auto }
-dialog { background: var(--card); border: 1px solid #4d353c; border-radius: 16px; padding: 23px;
+.script-field input:not([type=checkbox]) { flex: 1; margin-top: 0 }
+.script-field button { flex: none; height: 40px }
+.lines { margin-top: 14px; padding-block: 4px }
+.lines:not(:has(.line:not([hidden]))) { display: none }
+.line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; padding: 13px 0 }
+.line:not([hidden]) + .line { border-top: 1px solid var(--line) }
+.line > div:first-child { flex: 1 1 190px }
+.line b { font-weight: 590 }
+.line small { margin-left: 10px; font-size: 13px; color: var(--quiet) }
+.line .row { gap: 8px }
+
+/* Logs fill what's left of the window. */
+#game:has(#logs-panel:not([hidden])) { display: flex; flex-direction: column; height: calc(100vh - 68px) }
+#logs-panel { flex: 1 0 380px; min-height: 0; display: flex }
+#logs-panel .card { flex: 1; min-width: 0; display: grid; grid-template: minmax(0, 1fr) / 208px minmax(0, 1fr); padding: 0; overflow: hidden }
+#logs-panel .card:has(#sessions[hidden]) { grid-template-columns: minmax(0, 1fr) }
+#sessions { padding: 4px 8px 10px; border-right: 1px solid var(--line); overflow: auto }
+#sessions h3 { margin: 12px 9px 4px; font-size: 12px; font-weight: 560; color: var(--quiet) }
+#sessions button { display: flex; width: 100%; justify-content: start; gap: 10px; margin-bottom: 1px; padding: 5px 9px;
+                   font-weight: 500; font-variant-numeric: tabular-nums; background: none; border-color: transparent }
+#sessions svg { width: 15px; height: 15px; color: var(--quiet) }
+#sessions em { margin-left: auto; font-style: normal; font-size: 12.5px; font-weight: 450; color: var(--quiet) }
+#sessions em.bad { color: var(--red) }
+#sessions em.ok { color: var(--green) }
+#sessions button:hover { background: #ffffff0a }
+#sessions [aria-selected=true] { background: #30272a; border-color: #514046 }
+#sessions button:focus-visible { outline-offset: -2px }
+.view { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--field) }
+.view header { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 7px 8px 7px 16px;
+               border-bottom: 1px solid var(--line); background: var(--card) }
+#log-status { flex: 1 1 100px; font-size: 13px }
+.view header button { font-size: 13px; min-height: 32px; padding-inline: 10px }
+.view pre { flex: 1; min-height: 0; max-height: none; border-radius: 0; padding: 10px 0 14px }
+.view pre:focus-visible { outline-offset: -2px }
+pre.log { color: #ddd0d4; line-height: 1.6; scrollbar-gutter: stable }
+.log > span { display: block; padding: 1px 16px 1px calc(16px + 10ch); text-indent: -10ch; border-left: 2px solid transparent }
+.log i { font-style: normal; color: #9c8a90 }
+.log b { font-weight: 700; color: #83b39c }
+.log .none { color: #b3a1a7; padding-left: calc(16px + 2ch); text-indent: -2ch }
+.log .W { color: #ffd694; background: #ffca7a0d; border-left-color: #b98b45 }
+.log .W b { color: var(--amber) }
+.log .F { color: #ffb3ba; background: #ff5c6c1c; border-left-color: var(--red) }
+.log .F b { color: var(--red) }
+.log .W i, .log .F i { color: #a99299 }
+
+/* Dialogs */
+dialog { background: var(--card); border: 1px solid #46353a; border-radius: 14px; padding: 24px;
          color: inherit; width: min(600px, 95vw); box-shadow: 0 20px 70px #000a }
-#admin { max-height: 92vh; overflow: auto }
-#admin p { margin: 10px 0 }
-#admin li { margin-bottom: 10px }
-#admin .spread { margin-top: 16px }
-#admin pre { margin: 5px 0; overflow-wrap: anywhere }
-#share { width: min(760px, 95vw) }
-#copy-dialog > :not(h2), #restore-dialog > :not(h2) { margin: 14px 0 0 }
-#copy-dialog > .spread, #restore-dialog > .spread { margin-top: 20px }
-#share p { margin: 10px 0 }
-#share pre { max-height: 55vh; margin: 0 0 16px }
-#share .spread > .row { margin-left: auto }
-#share label, #copy-dialog .check, #restore-dialog .check { display: flex; align-items: center; gap: 10px; cursor: pointer }
 dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
-#browse, #script-browse { margin: 15px auto 10px; flex-wrap: nowrap; gap: 6px }
-#browse input, #script-browse input { flex: 1; margin: 0 }
+dialog p { margin-top: 8px; color: var(--muted); text-wrap: pretty; overflow-wrap: anywhere }
+dialog p.warning { color: var(--amber); white-space: pre-wrap }
+dialog p b { color: #f7f2f3; font-weight: 600 }
+dialog p:empty { display: none }
+.foot { display: flex; align-items: center; justify-content: end; flex-wrap: wrap; gap: 8px; margin-top: 22px }
+.foot > :first-child:not(:last-child) { margin-right: auto }
+.foot.end > :first-child:not(:last-child) { margin-right: 0 }
+#share { width: min(780px, 95vw) }
+#share pre { height: 46vh; margin-top: 16px; padding: 12px 0; max-height: none }
+#restore-dialog, #copy-dialog, #remove-dialog { width: min(480px, 95vw) }
+#copy-dialog label, #restore-dialog > .check { margin-top: 18px }
+#remove-names { white-space: pre-line }
+#admin { max-height: 92vh; overflow: auto }
+#admin li { margin-bottom: 10px }
+#admin pre { margin: 5px 0 }
+#message { white-space: pre-wrap }
+#browse, #script-browse { margin: 15px auto 10px }
+.path-row { flex-wrap: nowrap; gap: 6px }
+.path-row input:not([type=checkbox]) { flex: 1; margin: 0 }
 #folders, #script-files { padding: 6px; background: var(--field); border-radius: 8px; overflow: auto; height: min(40vh, 330px) }
 #folders .row, #script-files .row { flex-wrap: nowrap; gap: 6px; padding: 2px 4px }
 #folders .row + .row, #script-files .row + .row { border-top: 1px solid #ffffff0b }
-#folders .browse-folder, #script-files .browse-folder { flex: 1; display: grid; grid-template-columns: auto 1fr auto; text-align: left;
-                  overflow-wrap: anywhere; background: none; border: none; font-weight: 450; padding: 10px 8px }
+.browse-folder { flex: 1; display: grid; grid-template-columns: auto 1fr auto; text-align: left; overflow-wrap: anywhere;
+                 background: none; border: none; font-size: 14px; font-weight: 450; padding: 10px 8px }
 #folders input { margin: 0 6px 0 8px }
-#folders button:hover, #script-files button:hover { background: #332227 }
-#folders svg, #script-files svg { color: var(--accent) }
-#folders small, #script-files small { font-size: 12px; text-align: right }
-#folders small:not(.warning), #script-files small:not(.warning) { color: var(--green) }
-#folders small.owned { color: var(--muted) }
-#folders p, #script-files p { text-align: center; margin: 32px 0; color: var(--muted) }
-#folder-status, #script-status { font-size: 13px; margin: 14px 0; min-height: 2.9em; overflow-wrap: anywhere }
-#folder-status:empty, #folder-error:empty, #script-status:empty, #script-error:empty, #share-error:empty, #copy-error:empty, #restore-error:empty, #copy-replaces:empty { display: none }
-#folder-error, #script-error, #share-error, #copy-error, #restore-error, #message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 15px 0 }
-#version-status { font-size: 13px; margin: 8px 0 14px }
-#version-list, #backup-list { display: grid; gap: 8px; margin-bottom: 18px }
-#version-list label, #backup-list label { display: flex; align-items: start; gap: 11px; padding: 13px 15px; cursor: pointer;
-                      background: #2b2024; border: 1px solid #443137; border-radius: 9px }
-#version-list label:has(:checked), #backup-list label:has(:checked) { background: #371a1f; border-color: #86444a }
-#version-list b, #backup-list b { font-size: 14px; font-weight: 620 }
-#version-list small, #backup-list small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 400; text-wrap: pretty }
+.browse-folder:enabled:hover { background: #332227 }
+.browse-folder svg { color: var(--accent) }
+.browse-folder small { font-size: 12px; text-align: right }
+.browse-folder small:not(.warning, .owned) { color: var(--green) }
+#folders p, #script-files p { text-align: center; margin: 32px 0 }
+#folder-status, #script-status { font-size: 13px; min-height: 2.9em }
+#folder-status.ok, #script-status.ok { color: var(--green) }
+#folder-status.warning { color: var(--amber) }
+#version-list, #backup-list { display: grid; gap: 8px; margin-top: 16px }
+#version-list label, #backup-list label { display: flex; align-items: start; gap: 12px; padding: 12px 14px; cursor: pointer;
+                      background: #231b1d; border: 1px solid var(--edge); border-radius: 10px }
+#version-list label:has(:checked), #backup-list label:has(:checked) { background: #34191d; border-color: #7f3139 }
+#version-list b, #backup-list b { font-size: 14px; font-weight: 600 }
+#version-list small, #backup-list small { display: block; margin-top: 1px; font-size: 13px; font-weight: 420; text-wrap: pretty }
 #backup-list { max-height: 45vh; overflow: auto }
 #backup-list label:has(:disabled) { opacity: .6; cursor: default }
-#toast button { pointer-events: auto; margin-left: 14px }
-#dismiss { display: flex; margin-left: auto }
-#toast { pointer-events: none; position: fixed; bottom: 24px; right: 24px; max-width: min(420px, 88vw); overflow-wrap: anywhere;
-         background: #352126; border: 1px solid #6b3b44; border-radius: 10px; padding: 14px 18px; box-shadow: 0 6px 28px #0007 }
+#toast { pointer-events: none; position: fixed; bottom: 24px; right: 24px; z-index: 5; max-width: min(420px, 88vw); min-height: 48px;
+         display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 16px; overflow-wrap: anywhere;
+         background: #2a2023; border: 1px solid #55414a; border-radius: 10px; box-shadow: 0 6px 28px #0007 }
+#toast button { pointer-events: auto; min-height: 32px; color: #ffb5b0; flex: none }
 #closed { text-align: center; margin: 35vh auto }
+
 @media (max-width: 960px) {
   body { --sidebar-size: clamp(212px, var(--sidebar-width, 212px), 100vw - 500px) }
   aside { padding-inline: 10px }
-  main { padding: 20px }
+  main { --gutter: 20px; padding-block: 24px }
+  #game:has(#logs-panel:not([hidden])) { height: calc(100vh - 48px) }
   .brand { gap: 8px }
   .brand strong { font-size: 16px }
-  .card { padding: 16px }
+  .card { --pad: 18px; padding-block: 18px }
+  .lines { padding-block: 4px }
+  #advanced-settings { margin-block: 18px -18px }
   .grid, .checks { column-gap: 16px }
-  .actions button { padding-inline: 12px }
-  nav button { gap: 8px; padding-inline: 7px }
-  nav svg { width: 19px }
+  #sessions button { gap: 8px }
+  #logs-panel .card { grid-template-columns: 188px minmax(0, 1fr) }
 }
 @media (max-width: 770px) {
-  aside { position: static; width: 100%; padding: 16px; display: grid; grid-template-columns: 1fr auto auto; gap: 8px }
+  aside { position: static; width: 100%; padding: 14px 16px; display: grid; grid-template-columns: 1fr auto auto;
+          align-items: center; gap: 12px 8px; border-right: 0; border-bottom: 1px solid var(--line) }
   .brand { padding: 0 }
   .brand svg { width: 30px }
-  #quit { margin: 0 }
+  #add, #quit { margin: 0; min-height: 38px }
   .library-label, #splitter { display: none }
   #selection { grid-row: 3; grid-column: 1 / -1; padding-top: 0 }
-  nav { grid-row: 2; grid-column: 1 / -1; display: flex; gap: 8px; overflow-x: auto }
+  nav { grid-row: 2; grid-column: 1 / -1; display: flex; gap: 8px; overflow-x: auto; min-width: 0 }
   nav:empty { display: none }
-  nav button { width: auto; max-width: 200px; flex: none; margin: 3px 0; padding: 8px 10px }
+  nav button { width: auto; max-width: 220px; flex: none; min-height: 50px; margin: 3px 0 }
   nav button.drop-before { box-shadow: -3px 0 var(--accent) }
   nav button.drop-after { box-shadow: 3px 0 var(--accent) }
-  main { margin: 0; padding: 16px }
+  main { margin: 0; --gutter: 16px; padding-block: 18px 24px }
+  /* The library is above the game here, so leave the window's height to the page. */
+  #game:has(#logs-panel:not([hidden])) { height: auto }
+  #logs-panel { flex: none }
+  #logs-panel .card { height: max(380px, 70vh) }
   #welcome { min-height: 65vh }
 }
 @media (max-width: 560px) {
-  .grid, .checks { grid-template-columns: 1fr; row-gap: 15px }
-  .actions > button { flex: 1 1 auto }
-  #readiness, #readiness li { gap: 6px; font-size: 12px }
-  #readiness li::before { width: 19px; height: 19px }
-  #folders .browse-folder { grid-template-columns: auto 1fr; row-gap: 3px }
-  #folders small { grid-column: 2; text-align: left }
-  dialog { padding: 17px }
+  .grid, .checks { grid-template-columns: minmax(0, 1fr); gap: 18px }
+  .actions > button:not(.state) { flex: 1 1 130px }
+  .actions > .state { margin: 0; padding-inline: 4px }
+  .actions > #launch-status { flex-basis: 100% }
+  .actions > button.state { min-height: 32px }
+  #remove { width: 36px; padding: 0; margin-right: -8px }
+  #remove span { display: none }
+  .checklist li { flex-wrap: wrap }
+  .checklist li > div { flex: 1 1 200px }
+  .checklist small { display: block }
+  .notice .row { flex: 1 1 100% }
+  #crash-dismiss { margin-left: auto }
+  .tabs { margin-top: 18px }
+  .tabs [role=tab] { padding-inline: 10px }
+  .tabs [role=tab] svg { display: none }
+  #diagnostics { margin-right: -8px; font-size: 13px }
+  .line > div:first-child { flex-basis: 100% }
+  .line button { padding-inline: 11px }
+  #shortcuts svg { display: none }
+  #logs-panel .card { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: auto }
+  #logs-panel .card:has(#sessions[hidden]) { grid-template: minmax(0, 1fr) / minmax(0, 1fr) }
+  #sessions { max-height: 196px; border-right: 0; border-bottom: 1px solid var(--line) }
+  .view pre { height: 380px; flex: none }
+  .browse-folder { grid-template-columns: auto 1fr; row-gap: 3px }
+  .browse-folder small { grid-column: 2; text-align: left }
+  dialog { padding: 18px }
 }
 @media (max-width: 465px) {
-  .brand svg, #quit svg, #add svg, #readiness li:not(:last-child)::after { display: none }
-  #readiness li { flex: 1; align-items: start }
-  .checklist li > div { flex-basis: 100% }
-  #health [role=status] { flex-basis: 100% }
+  .brand svg, #quit svg, #add svg { display: none }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important }
 }
 </style>
 </head>
@@ -349,6 +420,24 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
   <symbol id="pad" viewBox="0 0 24 24"><path d="M8 6h8c3 0 4 2 5 6l1 5c.5 3-2.5 4-4.5 2L15 16H9l-2.5 3c-2 2-5 1-4.5-2l1-5c1-4 2-6 5-6Z"/><path d="M6 11h4m-2-2v4m7-1h.1m2-2h.1"/></symbol>
   <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></symbol>
   <symbol id="refresh-icon" viewBox="0 0 24 24"><path d="M20 5v6h-6M4 19v-6h6M5 9a8 8 0 0 1 15 1m-1 5a8 8 0 0 1-15-1"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M7 4.5v15l12.5-7.5Z"/></symbol>
+  <symbol id="i-run" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5Z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" rx="2" fill="currentColor"/></symbol>
+  <symbol id="i-get" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4m-4 4 4-4 4 4M5 13v7h14v-7"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5.5A1.5 1.5 0 0 0 13.5 4h-8A1.5 1.5 0 0 0 4 5.5v8A1.5 1.5 0 0 0 5.5 15"/></symbol>
+  <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3v11m-4-4 4 4 4-4M4 14v4.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V14h-4l-1.5 3h-5L8 14Z"/></symbol>
+  <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 4v5h5M4.5 9a8.5 8.5 0 1 1-1 5M12 8v4.5l3 2"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="m4 20 1-5L16 4l4 4L9 19Zm9.5-13.5 4 4"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.7 2.7L16 9.5"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7.5V13m0 3.2v.1"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-log" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
+  <symbol id="i-desk" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M12 16v4m-4 0h8"/></symbol>
+  <symbol id="i-steam" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="15" cy="9.5" r="2.4"/><circle cx="9.5" cy="15.5" r="1.8"/><path d="m13.3 11.2-2.5 3M3.5 13l4.3 1.9"/></symbol>
 </svg>
 <aside>
   <div class="brand">
@@ -356,7 +445,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
     <div><strong>Spice2Tux</strong><small id="version"></small></div>
   </div>
   <button id="add"><svg><use href="#plus"/></svg>Add Game</button>
-  <div class="spread library-label eyebrow">Library<span id="count"></span></div>
+  <div class="spread library-label">Library<span id="count"></span></div>
   <nav id="library" aria-label="Saved games"></nav>
   <div class="spread" id="selection" hidden>
     <span id="selection-count" role="status"></span>
@@ -381,211 +470,197 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
       <p class="muted">Spice2Tux keeps settings and logs outside your game folder.</p>
     </div>
   </section>
-  <section id="game" hidden>
-    <header class="hero">
-      <div class="eyebrow" id="profile" hidden></div>
-      <div class="spread">
+  <section id="game" aria-labelledby="title" hidden>
+    <header>
+      <div class="titlebar">
         <h1 id="title"></h1>
-        <button id="remove" class="quiet danger">Remove from library</button>
+        <button id="rename" class="icon" aria-label="Rename" title="Rename"><svg><use href="#i-pen"/></svg></button>
+        <button id="remove" class="quiet danger" aria-label="Remove from library" title="Remove from library"><svg><use href="#i-trash"/></svg><span>Remove from library</span></button>
       </div>
-      <div class="row folder-path"><svg><use href="#folder"/></svg><span id="directory"></span></div>
-      <ol class="steps" id="readiness" aria-label="Getting started" hidden>
-        <li><span id="setup-step"></span></li>
-        <li><span id="controls-step"></span></li>
-        <li><span id="play-step"></span></li>
-      </ol>
+      <button id="open-folder" class="quiet" title="Open folder"><svg><use href="#folder"/></svg><span id="directory"></span></button>
       <div class="row actions">
-        <button id="play" class="primary"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l14-8Z"/></svg>Play</button>
-        <button id="stop" hidden><svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg>Stop</button>
+        <button id="locate" class="primary big" hidden><svg><use href="#folder"/></svg>Locate Folder</button>
+        <button id="install-all" class="primary big" hidden><svg><use href="#i-get"/></svg><span id="install-label"></span></button>
+        <button id="play" class="primary big"><svg><use href="#i-play"/></svg>Play</button>
+        <button id="stop" class="big" hidden><svg><use href="#i-stop"/></svg>Stop</button>
         <button id="cfg" title="Open spicecfg for controls, patches and options"><svg><use href="#pad"/></svg>Configure</button>
-        <div class="row">
-          <span id="launch-status" role="status"></span>
-          <button id="view-log" hidden>View Log</button>
-        </div>
+        <span id="launch-status" class="state" role="status"><svg id="status-icon" hidden><use/></svg><span id="status-text"></span></span>
+        <span id="hint" class="state todo" hidden><svg><use href="#i-warn"/></svg>Not configured yet<button id="hint-dismiss" class="icon" aria-label="Hide this hint" title="Hide this hint"><svg><use href="#i-x"/></svg></button></span>
+        <button id="details" class="state" aria-expanded="false" aria-controls="checks" hidden><svg id="details-icon"><use/></svg><span id="details-label"></span><small id="details-count"></small><svg class="chevron"><use href="#i-down"/></svg></button>
       </div>
       <p class="warning" id="mode-problem" role="status"></p>
-      <div id="audio-advice" class="row" hidden>
-        <span id="audio-advice-text" role="status"></span>
-        <button id="audio-try">Try Once</button>
-        <button id="audio-keep">Use It</button>
-        <button id="audio-dismiss" class="quiet">Ignore</button>
+      <div id="checks" hidden>
+        <p id="check-error" class="bad"></p>
+        <ul id="checklist" class="checklist"></ul>
+        <footer id="check-tools" class="row">
+          <button id="check" class="quiet"><svg><use href="#refresh-icon"/></svg>Check Again</button>
+          <button id="report-toggle" class="quiet" aria-expanded="false" aria-controls="report">Full Report<svg class="chevron"><use href="#i-down"/></svg></button>
+          <button id="install-recommended" hidden><svg><use href="#i-get"/></svg>Install Recommended</button>
+        </footer>
+        <pre id="report" tabindex="0" aria-label="Full report" hidden></pre>
       </div>
-      <div id="setup-offer" class="row" hidden>
-        <span id="setup-offer-text"></span>
-        <button id="setup-offer-copy">Copy Setup</button>
+      <div id="crash" class="notice" role="status" hidden>
+        <div><strong id="crash-title"></strong></div>
+        <div class="row"><button id="crash-share"><svg><use href="#i-share"/></svg>Share Diagnostics</button><button id="crash-dismiss" class="icon" aria-label="Dismiss" title="Dismiss"><svg><use href="#i-x"/></svg></button></div>
+      </div>
+      <div id="setup-offer" class="notice" hidden>
+        <div>
+          <strong id="setup-offer-title"></strong>
+          <select id="offer-from" aria-label="Import from" hidden></select>
+          <p>Everything except patches.</p>
+          <label class="check"><input type="checkbox" id="offer-account" checked>Include cards, server URL and PCBID</label>
+        </div>
+        <button id="offer-dismiss" class="icon" aria-label="Dismiss" title="Dismiss"><svg><use href="#i-x"/></svg></button>
+        <button id="setup-offer-copy"><svg><use href="#i-import"/></svg>Import</button>
+      </div>
+      <div id="audio-advice" class="notice" hidden>
+        <div role="status"><strong id="audio-advice-title"></strong><p id="audio-advice-text"></p></div>
+        <div class="row"><button id="audio-try">Try It Once</button><button id="audio-keep"></button><button id="audio-dismiss" class="quiet"></button></div>
       </div>
     </header>
-    <section class="card" id="setup" aria-label="Setup">
-      <div id="health" class="spread">
-        <div role="status"><strong id="health-title"></strong><span id="summary"></span></div>
-        <div class="row">
-          <button id="locate" class="primary" hidden>Locate Folder</button>
-          <button id="install-all" hidden>Install recommended</button>
-          <button id="details-toggle" class="quiet" aria-expanded="false" aria-controls="setup-details">Details
-            <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
-        </div>
+    <div class="tabs">
+      <div role="tablist" aria-label="Game">
+        <button role="tab" id="settings-tab" aria-controls="settings-panel" aria-selected="true"><svg><use href="#sliders"/></svg>Settings</button>
+        <button role="tab" id="logs-tab" aria-controls="logs-panel" aria-selected="false" tabindex="-1"><svg><use href="#i-log"/></svg>Logs</button>
       </div>
-      <ul id="required" class="checklist"></ul>
-      <div id="setup-details" hidden>
-        <ul id="checklist" class="checklist"></ul>
-        <div class="row" id="setup-tools">
-          <button id="check"><svg><use href="#refresh-icon"/></svg>Check again</button>
-          <button data-cap="can_diagnostics" id="diagnostics" hidden>Share Diagnostics</button>
-          <details id="report-details" hidden><summary>Full report</summary><pre id="report"></pre></details>
-        </div>
-      </div>
-    </section>
-    <form class="card" id="settings">
-      <div class="spread">
-        <h2><svg><use href="#sliders"/></svg>Launch Settings</h2>
-        <div class="row"><small id="save-status" role="status"></small><button type="button" id="copy-setup" hidden>Copy Setup</button><button type="button" id="restore-setup" hidden>Restore Setup</button></div>
-      </div>
-      <div class="grid">
-        <label>Display name
-          <input name="name" autocomplete="off">
-          <small>The name you’ll see in your library.</small>
-        </label>
-        <label>Controller type
-          <select name="controller_mode">
-            <option value="">Default (Arcade HID)</option><option value="raw">Arcade HID (raw)</option>
-            <option value="mapped">Gamepad (mapped)</option>
-          </select>
-          <small>Choose Gamepad for Xbox or PlayStation controllers.</small>
-        </label>
-        <label>Audio buffer
-          <select name="audio_preset">
-            <option value="" id="audio-default">Default</option>
-            <option value="ultra-low">Ultra low latency (16 frames)</option><option value="low">Low latency (32 frames)</option>
-            <option value="balanced">Balanced (64 frames)</option><option value="safe">Safe (128 frames)</option>
-          </select>
-          <small>Lower it for less delay. Raise it if you hear crackling.</small>
-          <small id="last-audio" hidden></small>
-        </label>
-        <label>Touch panel display
-          <select id="panel" name="panel"></select>
-          <small><span id="panel-hint">Show the touch panel on a second screen.</span></small>
-        </label>
-        <label>Main screen refresh rate
-          <select name="main_refresh">
-            <option value="auto" id="refresh-default">Automatic</option>
-            <option value="60">60 Hz</option><option value="120">120 Hz</option>
-          </select>
-          <small>If you use a 60 Hz patch, choose 60 Hz.</small>
-        </label>
-        <label>Subscreen refresh rate
-          <select name="sub_refresh">
-            <option value="keep" id="sub-refresh-default">Keep desktop rate</option>
-            <option value="60">60 Hz</option><option value="120">120 Hz</option>
-          </select>
-          <small>Changes your second monitor’s rate while you play.</small>
-        </label>
-        <label>Display orientation
-          <select id="autoorientation">
-            <option value="" id="orientation-default">Keep desktop orientation</option>
-            <option value="0">Portrait (90° left)</option>
-            <option value="1">Portrait (90° right)</option>
-            <option value="2">Landscape</option>
-            <option value="3">Inverted (180°)</option>
-          </select>
-          <small>Rotates your main screen only while you play.</small>
-        </label>
-      </div>
-      <details id="advanced-settings">
-        <summary>Advanced &amp; Troubleshooting <span id="customized" hidden>Customized</span></summary>
+      <button id="diagnostics" class="quiet" hidden><svg><use href="#i-share"/></svg>Share Diagnostics</button>
+    </div>
+    <div role="tabpanel" id="settings-panel" aria-labelledby="settings-tab">
+      <form class="card" id="settings">
+        <p id="save-status" class="sr" role="status"></p>
         <div class="grid">
-          <label>Audio backend
-            <select name="audio">
-              <option value="auto" id="backend-default">Automatic</option><option value="pipewire">PipeWire ASIO</option>
-              <option value="wineasio">WineASIO</option><option value="wasapi">WASAPI</option>
+          <label><span>Controller type</span>
+            <select name="controller_mode">
+              <option value="">Default (Arcade HID)</option><option value="raw">Arcade HID (raw)</option>
+              <option value="mapped">Gamepad (mapped)</option>
             </select>
-            <small>Try another one if you have no sound.</small>
+            <small>Choose Gamepad for Xbox or PlayStation controllers.</small>
           </label>
-          <label data-cap="can_choose_wine">Wine version
-            <select id="wine" name="wine"></select>
-            <small>Try another Wine or Proton if this game has problems. Your settings stay.</small>
-          </label>
-          <label>AMD GPU clock speed
-            <select name="gpu_profile">
-              <option value="auto">System default</option>
-              <option value="standard">Standard</option>
-              <option value="peak">Peak</option>
+          <label><span>Audio buffer</span>
+            <select name="audio_preset">
+              <option value="" id="audio-default">Default</option>
+              <option value="ultra-low">Ultra low latency (16 frames)</option><option value="low">Low latency (32 frames)</option>
+              <option value="balanced">Balanced (64 frames)</option><option value="safe">Safe (128 frames)</option>
             </select>
-            <small>Try a fixed speed if the game stutters.</small>
+            <small>Raise it if you hear crackling.</small>
+          </label>
+          <label><span>Touch panel display</span>
+            <select id="panel" name="panel"></select>
+            <small id="panel-hint" hidden>Used in TDJ mode.</small>
+          </label>
+          <label><span>Touch panel refresh rate</span>
+            <select name="sub_refresh">
+              <option value="keep" id="sub-refresh-default">Same as desktop</option>
+              <option value="60">60 Hz</option><option value="120">120 Hz</option>
+            </select>
+          </label>
+          <label><span id="refresh-label">Screen refresh rate</span>
+            <select name="main_refresh">
+              <option value="auto" id="refresh-default">Automatic</option>
+              <option value="60">60 Hz</option><option value="120">120 Hz</option>
+            </select>
+            <small>If you use a 60 Hz patch, choose 60 Hz.</small>
+          </label>
+          <label><span>Screen orientation</span>
+            <select id="autoorientation">
+              <option value="" id="orientation-default">Same as desktop</option>
+              <option value="0">Portrait (90° left)</option>
+              <option value="1">Portrait (90° right)</option>
+              <option value="2">Landscape</option>
+              <option value="3">Inverted (180°)</option>
+            </select>
           </label>
         </div>
-        <div class="checks">
-          <label><input type="checkbox" name="guest"><span>Offline guest mode
-            <small>Saved earlier. Turn this off to manage it in Configure.</small>
-          </span></label>
-          <label><input type="checkbox" name="fps"><span>Show DXVK’s FPS counter
-            <small>Saved earlier. Configure has its own FPS display.</small>
-          </span></label>
-          <label><input type="checkbox" name="keep_refresh"><span>Keep desktop refresh rate
-            <small>Limit the game’s frame rate without changing your monitors.</small>
-          </span></label>
+        <details id="advanced-settings">
+          <summary>Advanced<span id="customized" hidden>Customized</span><svg class="chevron"><use href="#i-down"/></svg></summary>
+          <div>
+            <div class="grid">
+              <label><span>Sound output</span>
+                <select name="audio">
+                  <option value="auto" id="backend-default">Automatic</option><option value="pipewire">PipeWire ASIO</option>
+                  <option value="wineasio">WineASIO</option><option value="wasapi">WASAPI</option>
+                </select>
+                <small>Try another one if you have no sound.</small>
+              </label>
+              <label data-cap="can_choose_wine"><span>Wine version</span>
+                <select id="wine" name="wine"></select>
+                <small>Try another one if this game has problems.</small>
+              </label>
+              <label><span>AMD GPU clock speed</span>
+                <select name="gpu_profile">
+                  <option value="auto">System default</option>
+                  <option value="standard">Standard</option>
+                  <option value="peak">Peak</option>
+                </select>
+                <small>Try a fixed speed if the game stutters.</small>
+              </label>
+              <label><span>Extra spice2x flags</span>
+                <input type="text" id="flags" name="extra_spice_args" spellcheck="false" autocomplete="off">
+                <small>Configure can’t edit an option while its flag is here.</small>
+                <small id="flags-error" class="warning" hidden>These flags aren’t saved yet. Close the open quote or remove the backslash at the end.</small>
+              </label>
+              <label><span>Run before the game</span>
+                <div class="row script-field">
+                  <input type="text" id="pre-launch" name="pre_launch" spellcheck="false" autocomplete="off" placeholder="/path/to/script.sh --arg">
+                  <button type="button" id="pick-pre-launch">Browse</button>
+                </div>
+                <small id="pre-launch-error" class="warning" hidden>This script isn’t saved yet. Close the open quote or remove the backslash at the end.</small>
+              </label>
+              <label><span>Run after the game</span>
+                <div class="row script-field">
+                  <input type="text" id="post-exit" name="post_exit" spellcheck="false" autocomplete="off" placeholder="/path/to/script.sh --arg">
+                  <button type="button" id="pick-post-exit">Browse</button>
+                </div>
+                <small id="post-exit-error" class="warning" hidden>This script isn’t saved yet. Close the open quote or remove the backslash at the end.</small>
+              </label>
+            </div>
+            <div class="checks">
+              <label><input type="checkbox" name="wine_effects"><span>Use Wine’s sound effects
+                <small>Try this if effects sound distorted or go missing.</small>
+              </span></label>
+              <label><input type="checkbox" name="keep_refresh"><span>Don’t change my monitor’s refresh rate
+                <small>Limits the game’s frame rate instead.</small>
+              </span></label>
+              <label><input type="checkbox" name="wine_keysounds"><span>Use Wine’s music decoder
+                <small>Try this if notes play silently.</small>
+              </span></label>
+              <label><input type="checkbox" name="guest"><span>Offline guest mode
+                <small>Saved earlier. Turn this off to manage it in Configure.</small>
+              </span></label>
+              <label><input type="checkbox" name="fps"><span>Show DXVK’s FPS counter
+                <small>Saved earlier. Configure has its own FPS display.</small>
+              </span></label>
+            </div>
+            <p id="own-prefix" class="muted" hidden>This game uses your own Wine prefix, <span id="wine-prefix"></span>. You can change it with --wine-prefix in a terminal.</p>
+          </div>
+        </details>
+      </form>
+      <section class="card lines" aria-label="Setup and shortcuts">
+        <div class="line" id="setup-line">
+          <div><b>Setup</b><small>Backed up automatically</small></div>
+          <div class="row"><button id="copy-setup" hidden><svg><use href="#i-import"/></svg>Import</button><button id="restore-setup" hidden><svg><use href="#i-restore"/></svg>Restore</button></div>
         </div>
-        <fieldset id="audio-fallbacks">
-          <legend>Audio Compatibility Fallbacks</legend>
-          <div class="checks">
-            <label><input type="checkbox" name="wine_effects"><span>Use Wine’s DirectSound effects
-              <small>Try this if effects sound distorted or go missing.</small>
-            </span></label>
-            <label><input type="checkbox" name="wine_keysounds"><span>Use Wine’s WMA decoder
-              <small>Try this if IIDX notes play silently.</small>
-            </span></label>
-          </div>
-        </fieldset>
-        <label>Extra spice2x flags
-          <input id="flags" name="extra_spice_args" spellcheck="false" autocomplete="off">
-          <small>Separate flags with spaces. Configure can’t edit an option while its flag is here.</small>
-          <small id="flags-error" class="warning" hidden>These flags aren’t saved yet. Close the open quote or remove the backslash at the end.</small>
-        </label>
-        <label>Pre-launch script
-          <div class="row script-field">
-            <input id="pre-launch" name="pre_launch" spellcheck="false" autocomplete="off" placeholder="/path/to/script.sh --arg">
-            <button type="button" id="pick-pre-launch">Browse…</button>
-          </div>
-          <small>Runs before the game starts, with any arguments you add after the path. Leave empty to turn off.</small>
-          <small id="pre-launch-error" class="warning" hidden>This script isn’t saved yet. Close the open quote or remove the backslash at the end.</small>
-        </label>
-        <label>Post-exit script
-          <div class="row script-field">
-            <input id="post-exit" name="post_exit" spellcheck="false" autocomplete="off" placeholder="/path/to/script.sh --arg">
-            <button type="button" id="pick-post-exit">Browse…</button>
-          </div>
-          <small>Runs after the game exits, even if it crashes. Leave empty to turn off.</small>
-          <small id="post-exit-error" class="warning" hidden>This script isn’t saved yet. Close the open quote or remove the backslash at the end.</small>
-        </label>
-        <p id="own-prefix" class="muted" hidden>This game uses your own Wine prefix, <span id="wine-prefix"></span>. You can change it with --wine-prefix in a terminal.</p>
-      </details>
-      <small>Changes save automatically and apply next time you launch. Controls, card readers, patches and other game options are in Configure.</small>
-    </form>
-    <section class="card" id="shortcuts" data-cap="can_shortcuts" hidden>
-      <h2><svg viewBox="0 0 24 24"><path d="M13 4h7v7m0-7L10 14m-1-9H4v15h15v-5"/></svg>Shortcuts</h2>
-      <div class="grid">
-        <div>
-          <button data-action="create-shortcut">Add to Applications Menu</button>
-          <label><input type="checkbox" id="desktop-copy">Also add a desktop shortcut</label>
+        <div class="line" id="shortcuts" data-cap="can_shortcuts" hidden>
+          <div><b>Add a shortcut to</b></div>
+          <div class="row"><button data-action="create-shortcut" data-place="menu"><svg><use href="#i-menu"/></svg>Applications Menu</button><button data-action="create-shortcut" data-place="desktop"><svg><use href="#i-desk"/></svg>Desktop</button><button data-action="add-to-steam"><svg><use href="#i-steam"/></svg>Steam</button></div>
         </div>
-        <div>
-          <button data-action="add-to-steam">Add to Steam</button>
-          <p>Quit Steam before adding this game.</p>
+      </section>
+    </div>
+    <div role="tabpanel" id="logs-panel" aria-labelledby="logs-tab" hidden>
+      <div class="card">
+        <div id="sessions" role="listbox" aria-label="Sessions" hidden></div>
+        <div class="view">
+          <header id="log-tools" hidden><span id="log-status"></span><button class="quiet" id="refresh"><svg><use href="#refresh-icon"/></svg>Refresh</button><button class="quiet" id="copy"><svg><use href="#i-copy"/></svg>Copy</button><button class="quiet" id="open-logs"><svg><use href="#folder"/></svg>Open Folder</button></header>
+          <pre id="log" class="log" tabindex="0" aria-label="Log"></pre>
         </div>
       </div>
-    </section>
-    <details class="card" id="logs">
-      <summary><h2><svg viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></svg>Recent Log</h2>
-        <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
-      </summary>
-      <div class="row"><button id="refresh">Refresh</button><button id="copy">Copy</button><button id="open-logs">Open Folder</button><select id="log-choice" aria-label="Log to show"></select><small id="exit"></small></div>
-      <pre id="log"></pre>
-    </details>
+    </div>
   </section>
 </main>
 <dialog id="picker" aria-labelledby="pick-title">
   <h2 id="pick-title">Choose a game folder</h2>
   <form id="browse">
-    <div class="row" style="flex-wrap:nowrap">
+    <div class="row path-row">
       <button type="button" id="up" title="Go up one folder">Up</button>
       <input id="location" aria-label="Folder path" placeholder="Enter a folder path" autocomplete="off">
       <button>Go</button>
@@ -594,12 +669,12 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
   <div id="folders"></div>
   <p id="folder-status" role="status"></p>
   <p class="warning" id="folder-error" role="alert"></p>
-  <div class="spread"><button class="quiet" id="cancel">Cancel</button><button id="select" class="primary">Add This Folder</button></div>
+  <div class="foot end"><button class="quiet" id="cancel">Cancel</button><button id="select" class="primary">Add This Folder</button></div>
 </dialog>
 <dialog id="script-picker" aria-labelledby="script-pick-title">
   <h2 id="script-pick-title">Choose a script</h2>
   <form id="script-browse">
-    <div class="row" style="flex-wrap:nowrap">
+    <div class="row path-row">
       <button type="button" id="script-up" title="Go up one folder">Up</button>
       <input id="script-location" aria-label="Folder or script path" placeholder="Enter a folder or script path" autocomplete="off">
       <button>Go</button>
@@ -608,14 +683,14 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
   <div id="script-files"></div>
   <p id="script-status" role="status"></p>
   <p class="warning" id="script-error" role="alert"></p>
-  <div class="spread"><button class="quiet" id="script-cancel">Cancel</button></div>
+  <div class="foot"><button class="quiet" id="script-cancel">Cancel</button></div>
 </dialog>
 <dialog id="versions" aria-labelledby="versions-title">
   <h2 id="versions-title">Choose a spice2x version</h2>
   <form id="version-form">
-    <p class="muted" id="version-status" role="status"></p>
+    <p id="version-status" role="status"></p>
     <div id="version-list" role="radiogroup" aria-labelledby="versions-title"></div>
-    <div class="spread"><button type="button" class="quiet" id="version-cancel">Cancel</button><button id="version-install" class="primary">Install</button></div>
+    <div class="foot end"><button type="button" class="quiet" id="version-cancel">Cancel</button><button id="version-install" class="primary">Install</button></div>
   </form>
 </dialog>
 <dialog id="admin" aria-labelledby="admin-title">
@@ -625,36 +700,40 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
   <ol id="admin-steps"></ol>
   <p>To undo it later:</p>
   <pre id="admin-undo"></pre>
-  <p class="muted">Your system asks for your password next. Spice2Tux never sees it. You can also copy the commands and run them yourself.</p>
-  <div class="spread"><button class="quiet" id="admin-cancel">Cancel</button><div class="row"><button id="admin-copy">Copy Commands</button><button id="admin-continue" class="primary">Continue</button></div></div>
+  <p>Your system asks for your password next. Spice2Tux never sees it. You can also copy the commands and run them yourself.</p>
+  <div class="foot"><button class="quiet" id="admin-cancel">Cancel</button><button id="admin-copy">Copy Commands</button><button id="admin-continue" class="primary">Continue</button></div>
 </dialog>
 <dialog id="copy-dialog" aria-labelledby="copy-title">
-  <h2 id="copy-title">Copy Setup</h2>
-  <p>Copies your launch settings and everything from spicecfg except patches, because they only fit one version.</p>
-  <label>Copy from<select id="copy-from"></select></label>
-  <label id="copy-cards-row" class="check"><input type="checkbox" id="copy-cards"> Include cards from the card manager</label>
-  <p class="warning" id="copy-replaces"></p>
+  <h2 id="copy-title"></h2>
+  <p id="copy-replaces">This replaces the setup <b id="copy-to"></b> has now, except its patches.</p>
+  <label id="copy-from-row">Import from<select id="copy-from"></select></label>
+  <label class="check"><input type="checkbox" id="copy-account">Include cards, server URL and PCBID</label>
   <p class="warning" id="copy-error" role="alert"></p>
-  <div class="spread"><button class="quiet" id="copy-cancel">Cancel</button><button id="copy-confirm" class="primary">Copy Setup</button></div>
+  <div class="foot end"><button class="quiet" id="copy-cancel">Cancel</button><button id="copy-confirm" class="primary" autofocus>Import</button></div>
 </dialog>
 <dialog id="restore-dialog" aria-labelledby="restore-title">
   <h2 id="restore-title">Restore Setup</h2>
-  <p>Go back to earlier launch settings, controls, lights, options and patches. Scores and game files stay as they are.</p>
+  <p>Your scores and game files stay as they are.</p>
   <div id="backup-list" role="radiogroup" aria-labelledby="restore-title"></div>
-  <label id="restore-cards-row" class="check"><input type="checkbox" id="restore-cards"> <span id="restore-cards-text"></span></label>
-  <p class="muted">The setup you have now is backed up first, so you can undo this.</p>
+  <label id="restore-cards-row" class="check"><input type="checkbox" id="restore-cards"><span id="restore-cards-text"></span></label>
   <p class="warning" id="restore-error" role="alert"></p>
-  <div class="spread"><button class="quiet" id="restore-cancel">Cancel</button><button id="restore-confirm" class="primary">Restore Setup</button></div>
+  <div class="foot end"><button class="quiet" id="restore-cancel">Cancel</button><button id="restore-confirm" class="primary">Restore</button></div>
+</dialog>
+<dialog id="remove-dialog" aria-labelledby="remove-title">
+  <h2 id="remove-title"></h2>
+  <p>Your game files and settings stay where they are.</p>
+  <p id="remove-names"></p>
+  <div class="foot end"><button class="quiet" id="remove-cancel">Cancel</button><button id="remove-confirm" class="primary" autofocus>Remove</button></div>
 </dialog>
 <dialog id="share" aria-labelledby="share-title">
   <h2 id="share-title">Share Diagnostics</h2>
-  <p>Server addresses, card numbers, passwords and your username are hidden. Look it over, then attach <b>spice2tux-diagnostics.txt</b> where you’re asking for help.</p>
-  <pre id="share-text" tabindex="0" aria-label="Diagnostics"></pre>
+  <p>Attach this file where you’re asking for help. Server addresses, card numbers, passwords and your username are hidden.</p>
+  <pre id="share-text" class="log" tabindex="0" aria-label="Diagnostics"></pre>
   <p class="warning" id="share-error" role="alert"></p>
-  <div class="spread"><label id="share-logs-row"><input type="checkbox" id="share-logs"> Include game logs</label><div class="row"><button class="quiet" id="share-cancel">Cancel</button><button id="share-save" class="primary">Show File</button></div></div>
+  <div class="foot"><label id="share-logs-row" class="check"><input type="checkbox" id="share-logs">Include game logs</label><button class="quiet" id="share-cancel">Cancel</button><button id="share-save" class="primary" autofocus>Save and Open Folder</button></div>
 </dialog>
 <dialog id="notice" aria-labelledby="notice-title">
-  <h2 id="notice-title"></h2><p id="message"></p><button id="dismiss">Close</button>
+  <h2 id="notice-title"></h2><p id="message"></p><div class="foot"><button id="dismiss">Close</button></div>
 </dialog>
 <div id="toast" role="status" hidden></div>
 <div id="closed" hidden><h1>Launcher closed</h1><p class="muted">You can close this window.</p></div>
@@ -664,10 +743,12 @@ const token = __SPICE2TUX_TOKEN__;
 const $ = id => document.getElementById(id);
 const fields = document.querySelectorAll("#settings [name]");
 let games = [], monitors = [], hasAmdgpu = false, selected = null, toastTimer, closed = false;
-let capabilities = {}, fixProgress = "";
-let dirty = false, saveTimer, statusTimer;
+let capabilities = {}, fixProgress = "", fixing = "";
+let dirty = false, saveTimer, edited = null;
+let tab = "settings", logChoice = "", logShown = null;
 const fingerprints = new Map();
-const running = new Set(), stopping = new Set(), reports = new Map(), exits = new Map();
+const running = new Set(), stopping = new Set(), reports = new Map();
+const crashes = new Set();  // Games that closed unexpectedly, until that's dismissed.
 const modeProblems = new Map();
 const fixes = {
   "install-spice2x": {cap: "can_install_spice2x", progress: "Installing spice2x"},
@@ -699,7 +780,9 @@ async function api(route, body, options) {
 
 function toast(message, undo) {
   clearTimeout(toastTimer);
-  $("toast").textContent = message;
+  const text = document.createElement("span");
+  text.textContent = message;
+  $("toast").replaceChildren(text);
   if (undo) {
     const button = document.createElement("button");
     button.textContent = "Undo";
@@ -711,25 +794,27 @@ function toast(message, undo) {
         try {
           await undo();
         } finally {
-          if (toastTimer === current) toastTimer = setTimeout(() => $("toast").hidden = true, 12000);
+          if (toastTimer === current) toastTimer = setTimeout(() => $("toast").hidden = true, 15000);
         }
       });
     };
     $("toast").append(button);
   }
   $("toast").hidden = false;
-  toastTimer = setTimeout(() => $("toast").hidden = true, undo ? 12000 : 4000);
+  toastTimer = setTimeout(() => $("toast").hidden = true, undo ? 15000 : 4000);
 }
 
-function notice(title, message) {
+function notice(title, message, then) {
   $("notice-title").textContent = title;
   $("message").textContent = message;
+  $("notice").onclose = () => then?.();
   $("notice").showModal();
 }
 $("dismiss").onclick = () => $("notice").close();
 
 async function perform(button, task) {
   if (button.disabled) return;
+  const focused = document.activeElement === button;
   button.disabled = true;
   button.setAttribute("aria-busy", "true");
   updateStatus();
@@ -746,14 +831,23 @@ async function perform(button, task) {
         play: "Couldn’t start the game", cfg: "Couldn’t open spicecfg",
         check: "Couldn’t check your setup", refresh: "Couldn’t load the log"
       }[button.id];
-      const action = button.textContent.trim();
-      notice(title || (action.startsWith("Install ") ? "Installation failed" : action), error.message);
+      const action = button.textContent.trim() || button.title;
+      notice(title || (/^Install/.test(action) ? "Installation failed" : action), error.message);
     }
   } finally {
     button.removeAttribute("aria-busy");
     button.disabled = false;
     updateStatus();
+    // Stop waits for the game to close before the focus moves on.
+    if (focused && button.id !== "stop" && [button, document.body].includes(document.activeElement)) focusNear(button);
   }
+}
+
+// A button can disappear once it's used. Keep keyboard users close to where they were.
+function focusNear(button) {
+  const usable = item => item?.offsetParent && !item.disabled;
+  const next = {"hint-dismiss": "details", "offer-dismiss": "copy-setup"}[button.id];
+  [button, $(next || "stop"), ...["stop", "play", "install-all", "cfg", "settings-tab", "logs-tab"].map($)].find(usable)?.focus({preventScroll: true});
 }
 
 function onClick(id, task) {
@@ -800,13 +894,18 @@ function renderLibrary() {
     const code = [game.model || "No game code", ...(game.date_code ? [game.date_code] : [])].join(" - ");
     subtitle.textContent = [code, ...(duplicate ? [game.path.split("/").slice(-2).join("/")] : [])].join(" · ");
     text.append(subtitle);
+    if (running.has(game.path)) {
+      const live = document.createElement("small");
+      live.className = "ok";
+      live.textContent = launchModes.get(game.path) === "cfg" ? "spicecfg is open" : "Playing";
+      text.append(live);
+    }
     const tile = document.createElement("div");
     tile.className = "tile";
     tile.setAttribute("aria-hidden", "true");
     tile.append(icon("pad"));
     button.replaceChildren(tile, text);
     button.title = game.path;
-    button.classList.toggle("running", running.has(game.path));
     button.setAttribute("aria-current", String(game === selected));
     button.setAttribute("aria-pressed", String(marked.has(game.path)));
     button.classList.toggle("moving", Boolean(drag?.moving?.has(game.path)));
@@ -1011,25 +1110,45 @@ function canFix(item) {
   return item.action && capabilities[fixes[item.action]?.cap];
 }
 
-function checklistRow(item, busy, report) {
+// What stands between the open game and Play.
+function setupState() {
+  if (selected.folder_missing) return {kind: "lost", text: "Can’t find this game’s folder"};
+  const report = reports.get(selected.path);
+  const items = report?.result?.items || [];
+  const blocking = items.filter(item => item.status === "blocking");
+  const installable = status => installActions.map(action => items.find(item => item.action === action))
+    .filter(item => item?.status === status && canFix(item));
+  const state = {items, blocking, installs: installable("blocking"), recommended: installable("recommended")};
+  if (fixProgress) return {...state, kind: "busy", text: fixProgress};
+  if (report?.error) return {...state, kind: "error", text: "Couldn’t check your setup"};
+  if (!report?.result) return {...state, kind: "checking", text: "Checking your setup…"};
+  if (blocking.length || report.result.status === "blocking" || !selected.has_spice_exe) {
+    const count = Math.max(blocking.length, 1);
+    return {...state, kind: "blocked", text: count + (count > 1 ? " things to " : " thing to ") +
+      (state.installs.length === blocking.length ? "install" : "fix") + " first"};
+  }
+  return {...state, kind: "ready", text: "Ready to play"};
+}
+
+function checklistRow(item, busy) {
   const row = document.createElement("li");
-  const description = document.createElement("div");
-  const heading = document.createElement("div");
-  heading.className = "row";
-  const label = document.createElement("strong");
+  const working = busy && item.action && item.action === fixing;
+  const mark = icon(working ? "refresh-icon" : item.status === "ok" ? "i-ok" : "i-warn");
+  mark.setAttribute("class", working ? "spin" : {blocking: "bad", recommended: "warning", ok: "ok"}[item.status] || "muted");
+  const text = document.createElement("div");
+  const label = document.createElement("b");
   label.textContent = item.label;
   const status = document.createElement("span");
-  status.className = "indicator " + item.status;
-  status.textContent = {blocking: "Required", recommended: "Recommended", ok: "✓ Ready", optional: "Optional"}[item.status];
-  heading.append(label, status);
-  const detail = document.createElement("p");
+  status.className = "sr";
+  status.textContent = {blocking: "Required", recommended: "Recommended", ok: "Ready", optional: "Optional"}[item.status] + ". ";
+  const detail = document.createElement("small");
   detail.textContent = item.detail;
-  description.append(heading, detail);
-  row.append(description);
+  text.append(label, status, detail);
+  row.append(mark, text);
   if (canFix(item) || item.command) {
     const button = document.createElement("button");
-    button.textContent = item.command ? "Copy command" : item.action_label;
-    if (item.status === "blocking") button.className = "primary";
+    if (installActions.includes(item.action) && item.status !== "ok") button.append(icon("i-get"));
+    button.append(item.command ? "Copy Command" : item.action_label);
     button.disabled = busy;
     if (item.command) {
       button.title = item.command;
@@ -1043,64 +1162,52 @@ function checklistRow(item, busy, report) {
   return row;
 }
 
-function showHealth() {
-  const lost = Boolean(selected.folder_missing);
-  $("locate").hidden = !lost;
-  $("details-toggle").hidden = $("settings").hidden = lost;
-  $("shortcuts").hidden = lost || !capabilities.can_shortcuts;
-  if (lost) {
-    $("health").className = "spread blocking";
-    $("health-title").textContent = "Can’t find this game’s folder";
-    $("summary").textContent = "If you moved it, choose where it is now. Your settings and controls stay. If it’s on another drive, connect the drive.";
-    $("install-all").hidden = true;
-    $("required").replaceChildren();
-    showDetails(false);
-    updateHealthButtons();
-    return;
-  }
-  const report = reports.get(selected.path);
-  const result = report?.result;
-  const progress = fixProgress || (!report || report.pending ? "Checking setup…" : "");
-  const status = progress ? "" : result?.status || (report?.error ? "blocking" : "");
-  $("health").className = "spread " + (status || "");
-  $("health-title").textContent = progress || result?.summary || "Couldn’t check your setup";
-  const items = result?.items || [];
-  const blocked = items.some(item => item.status === "blocking");
-  const installs = installActions.map(action => items.find(item => item.action === action))
-    .filter(item => item?.status === (blocked ? "blocking" : "recommended") && canFix(item));
-  // A single required install already has its own button below.
-  $("install-all").hidden = installs.length < (blocked ? 2 : 1);
-  $("install-all").textContent = blocked ? "Install all" : "Install recommended";
-  $("install-all").onclick = () => perform($("install-all"), () => runFixes(installs.map(item => item.action)));
-  const components = new Intl.ListFormat("en-GB").format(installs.map(item => item.label));
-  const scope = installs.every(item => item.shared) ? " for all your games." : ".";
-  $("summary").textContent = progress ? "" : report?.error ||
-    ($("install-all").hidden ? "" : "Adds " + components + scope);
-  // Only the steps that unblock Play stay visible. The rest waits in Details.
-  const upFront = item => item.status === "blocking";
+const installAll = (id, items) => $(id).onclick = () => perform($(id), () => runFixes(items.map(item => item.action)));
+
+let checksOpen = false, rowsShown = "";
+// Required steps are always in view. Everything else waits until someone opens it.
+function showChecks() {
+  const {kind, items, blocking, recommended} = setupState();
+  const active = running.has(selected.path);
+  const needed = Boolean(blocking?.length) && ["blocked", "busy"].includes(kind);
+  // A problem the launcher can't fix needs a way to check again.
+  const stuck = needed && blocking.some(item => !canFix(item));
+  const all = checksOpen && !needed && kind !== "checking";
+  $("checks").hidden = active || kind === "lost" || !(needed || all || kind === "error" || kind === "blocked");
+  $("check-tools").hidden = needed && !stuck;
+  $("check-error").textContent = kind === "error" ? reports.get(selected.path).error : "";
   const order = {blocking: 0, recommended: 1, ok: 2, optional: 3};
-  const rows = list => list.sort((a, b) => order[a.status] - order[b.status])
-    .map(item => checklistRow(item, Boolean(progress), report));
-  $("required").replaceChildren(...rows(items.filter(upFront)));
-  $("checklist").replaceChildren(...rows(items.filter(item => !upFront(item))));
-  // The retry button is in Details.
-  if (report?.error) showDetails(true);
-  $("report-details").hidden = !result;
-  $("report").textContent = result?.report || "";
+  const rows = needed ? blocking : [...items || []].sort((a, b) => order[a.status] - order[b.status]);
+  // Drawing the same rows again would take the focus away from their buttons.
+  const key = JSON.stringify([selected.path, rows, fixProgress, capabilities]);
+  if (key !== rowsShown) $("checklist").replaceChildren(...rows.map(item => checklistRow(item, Boolean(fixProgress))));
+  rowsShown = key;
+  $("checklist").hidden = !rows.length;
+  $("install-recommended").hidden = needed || !(recommended?.length > 1);
+  installAll("install-recommended", recommended || []);
+  const report = reports.get(selected.path)?.result?.report || "";
+  $("report-toggle").hidden = !report;
+  if ($("report").textContent !== report) $("report").textContent = report;
+  if (!report) showReport(false);
   updateHealthButtons();
 }
 
-function showDetails(open) {
-  $("setup-details").hidden = !open;
-  $("details-toggle").setAttribute("aria-expanded", String(open));
+function showReport(open) {
+  $("report").hidden = !open;
+  $("report-toggle").setAttribute("aria-expanded", String(open));
 }
-$("details-toggle").onclick = () => showDetails($("setup-details").hidden);
+$("report-toggle").onclick = () => showReport($("report").hidden);
+$("details").onclick = () => {
+  checksOpen = !checksOpen;
+  if (!checksOpen) showReport(false);
+  updateStatus();
+};
 
 function updateHealthButtons() {
   const busy = Boolean(fixProgress || reports.get(selected.path)?.pending);
-  $("check").disabled = busy || $("check").hasAttribute("aria-busy");
-  $("diagnostics").disabled = busy || $("diagnostics").hasAttribute("aria-busy");
-  $("install-all").disabled = busy || $("install-all").hasAttribute("aria-busy");
+  for (const id of ["check", "diagnostics", "crash-share", "install-all", "install-recommended"]) {
+    $(id).disabled = busy || $(id).hasAttribute("aria-busy");
+  }
 }
 
 // Keep the last checklist in place during a recheck, even when a save or install
@@ -1113,99 +1220,105 @@ function invalidateHealth(path) {
 function refreshHealth() {
   if (!selected) return;
   const report = reports.get(selected.path);
-  if (!selected.folder_missing && (!report?.result || report.stale) && !report?.pending && !fixProgress) checkSetup({silent: true});
-  else {
-    showHealth();
-    updateStatus();
-  }
+  if (!selected.folder_missing && (!report?.result || report.stale) && !report?.pending && !fixProgress) return checkSetup({silent: true});
+  else updateStatus();
 }
 
-function setStep(id, label, style) {
-  const step = $(id);
-  step.textContent = label;
-  const item = step.closest("li");
-  item.className = style;
-  if (style === "next") item.setAttribute("aria-current", "step");
-  else item.removeAttribute("aria-current");
+// An SVG has no hidden property, only the attribute.
+function setIcon(id, name, hidden) {
+  $(id).toggleAttribute("hidden", hidden);
+  $(id).firstElementChild.setAttribute("href", "#" + name);
 }
+const hintHidden = name => Boolean(selected.hidden_hints?.includes(name));
 
-function showReadiness() {
-  if (selected.folder_missing) {
-    $("readiness").hidden = true;
-    return "Locate the game’s folder first.";
-  }
-  const missing = !selected.has_spice_exe;
-  const report = reports.get(selected.path);
-  const checkStatus = report?.result?.status;
-  const checking = Boolean(fixProgress || !report || report.pending);
-  const blocked = missing || checkStatus === "blocking" || Boolean(report?.error);
-  const configured = selected.has_spicecfg;
-  const canPlay = !blocked && Boolean(checkStatus);
-  $("readiness").hidden = canPlay && configured;
-  setStep("setup-step", checking && !checkStatus ? "Checking…" : canPlay ? "Setup complete" : "Game setup",
-    canPlay ? "done" : "next");
-  setStep("controls-step", configured ? "Configured" : "Configure",
-    configured ? "done" : canPlay ? "next" : "");
-  setStep("play-step", "Play", "");
-  // Only the next step is red. A blocked setup has its own button below.
-  $("cfg").classList.toggle("primary", !blocked && !configured);
-  $("play").classList.toggle("primary", !blocked && configured);
-  if (checking && !checkStatus) return "Checking setup…";
-  if (report?.error) return "Click Check again to retry.";
-  if (blocked) return report?.result?.summary || "Check your game folder.";
-  return "";
-}
-
+// Play is always the red button, unless something it needs is missing.
 function updateStatus() {
   if (!selected) return;
-  updateHealthButtons();
-  const path = selected.path;
-  const active = running.has(path), code = exits.get(path);
-  const pending = ["play", "cfg", "audio-try", "audio-keep", "audio-dismiss"].some(id => $(id).hasAttribute("aria-busy"));
-  const stopped = !active && stopping.has(path);
-  const blockedReason = showReadiness();
-  $("play").hidden = active;
-  $("play").disabled = pending || Boolean(fixProgress) || Boolean(blockedReason);
-  $("play").title = blockedReason;
+  const path = selected.path, active = running.has(path);
+  const pending = ["play", "cfg", "audio-try", "audio-keep", "audio-dismiss", "setup-offer-copy", "copy-confirm", "restore-confirm"]
+    .some(id => $(id).hasAttribute("aria-busy"));
+  const busy = pending || Boolean(fixProgress);
+  const {kind, text, installs, blocking, items} = setupState();
+  const lost = kind === "lost", ready = kind === "ready", crashed = !active && !lost && crashes.has(path);
+  $("locate").hidden = !lost;
+  $("install-all").hidden = active || lost || !installs.length || kind === "error";
+  $("install-label").textContent = fixProgress ? "Installing…" : blocking?.length > 1 ? "Install All" : "Install";
+  installAll("install-all", installs || []);
+  $("play").hidden = active || lost || !$("install-all").hidden;
+  $("play").disabled = busy || !ready;
+  $("play").title = ready ? "" : text;
   $("stop").hidden = !active;
   $("stop").disabled = stopping.has(path) || $("stop").hasAttribute("aria-busy");
-  $("cfg").disabled = active || pending || Boolean(fixProgress) || !selected.has_spice_exe || Boolean(selected.folder_missing);
-  $("remove").disabled = active || pending || Boolean(fixProgress) || $("remove").hasAttribute("aria-busy");
-  const status = $("launch-status");
-  const failed = !active && !stopped && Boolean(code);
-  const configuring = launchModes.get(path) === "cfg";
-  status.className = active ? "live" : failed ? "warning" : "muted";
-  if (active) {
-    if (stopping.has(path)) status.textContent = "Stopping…";
-    else if (!selected.has_prefix) status.textContent = "Setting up Wine for the first launch…";
-    else status.textContent = configuring ? "spicecfg is open" : "Running";
-  } else if (failed) {
-    status.textContent = (configuring ? "spicecfg" : "Game") + " closed unexpectedly (code " + code + ").";
-  } else {
-    status.textContent = stopped ? "Stopped" : "";
-  }
-  $("view-log").hidden = !failed;
+  $("cfg").hidden = lost;
+  $("cfg").disabled = active || busy || !selected.has_spice_exe || lost;
+  $("rename").hidden = lost || Boolean(renaming);
+  $("remove").disabled = active || busy || $("remove").hasAttribute("aria-busy");
+  $("open-folder").disabled = lost;
+
+  const live = stopping.has(path) ? "Stopping…" : !selected.has_prefix ? "Setting up Wine for the first launch…"
+    : launchModes.get(path) === "cfg" ? "spicecfg is open" : "Playing";
+  const status = active ? live : ready || kind === "error" ? "" : text;
+  const trouble = !active && (lost || kind === "blocked");
+  $("launch-status").hidden = !status;
+  $("launch-status").className = "state " + (trouble ? "bad" : active && live !== "Stopping…" ? "ok" : "muted");
+  if ($("status-text").textContent !== status) $("status-text").textContent = status;
+  setIcon("status-icon", trouble ? "i-warn" : "i-run", !(trouble || active && live === "Playing"));
+
+  const unset = ready && !active && !crashed && !selected.has_spicecfg && !hintHidden("configure");
+  $("hint").hidden = !unset;
+  $("details").hidden = active || crashed || !(ready || kind === "error");
+  // The hint already says how things stand, so this only opens the rest.
+  $("details").className = "state " + (kind === "error" ? "bad" : unset ? "muted" : "ok");
+  $("details-label").textContent = unset ? "Details" : text;
+  setIcon("details-icon", kind === "error" ? "i-warn" : "i-ok", unset);
+  const suggested = (items || []).filter(item => item.status === "recommended").length;
+  $("details-count").textContent = ready && suggested ? suggested + " recommended" : "";
+  $("details").setAttribute("aria-expanded", String(checksOpen || kind === "error"));
+
   const problem = modeProblems.get(path) || "";
   if ($("mode-problem").textContent !== problem) $("mode-problem").textContent = problem;
-  showAudioAdvice(active, pending || Boolean(fixProgress));
-  showSetupOffer(active, pending || Boolean(fixProgress));
-  $("exit").textContent = active ? "Running" : code == null ? "" : "Exit code " + code;
+  $("diagnostics").hidden = !capabilities.can_diagnostics || lost || crashed;
+  showChecks();
+  showNotices({active, busy, crashed, ready});
+  showTab();
 }
 
-function showAudioAdvice(active, busy) {
+// One message at a time, in the same place, with the most important one first.
+function showNotices({active, busy, crashed, ready}) {
+  $("crash").hidden = !crashed;
+  if (crashed) {
+    const name = launchModes.get(selected.path) === "cfg" ? "spicecfg" : selected.name;
+    if ($("crash-title").textContent !== name + " closed unexpectedly") $("crash-title").textContent = name + " closed unexpectedly";
+    $("crash-share").hidden = !capabilities.can_diagnostics;
+  }
+  showSetupOffer({active, busy, quiet: active || crashed || !ready});
+  showAudioAdvice(active || crashed || !ready || !$("setup-offer").hidden, busy);
+}
+
+function showAudioAdvice(hidden, busy) {
   const advice = selected.audio_advice;
-  const option = advice && Array.from($("settings").elements.audio_preset.options).find(item => item.value === advice.preset);
-  $("audio-advice").hidden = active || !option || Boolean(selected.folder_missing);
-  if (!option) return;
-  const buffer = option.text;
-  const text = advice.kind === "keep" ? "No crackling with " + buffer + ". Use it from now on?"
-    : advice.kind === "next" ? "The next launch will use " + buffer + ", even from another launcher."
-    : "The sound dropped out " + (advice.sessions ? "in " + advice.sessions + " recent sessions" : "again") +
-      ". " + buffer + " should be steadier, with a little more delay.";
+  const preset = $("settings").elements.audio_preset;
+  const frames = value => Array.from(preset.options).find(item => item.value === value)?.text.match(/\((\d+) frames/)?.[1];
+  const next = advice && frames(advice.preset);
+  $("audio-advice").hidden = hidden || !next;
+  if (!next) return;
+  const now = selected.config.audio_preset ? frames(selected.config.audio_preset) : selected.default_audio_buffer;
+  const different = now && now !== next;
+  const [title, text, keep, dismiss] = {
+    try: ["Crackling sound?", "The sound dropped out " + (advice.sessions ? "in " + advice.sessions + " recent sessions" : "again") +
+      ". A larger audio buffer, " + next + " frames" + (different ? " instead of " + now : "") +
+      ", should be steadier with slightly more delay.", "Switch to It", "Ignore"],
+    next: ["The next launch uses the larger audio buffer",
+      "After that, it goes back" + (different ? " to " + now + " frames." : "."), "", "Cancel"],
+    keep: ["No crackling with the larger audio buffer", "Keep using " + next + " frames?", "Keep It",
+      "Go Back" + (different ? " to " + now : "")]
+  }[advice.kind];
+  if ($("audio-advice-title").textContent !== title) $("audio-advice-title").textContent = title;
   if ($("audio-advice-text").textContent !== text) $("audio-advice-text").textContent = text;
   $("audio-try").hidden = advice.kind !== "try";
-  $("audio-keep").hidden = advice.kind === "next";
-  $("audio-dismiss").textContent = advice.kind === "next" ? "Cancel" : "Ignore";
+  $("audio-keep").hidden = !keep;
+  $("audio-keep").textContent = keep;
+  $("audio-dismiss").textContent = dismiss;
   $("audio-dismiss").classList.toggle("quiet", advice.kind !== "next");
   for (const id of ["audio-try", "audio-keep", "audio-dismiss"]) $(id).disabled = busy;
 }
@@ -1216,23 +1329,118 @@ function setupSources(game) {
     .sort((a, b) => b.date_code.localeCompare(a.date_code));
 }
 
-function showSetupOffer(active, busy) {
+function listSources(select, sources) {
+  const names = sources.map(other => other.name);
+  const options = sources.map(other => {
+    const twice = names.filter(name => name === other.name).length > 1;
+    return new Option(other.name + (twice ? " (" + other.path + ")" : ""), other.path);
+  });
+  // Replacing the options would close an open menu.
+  const key = list => Array.from(list, option => option.value + "|" + option.text).join("\n");
+  if (key(options) === key(select.options || [])) return;
+  const chosen = select.value;
+  select.replaceChildren(...options);
+  if (options.some(option => option.value === chosen)) select.value = chosen;
+}
+
+function showSetupOffer({active, busy, quiet}) {
   const sources = selected.folder_missing ? [] : setupSources(selected);
-  $("setup-offer").hidden = active || !sources.length || selected.has_setup;
-  $("copy-setup").hidden = !sources.length || !$("setup-offer").hidden;
+  $("setup-offer").hidden = quiet || !sources.length || selected.has_setup || hintHidden("import");
   if (sources.length) {
-    const name = sources.length === 1 ? sources[0].name : "another version";
-    $("setup-offer-text").textContent = "Want the settings and controls you use in " + name + "?";
+    listSources($("offer-from"), sources);
+    $("offer-from").hidden = sources.length < 2;
+    $("setup-offer-title").textContent = "Import your setup from " + (sources.length > 1 ? "another version" : sources[0].name) + "?";
   }
-  $("restore-setup").hidden = !selected.has_backups || Boolean(selected.folder_missing);
+  $("copy-setup").hidden = !sources.length || !$("setup-offer").hidden;
+  $("restore-setup").hidden = !selected.has_backups;
+  $("setup-line").hidden = $("copy-setup").hidden && $("restore-setup").hidden;
   for (const id of ["copy-setup", "setup-offer-copy", "restore-setup"]) $(id).disabled = active || busy;
 }
 
-function showTitle(game) {
-  $("profile").textContent = game.model;
-  $("profile").hidden = !$("profile").textContent;
-  $("title").textContent = game.name;
+async function hideHint(name) {
+  const game = selected;
+  Object.assign(game, await api("games/hide-hint", {path: game.path, hint: name}));
+  if (game === selected) updateStatus();
 }
+onClick("hint-dismiss", () => hideHint("configure"));
+onClick("offer-dismiss", () => hideHint("import"));
+
+function showTab(name = tab) {
+  tab = name;
+  // A missing game can't be changed, but its logs are still here.
+  const lost = Boolean(selected?.folder_missing), shown = lost ? "logs" : tab;
+  $("settings-tab").hidden = lost;
+  for (const id of ["settings", "logs"]) {
+    const button = $(id + "-tab");
+    button.setAttribute("aria-selected", String(id === shown));
+    button.tabIndex = id === shown ? 0 : -1;
+    $(id + "-panel").hidden = id !== shown;
+  }
+}
+
+function openTab(name) {
+  showTab(name);
+  if (!$("logs-panel").hidden) return perform($("refresh"), showLog);
+}
+for (const [name, other] of [["settings", "logs"], ["logs", "settings"]]) {
+  $(name + "-tab").onclick = () => openTab(name);
+  $(name + "-tab").onkeydown = event => {
+    const to = {ArrowLeft: other, ArrowRight: other, Home: "settings", End: "logs"}[event.key];
+    if (!to || $(to + "-tab").hidden) return;
+    event.preventDefault();
+    openTab(to);
+    $(to + "-tab").focus();
+  };
+}
+
+function showTitle(game) {
+  if (!renaming) $("title").textContent = game.name;
+}
+
+let renaming = null;
+function startRename() {
+  const game = selected, field = document.createElement("input");
+  field.value = game.name;
+  field.placeholder = game.detected_title || "";
+  field.setAttribute("aria-label", "Name");
+  renaming = save => {
+    renaming = null;
+    const name = field.value.trim();
+    showTitle(save && name ? {name} : game);
+    $("rename").hidden = false;
+    if (save) return saveName(game, name);
+  };
+  field.onblur = () => renaming?.(true);
+  field.onkeydown = event => {
+    if (event.isComposing || event.key !== "Enter" && event.key !== "Escape") return;
+    event.preventDefault();
+    renaming?.(event.key === "Enter");
+    $("rename").focus();
+  };
+  $("title").replaceChildren(field);
+  $("rename").hidden = true;
+  field.focus();
+  field.select();
+}
+$("rename").onclick = startRename;
+
+// An empty name goes back to the automatic one.
+async function saveName(game, name) {
+  if (name === game.name) return;
+  while (game.saving) await game.saving;
+  let failure;
+  game.saving = api("games/config", {path: game.path, config: {name}}, {keepalive: true})
+    .then(updated => { Object.assign(game, updated); }, error => { failure = error; })
+    .then(() => { delete game.saving; return true; });
+  await game.saving;
+  renderLibrary();
+  if (game === selected) showTitle(game);
+  if (failure) notice("Couldn’t rename " + game.name, failure.message);
+}
+onClick("open-folder", async () => {
+  const result = await api("actions/open-game-folder", {path: selected.path});
+  if (!result.ok) notice("Open folder", result.message);
+});
 
 // Match shlex.split quoting, keeping each original spelling for edits. An unfinished
 // quote or escape must never absorb a flag appended by another control.
@@ -1284,8 +1492,8 @@ function quoteScriptPath(path) {
 function commandFields() {
   return [
     {input: $("flags"), error: $("flags-error"), label: "extra spice2x flags"},
-    {input: $("pre-launch"), error: $("pre-launch-error"), label: "pre-launch script"},
-    {input: $("post-exit"), error: $("post-exit-error"), label: "post-exit script"},
+    {input: $("pre-launch"), error: $("pre-launch-error"), label: "script to run before the game"},
+    {input: $("post-exit"), error: $("post-exit-error"), label: "script to run after the game"},
   ];
 }
 
@@ -1358,7 +1566,6 @@ function showSettings(game) {
   }
   for (const field of fields) {
     if (field.type === "checkbox") field.checked = game.config[field.name];
-    else if (field.name === "name") field.value = game.name;
     else if (field.name === "extra_spice_args") field.value = game.flags;
     else field.value = game.config[field.name];
   }
@@ -1370,24 +1577,22 @@ function updateSettings(game) {
   const buffer = game.default_audio_buffer;
   $("audio-default").textContent = buffer ? "Default (" + buffer + " frames)" : "Default (not used)";
   $("backend-default").textContent = "Automatic (" + game.auto_audio + ")";
-  $("last-audio").textContent = game.last_audio ? "Last session: " + game.last_audio + "." : "";
-  $("last-audio").hidden = !game.last_audio;
   const controls = $("settings").elements;
   const rate = monitor => monitor?.refresh_hz ? Math.round(monitor.refresh_hz) + " Hz" : "";
   const main = monitors[0], panel = controls.panel.value;
   const sub = panel ? monitors.find(monitor => monitor.name === panel) : monitors[1];
   // Launch arguments can choose TDJ mode, so don't guess unless it's saved.
   $("refresh-default").textContent = "Automatic (" + (game.refresh_by_mode ? "120 Hz in TDJ, 60 Hz in LDJ" :
-    game.auto_refresh ? game.auto_refresh + " Hz" : ["desktop rate", rate(main)].filter(Boolean).join(", ")) + ")";
-  $("sub-refresh-default").textContent = "Keep desktop rate" + (rate(sub) ? " (" + rate(sub) + ")" : "");
-  $("orientation-default").textContent = "Keep desktop orientation" +
+    game.auto_refresh ? game.auto_refresh + " Hz" : ["same as desktop", rate(main)].filter(Boolean).join(", ")) + ")";
+  $("sub-refresh-default").textContent = "Same as desktop" + (rate(sub) ? " (" + rate(sub) + ")" : "");
+  $("orientation-default").textContent = "Same as desktop" +
     (main ? main.width < main.height ? " (portrait)" : " (landscape)" : "");
   // Only some games use these. A saved choice stays visible.
   controls.audio_preset.closest("label").hidden = !buffer && !controls.audio_preset.value;
   const subscreen = game.has_subscreen && monitors.length > 1;
   controls.panel.closest("label").hidden = !subscreen && !panel;
-  $("panel-hint").textContent = game.subscreen_by_mode ? "Show the touch panel on a second screen in TDJ mode."
-    : "Show the touch panel on a second screen.";
+  $("panel-hint").hidden = !game.subscreen_by_mode;
+  $("refresh-label").textContent = subscreen || panel ? "Main screen refresh rate" : "Screen refresh rate";
   controls.sub_refresh.closest("label").hidden = controls.sub_refresh.value === "keep" && !subscreen;
   const iidx = game.model === "LDJ";
   // spicecfg covers these. Older saved choices still need a way to turn them off.
@@ -1395,7 +1600,6 @@ function updateSettings(game) {
   controls.gpu_profile.closest("label").hidden = !hasAmdgpu && controls.gpu_profile.value === "auto";
   controls.wine_effects.closest("label").hidden = !["JDZ", "KDZ", "LDJ", "KFC"].includes(game.model) && !controls.wine_effects.checked;
   controls.wine_keysounds.closest("label").hidden = !iidx && !controls.wine_keysounds.checked;
-  $("audio-fallbacks").hidden = !$("audio-fallbacks").querySelector("label:not([hidden])");
   $("wine-prefix").textContent = game.config.wine_prefix;
   $("own-prefix").hidden = !game.config.wine_prefix;
   syncFlagControls();
@@ -1403,6 +1607,7 @@ function updateSettings(game) {
 }
 
 function selectGame(game, {keepMarks = false} = {}) {
+  renaming?.(true);
   clearTimeout(saveTimer);
   dirty = false;
   saveStatus("");
@@ -1420,14 +1625,17 @@ function selectGame(game, {keepMarks = false} = {}) {
   showTitle(game);
   $("directory").textContent = game.path;
   showSettings(game);
-  $("advanced-settings").open = $("logs").open = $("report-details").open = false;
-  showDetails(false);
-  $("log").textContent = "";
-  showLogChoices([]);
-  showHealth();
+  $("advanced-settings").open = checksOpen = false;
+  $("offer-account").checked = true;
+  showReport(false);
+  logChoice = "";
+  showSessions([]);
+  paintLog($("log"), "");
+  logShown = null;
   updateStatus();
   syncSetup();
   window.scrollTo(0, 0);
+  openTab(crashes.has(game.path) ? "logs" : "settings");
 }
 
 $("advanced-settings").addEventListener("toggle", () => {
@@ -1542,12 +1750,12 @@ async function browse(path, fromNativePicker = false) {
       status.className = "warning";
       status.textContent = "Go up one level to " + (locating ? "use" : "add") + " the game folder that contains modules.";
     } else if (locating) {
-      status.className = folder.in_library ? "warning" : folder.has_game_data ? "live" : "muted";
+      status.className = folder.in_library ? "warning" : folder.has_game_data ? "ok" : "muted";
       status.textContent = folder.in_library ? "This folder is already in your library."
         : folder.has_game_data ? (folder.detected_title || "Game data") + " found."
           : "Open the game’s folder, then click Use This Folder.";
     } else if (folder.has_game_data) {
-      status.className = "live";
+      status.className = "ok";
       status.textContent = (folder.detected_title || "Game data") +
         (folder.has_spice ? " found with spice2x." : " found. You can install spice2x after adding the game.");
     } else if (folder.has_spice) {
@@ -1612,7 +1820,7 @@ async function browse(path, fromNativePicker = false) {
 let locating = null;
 async function locateGame(game, path) {
   const result = await api("games/locate", {path: game.path, folder: path});
-  for (const saved of [reports, fingerprints, stopping, exits, launchModes, modeProblems]) saved.delete(game.path);
+  for (const saved of [reports, fingerprints, stopping, crashes, launchModes, modeProblems]) saved.delete(game.path);
   const index = games.indexOf(game);
   if (index >= 0) games.splice(index, 1, result.game);
   else games.push(result.game);
@@ -1735,20 +1943,30 @@ async function pickScript(input, title) {
     await applyPickedScript(input, result.path);
   }
 }
-onClick("pick-pre-launch", () => pickScript($("pre-launch"), "Choose a pre-launch script"));
-onClick("pick-post-exit", () => pickScript($("post-exit"), "Choose a post-exit script"));
+onClick("pick-pre-launch", () => pickScript($("pre-launch"), "Choose a script to run before the game"));
+onClick("pick-post-exit", () => pickScript($("post-exit"), "Choose a script to run after the game"));
 $("script-browse").onsubmit = event => {
   event.preventDefault();
   browseScripts($("script-location").value);
 };
 $("script-picker").onclose = () => { scriptBrowseRequest++; };
 $("script-cancel").onclick = () => $("script-picker").close();
-async function removeGames(list) {
-  const several = list.length > 1;
+function confirmRemoval(list) {
+  const dialog = $("remove-dialog"), several = list.length > 1;
   const names = list.slice(0, 12).map(game => game.name);
   if (list.length > names.length) names.push("and " + (list.length - names.length) + " more");
-  if (!confirm("Remove " + (several ? list.length + " games" : names[0]) + " from your library? " +
-               "Your files and saved settings will stay where they are." + (several ? "\n\n" + names.join("\n") : ""))) return;
+  $("remove-title").textContent = "Remove " + (several ? list.length + " games" : names[0]) + "?";
+  $("remove-names").textContent = several ? names.join("\n") : "";
+  $("remove-cancel").onclick = () => dialog.close();
+  $("remove-confirm").onclick = () => dialog.close("remove");
+  dialog.returnValue = "";
+  dialog.showModal();
+  return new Promise(resolve => { dialog.onclose = () => resolve(dialog.returnValue === "remove"); });
+}
+
+async function removeGames(list) {
+  const several = list.length > 1;
+  if (!await confirmRemoval(list)) return;
   if (!await flushSettings({leaving: true})) return;
   const focused = $("library").contains(document.activeElement);
   const index = games.indexOf(list[0]);
@@ -1764,7 +1982,7 @@ async function removeGames(list) {
   }
   games = games.filter(game => !removed.includes(game));
   for (const {path} of removed) {
-    for (const saved of [reports, fingerprints, stopping, exits, launchModes]) saved.delete(path);
+    for (const saved of [reports, fingerprints, stopping, crashes, launchModes, modeProblems]) saved.delete(path);
   }
   if (removed.includes(selected)) selectGame(games[Math.min(index, games.length - 1)]);
   else renderLibrary();
@@ -1776,18 +1994,30 @@ const removeMarked = () => perform($("remove-marked"), () => removeGames(games.f
 $("remove-marked").onclick = removeMarked;
 onClick("remove", () => removeGames([selected]));
 
+// Problems stay in view. "Saved" shows up next to the setting that changed.
 function saveStatus(message, warning = false) {
-  clearTimeout(statusTimer);
   const status = $("save-status");
   status.textContent = message;
-  status.classList.toggle("warning", warning);
-  if (message === "Saved") statusTimer = setTimeout(() => saveStatus(""), 1800);
+  status.className = warning ? "warning" : "sr";
+}
+
+function showSaved(message) {
+  const label = edited?.closest("label");
+  for (const old of document.querySelectorAll(".saved")) old.remove();
+  if (!label) return;
+  const mark = document.createElement("span");
+  mark.className = "saved";
+  mark.setAttribute("aria-hidden", "true");  // The status above already announces it.
+  mark.textContent = message;
+  (edited.type === "checkbox" ? label : label.firstElementChild).append(mark);
+  setTimeout(() => mark.remove(), 2200);
 }
 
 function editSettings(target) {
   if (target === $("autoorientation")) {
     $("flags").value = setFlag(parseFlags($("flags").value), target.id, target.value);
   }
+  edited = target;
   syncFlagControls();
   updateAdvancedBadge();
   // Unfinished quotes wait for a fix. Every other setting still saves.
@@ -1804,33 +2034,23 @@ function editSettings(target) {
   }
 }
 
-function pendingConfig(game) {
+function pendingConfig() {
   const config = {};
   for (const field of fields) {
     config[field.name] = field.type === "checkbox" ? field.checked : field.value;
   }
-  config.name = config.name.trim();
-  if (config.name === game.name) delete config.name;
   for (const {input} of commandFields()) {
     if (input && !parseFlags(input.value)) delete config[input.name];
   }
   return config;
 }
 
-// A new automatic name must reach the name field too, or the next save would store the old one as the player's choice.
-function updateGame(game, updated) {
-  const field = $("settings").elements.name;
-  const unedited = game === selected && field.value === game.name;
-  Object.assign(game, updated);
-  if (unedited && field.value !== game.name) field.value = game.name;
-}
-
 async function saveSettings(game) {
-  const config = pendingConfig(game);
+  const config = pendingConfig();
   dirty = false;
   saveStatus("Saving…");
   try {
-    updateGame(game, await api("games/config", {path: game.path, config}));
+    Object.assign(game, await api("games/config", {path: game.path, config}));
   } catch (error) {
     if (game !== selected) return false;
     dirty = true;
@@ -1844,10 +2064,10 @@ async function saveSettings(game) {
   updateSettings(game);
   updateStatus();
   if (!dirty) {
-    const name = $("settings").elements.name;
-    if (document.activeElement !== name) name.value = game.name;
-    if (!invalidCommandField()) saveStatus("Saved");
+    const message = running.has(game.path) ? "Saved for next launch" : "Saved";
+    if (!invalidCommandField()) saveStatus(message);
     else saveStatus(flagsUnsaved, true);
+    if (edited !== invalidCommandField()?.input) showSaved(message);
   }
   if (!fixProgress) checkSetup({silent: true});
   return true;
@@ -1876,6 +2096,7 @@ async function flushSettings({leaving = false, automatic = false} = {}) {
   if (game && game === selected && broken) {
     saveStatus(flagsUnsaved, true);
     if (leaving) return confirm("Your " + broken.label + " has an unfinished quote or backslash. Discard it?");
+    showTab("settings");
     $("advanced-settings").open = true;
     broken.input.focus();
     return false;
@@ -1885,9 +2106,10 @@ async function flushSettings({leaving = false, automatic = false} = {}) {
 
 // Closing the window can beat the typing delay. The launcher waits for this request before it exits.
 window.addEventListener("pagehide", () => {
+  if (!closed) renaming?.(true);
   if (!selected || !dirty || closed || selected.folder_missing) return;
   clearTimeout(saveTimer);
-  api("games/config", {path: selected.path, config: pendingConfig(selected)}, {keepalive: true}).catch(() => {});
+  api("games/config", {path: selected.path, config: pendingConfig()}, {keepalive: true}).catch(() => {});
 });
 
 $("settings").oninput = ({target}) => {
@@ -1898,7 +2120,6 @@ $("settings").onchange = ({target}) => {
 };
 $("settings").addEventListener("blur", ({target}) => {
   if (!selected || target.type !== "text") return;
-  if (target.name === "name" && !dirty && !selected.saving) target.value = selected.name;
   flushSettings({automatic: true});
 }, true);
 $("settings").onsubmit = event => {
@@ -1906,7 +2127,7 @@ $("settings").onsubmit = event => {
   flushSettings();
 };
 $("settings").onkeydown = event => {
-  // With two text inputs and no submit button, Enter needs an explicit submit.
+  // With several text inputs and no submit button, Enter needs an explicit submit.
   if (event.key === "Enter" && event.target.type === "text" && !event.isComposing) {
     event.preventDefault();
     $("settings").requestSubmit();
@@ -1915,6 +2136,7 @@ $("settings").onkeydown = event => {
 document.addEventListener("keydown", event => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && selected) {
     event.preventDefault();
+    renaming?.(true);
     if (!$("settings").inert && !document.querySelector("dialog[open]")) flushSettings();
   }
 });
@@ -1925,11 +2147,10 @@ async function refreshGame(game) {
   // A concurrent save or install supersedes this snapshot.
   if (game.saving || game.config !== config || !games.includes(game)) return false;
   const returned = game.folder_missing && !updated.folder_missing;
-  updateGame(game, updated);
+  Object.assign(game, updated);
   renderLibrary();
   if (returned) {
     reports.delete(game.path);  // It may have changed while it was away.
-    if (game === selected) showHealth();
   }
   if (game === selected) {
     showTitle(game);
@@ -1949,10 +2170,7 @@ async function checkSetup({refresh = false, silent = false} = {}) {
   const pending = !silent || !previous?.result || Boolean(previous.pending);
   const report = {pending, result: previous?.result};
   reports.set(game.path, report);
-  if (pending) {
-    showHealth();
-    updateStatus();
-  }
+  if (pending) updateStatus();
   try {
     report.result = await api("games/check", {path: game.path});
     return report.result;
@@ -1966,10 +2184,7 @@ async function checkSetup({refresh = false, silent = false} = {}) {
     }
   } finally {
     report.pending = false;
-    if (game === selected && reports.get(game.path) === report) {
-      showHealth();
-      updateStatus();
-    }
+    if (game === selected && reports.get(game.path) === report) updateStatus();
   }
 }
 
@@ -1986,6 +2201,7 @@ async function syncSetup() {
       if (!game.folder_missing) {
         game.folder_missing = true;
         refreshHealth();
+        openTab(tab);
       }
       return;
     }
@@ -2019,8 +2235,11 @@ window.addEventListener("focus", syncOnFocus);
 document.addEventListener("visibilitychange", syncOnFocus);
 setInterval(syncSetup, 3000);
 
-onClick("check", () => checkSetup({refresh: true}));
-onClick("diagnostics", async () => {
+onClick("check", async () => {
+  await checkSetup({refresh: true});
+  if (selected && setupState().kind === "ready") toast("Everything you need is installed.");
+});
+async function openDiagnostics() {
   const game = selected;
   if (!await flushSettings()) return;
   const {id, setup, logs} = await api("games/diagnostics", {path: game.path});
@@ -2028,7 +2247,7 @@ onClick("diagnostics", async () => {
   const dialog = $("share");
   const show = () => {
     $("share-error").textContent = "";
-    $("share-text").textContent = [setup, $("share-logs").checked && logs].filter(Boolean).join("\n\n");
+    paintLog($("share-text"), [setup, $("share-logs").checked && logs].filter(Boolean).join("\n\n"));
   };
   $("share-logs").checked = true;
   $("share-logs-row").hidden = !logs;
@@ -2043,7 +2262,9 @@ onClick("diagnostics", async () => {
   show();
   dialog.showModal();
   $("share-text").scrollTop = 0;
-});
+}
+onClick("diagnostics", openDiagnostics);
+onClick("crash-share", openDiagnostics);
 
 let versionRequest = 0;
 // Resolves to "stable" or "prerelease", or to null when cancelled.
@@ -2139,15 +2360,13 @@ async function runFixes(actions) {
   try {
     for (const [index, action] of actions.entries()) {
       const step = actions.length > 1 ? " (" + (index + 1) + "/" + actions.length + ")" : "";
+      fixing = action;
       fixProgress = fixes[action].progress + step + "…";
-      if (selected) {
-        showHealth();
-        updateStatus();
-      }
+      updateStatus();
       const result = await api("actions/" + action, {path: game.path, channel, approved});
       if (!result.ok) throw new Error(result.message);
       if (result.game) {
-        updateGame(game, result.game);
+        Object.assign(game, result.game);
         invalidateHealth(game.path);
         if (result.stubs_installed || action === "fix-lights") sharedChanged = true;
         if (game === selected) {
@@ -2165,18 +2384,16 @@ async function runFixes(actions) {
     // Earlier installs may have succeeded even if a later one failed.
     if (sharedChanged) for (const path of reports.keys()) invalidateHealth(path);
     $("settings").inert = false;
-    fixProgress = "";
-    refreshHealth();
+    fixProgress = fixing = "";
+    await refreshHealth();
   }
 }
 
 for (const button of document.querySelectorAll("[data-action]")) {
   button.onclick = () => perform(button, async () => {
     const action = button.dataset.action;
-    const data = {path: selected.path};
-    if (action === "create-shortcut") data.desktop_copy = $("desktop-copy").checked;
-    const result = await api("actions/" + action, data);
-    if (!result.ok) notice(button.textContent, result.message);
+    const result = await api("actions/" + action, {path: selected.path, place: button.dataset.place});
+    if (!result.ok) notice("Couldn’t add this shortcut", result.message);
     else toast(result.message);
   });
 }
@@ -2188,9 +2405,9 @@ async function launch(mode) {
   launchModes.set(path, mode);
   running.add(path);
   stopping.delete(path);
-  exits.delete(path);
+  crashes.delete(path);
   modeProblems.delete(path);
-  if (selected?.path === path) $("log-choice").value = "";
+  if (selected?.path === path) logChoice = "";
   renderLibrary();
 }
 onClick("play", () => launch("play"));
@@ -2209,7 +2426,7 @@ onClick("audio-keep", async () => {
   await flushSettings();
 });
 function showReplacedSetup(game, updated) {
-  updateGame(game, updated);
+  Object.assign(game, updated);
   reports.delete(game.path);
   fingerprints.delete(game.path);
   renderLibrary();
@@ -2220,41 +2437,65 @@ function showReplacedSetup(game, updated) {
   }
 }
 
+// Each import and restore makes a backup that undoes it.
+function undoSetup(game, backup, cards) {
+  return async () => {
+    // Settings changed since then belong to the new setup, so save them first.
+    if (!await flushSettings()) return;
+    $("settings").inert = true;
+    try {
+      const undone = await api("games/restore-setup", {path: game.path, backup, cards});
+      showReplacedSetup(game, undone.game);
+      toast("Your setup is back to how it was.");
+    } finally {
+      $("settings").inert = false;
+    }
+  };
+}
+
+async function importSetup(game, from, account) {
+  $("settings").inert = true;
+  let result;
+  try {
+    result = await api("games/copy-setup", {path: game.path, from: from.path, account});
+  } finally {
+    $("settings").inert = false;
+  }
+  $("copy-dialog").close();
+  showReplacedSetup(game, result.game);
+  const title = "Setup imported from " + from.name;
+  const done = () => toast(title + ".", undoSetup(game, result.undo, account));
+  if (result.message) notice(title, result.message, done);
+  else done();
+}
+onClick("setup-offer-copy", async () => {
+  const game = selected, from = games.find(item => item.path === $("offer-from").value);
+  if (from && await flushSettings() && selected === game) await importSetup(game, from, $("offer-account").checked);
+});
+
 async function openCopy() {
   const game = selected;
   if (!await flushSettings() || selected !== game) return;
   const sources = setupSources(game);
   if (!sources.length) return;
-  const source = () => sources[$("copy-from").selectedIndex];
-  const names = sources.map(other => other.name);
-  $("copy-from").replaceChildren(...sources.map(other => {
-    const twice = names.filter(name => name === other.name).length > 1;
-    return new Option(other.name + (twice ? " (" + other.path + ")" : ""), other.path);
-  }));
-  const show = () => $("copy-cards-row").hidden = !source().has_cards || Boolean(game.config.wine_prefix);
-  $("copy-from").onchange = show;
-  $("copy-cards").checked = false;
+  listSources($("copy-from"), sources);
+  $("copy-from").selectedIndex = 0;
+  $("copy-from-row").hidden = sources.length < 2;
+  $("copy-title").textContent = "Import setup" + (sources.length > 1 ? "" : " from " + sources[0].name) + "?";
+  $("copy-to").textContent = game.name;
+  $("copy-account").checked = true;
   $("copy-error").textContent = "";
-  $("copy-replaces").textContent = game.has_setup ? "This replaces the setup " + game.name + " has now." : "";
   $("copy-cancel").onclick = () => $("copy-dialog").close();
   $("copy-confirm").onclick = () => perform($("copy-confirm"), async () => {
     $("copy-error").textContent = "";
-    const from = source();
-    const cards = !$("copy-cards-row").hidden && $("copy-cards").checked;
     $("copy-cancel").disabled = true;  // It can't be stopped halfway.
-    let result;
     try {
-      result = await api("games/copy-setup", {path: game.path, from: from.path, cards});
+      await importSetup(game, sources[$("copy-from").selectedIndex], $("copy-account").checked);
     } finally {
       $("copy-cancel").disabled = false;
     }
-    $("copy-dialog").close();
-    showReplacedSetup(game, result.game);
-    if (result.message) notice("Setup copied from " + from.name, result.message);
-    else toast("Setup copied from " + from.name + ".");
   });
   $("copy-dialog").oncancel = event => { if ($("copy-cancel").disabled) event.preventDefault(); };
-  show();
   $("copy-dialog").showModal();
 }
 function backupDate(seconds) {
@@ -2278,8 +2519,8 @@ async function openRestore() {
   const choose = backup => {
     chosen = backup;
     $("restore-cards-row").hidden = !backup?.cards;
-    $("restore-cards-text").textContent = backup?.cards === "remove" ? "Remove my cards. There were none then"
-      : "Replace my cards with the ones from then";
+    $("restore-cards-text").textContent = backup?.cards === "remove" ? "Also remove my cards, because this backup has none"
+      : "Also replace my cards with the ones in this backup";
     $("restore-cards").checked = Boolean(backup?.cards && !backup.changes.length);
     $("restore-cards").onchange();
   };
@@ -2296,7 +2537,9 @@ async function openRestore() {
     const date = document.createElement("b");
     date.textContent = backupDate(backup.time);
     const reason = document.createElement("small");
-    reason.textContent = backup.label;
+    // The terminal says "copy", but this page calls it an import.
+    reason.textContent = backup.reason !== "copy" ? backup.label
+      : "Before importing " + (backup.source ? "from " + backup.source : "a setup");
     const changes = document.createElement("small");
     changes.textContent = useful(backup) ? "Changes " + new Intl.ListFormat("en-GB").format(backup.changes.length ? backup.changes : ["cards"])
       : "Same as now";
@@ -2321,28 +2564,18 @@ async function openRestore() {
     $("restore-dialog").close();
     showReplacedSetup(game, result.game);
     const note = result.message ? " " + result.message : "";
-    toast("Setup restored." + note, async () => {
-      // Settings changed since then belong to the restored setup, so save them first.
-      if (!await flushSettings()) return;
-      $("settings").inert = true;
-      try {
-        const undone = await api("games/restore-setup", {path: game.path, backup: result.undo, cards});
-        showReplacedSetup(game, undone.game);
-        toast("Your setup is back to how it was.");
-      } finally {
-        $("settings").inert = false;
-      }
-    });
+    toast("Setup restored." + note, undoSetup(game, result.undo, cards));
   });
   $("restore-dialog").oncancel = event => { if ($("restore-cancel").disabled) event.preventDefault(); };
   $("restore-dialog").showModal();
 }
 onClick("restore-setup", openRestore);
 onClick("copy-setup", openCopy);
-onClick("setup-offer-copy", openCopy);
 onClick("audio-dismiss", () => answerAdvice("dismiss-audio-advice"));
+let stopFocused = false;  // The game can take a while to close.
 onClick("stop", async () => {
   const path = selected.path;
+  stopFocused = true;
   stopping.add(path);
   try {
     await api("games/stop", {path});
@@ -2352,66 +2585,160 @@ onClick("stop", async () => {
   }
 });
 
-function showLogChoices(logs) {
-  const select = $("log-choice");
-  const chosen = select.value;
-  const options = [new Option("Latest", "")];
+// The crash itself is over once it's dismissed or the game starts again.
+$("crash-dismiss").onclick = () => {
+  crashes.delete(selected.path);
+  updateStatus();
+  $(tab + "-tab").focus();
+};
+
+function dayOf(seconds) {
+  const date = new Date(seconds * 1000), now = new Date();
+  const day = value => new Date(value.getFullYear(), value.getMonth(), value.getDate());
+  const ago = Math.round((day(now) - day(date)) / 86400000);
+  return ["Today", "Yesterday"][ago] ||
+    date.toLocaleDateString([], {day: "numeric", month: "short", ...(date.getFullYear() === now.getFullYear() ? {} : {year: "numeric"})});
+}
+
+let sessionsShown = "";
+function showSessions(logs) {
+  const chosen = logs.find(log => log.name === logChoice) || logs[0];
+  $("sessions").hidden = $("log-tools").hidden = !logs.length;
+  const status = $("log-status");
+  const text = chosen?.live ? "Updates while you play" : chosen?.exit_code ? "Exit code " + chosen.exit_code : "";
+  if (status.textContent !== text) status.textContent = text;
+  status.className = chosen?.live ? "ok" : "bad";
+  // Only draw them again when something changed, so the focus and scroll position stay.
+  const key = JSON.stringify([chosen?.name, new Date().toDateString(), logs]);
+  if (key === sessionsShown) return;
+  sessionsShown = key;
+  const focused = $("sessions").contains(document.activeElement);
+  const groups = [];
   for (const log of logs) {
-    const time = new Date(log.ended * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"});
-    options.push(new Option((log.mode === "cfg" ? "Configure" : "Play") + ", " + time + (log.failed ? " (failed)" : ""), log.name));
+    const day = dayOf(log.ended);
+    let group = groups.at(-1);
+    if (group?.day !== day) {
+      const heading = document.createElement("h3");
+      heading.textContent = day;
+      heading.setAttribute("aria-hidden", "true");
+      group = {day, element: document.createElement("div")};
+      group.element.setAttribute("role", "group");
+      group.element.setAttribute("aria-label", day);
+      group.element.append(heading);
+      groups.push(group);
+    }
+    const row = document.createElement("button");
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", String(log === chosen));
+    row.tabIndex = log === chosen ? 0 : -1;
+    const kind = document.createElement("em");
+    kind.className = log.failed ? "bad" : log.live ? "ok" : "";
+    const configure = log.mode === "cfg";
+    kind.textContent = log.failed ? "Crashed" : log.live ? configure ? "Open" : "Playing" : configure ? "Configure" : "Play";
+    if (log.failed && configure) row.setAttribute("aria-label", dayTime(log.ended) + ", Configure crashed");
+    row.append(icon(configure ? "pad" : "i-run"), dayTime(log.ended), kind);
+    row.onclick = () => chooseLog(log.name);
+    row.onkeydown = event => {
+      const index = logs.indexOf(log);
+      const to = {ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: logs.length - 1}[event.key];
+      if (to === undefined) return;
+      event.preventDefault();
+      if (logs[to]) chooseLog(logs[to].name);
+    };
+    group.element.append(row);
   }
-  // Replacing the options would close an open menu, so leave them alone unless they changed.
-  const key = list => Array.from(list, option => option.value + "|" + option.text).join("\n");
-  if (key(options) !== key(select.options)) {
-    select.replaceChildren(...options);
-    select.value = options.some(option => option.value === chosen) ? chosen : "";
-  }
-  select.hidden = logs.length < 2;
-  $("open-logs").disabled = !logs.length;
+  $("sessions").replaceChildren(...groups.map(group => group.element));
+  if (focused) $("sessions").querySelector("[aria-selected=true]")?.focus();
+}
+const dayTime = seconds => new Date(seconds * 1000).toLocaleTimeString([], {timeStyle: "short"});
+
+function chooseLog(name) {
+  logChoice = name;
+  $("sessions").querySelector("[tabindex='0']")?.focus();
+  return showLog().catch(error => notice("Couldn’t load the log", error.message));
+}
+
+// Colour lines by the level at the start only, with or without a time before it. Phrases change between versions.
+const LEVEL = /^(\s{0,9}\[?[\d/.\- ]{0,24}?(\d\d:\d\d:\d\d)[\d.,]{0,9}\]?\s{0,9})?([IMWF])(:.*)$/;
+function paintLog(target, text) {
+  const lines = text ? text.split("\n") : [];
+  target.replaceChildren(...lines.map(line => {
+    const row = document.createElement("span"), match = LEVEL.exec(line);
+    if (!match) {
+      row.className = "none";
+      row.textContent = line || " ";
+      return row;
+    }
+    const [, before, time, level, rest] = match;
+    if (level === "W" || level === "F") row.className = level;
+    if (time) {
+      const stamp = document.createElement("i");
+      stamp.textContent = time;
+      stamp.title = before.trim();
+      row.append(stamp, "  ");
+    }
+    const letter = document.createElement("b");
+    letter.textContent = level;
+    row.append(letter, rest);
+    return row;
+  }));
 }
 
 async function readLog(path) {
   const game = games.find(item => item.path === path);
   if (!game) return;
   const wasRunning = running.has(path);
-  const chosen = game === selected ? $("log-choice").value : "";
+  const chosen = game === selected ? logChoice : "";
   const result = await api("games/log?path=" + encodeURIComponent(path) + (chosen ? "&log=" + encodeURIComponent(chosen) : ""));
   // A concurrent poll or launch may already have moved on to the next state.
   if (wasRunning !== running.has(path) || !games.includes(game)) return;
   if (result.has_prefix != null) game.has_prefix = result.has_prefix;
+  let crashed = false, stopped = false;
   if (result.running !== wasRunning) {
     if (result.running) {
       running.add(path);
       stopping.delete(path);
     } else {
       running.delete(path);
-      const statusVisible = game === selected && $("launch-status").getBoundingClientRect().bottom > 0;
-      if (!stopping.has(path) && result.exit_code && !statusVisible) {
-        const name = launchModes.get(path) === "cfg" ? "spicecfg" : game.name;
-        toast(name + " closed unexpectedly (code " + result.exit_code + ").");
+      stopped = true;
+      crashed = !stopping.has(path) && Boolean(result.exit_code);
+      stopping.delete(path);
+      if (crashed) crashes.add(path);
+      if (crashed && game !== selected) {
+        toast((launchModes.get(path) === "cfg" ? "spicecfg" : game.name) + " closed unexpectedly.");
       }
     }
     renderLibrary();
   }
-  exits.set(path, result.exit_code);
   modeProblems.set(path, result.mode_problem);
-  if (selected === game && chosen === $("log-choice").value) {
-    showLogChoices(result.logs);
-    if (chosen && !$("log-choice").value && result.logs.length) {
+  if (selected === game && chosen === logChoice) {
+    if (chosen && result.logs.length && !result.logs.some(log => log.name === chosen)) {
+      logChoice = "";
       await readLog(path);
     } else {
-      const log = $("log");
-      const text = result.log || "Launch this game to see its log here.";
-      if (log.textContent !== text) {
-        const follow = $("logs").open && log.scrollHeight - log.clientHeight - log.scrollTop < 40;
-        log.textContent = text;
+      showSessions(result.logs);
+      const log = $("log"), text = result.log || "Logs show up here after you play.";
+      if (logShown !== path + text) {
+        const follow = log.scrollHeight - log.clientHeight - log.scrollTop < 40;
+        paintLog(log, text);
         if (follow) log.scrollTop = log.scrollHeight;
+        logShown = path + text;
       }
       $("copy").disabled = !result.log;
     }
   }
-  if (selected === game) updateStatus();
-  if (wasRunning && !result.running) {
+  if (selected === game) {
+    updateStatus();
+    if (stopped && stopFocused && document.activeElement === document.body) $("play").focus({preventScroll: true});
+    if (crashed) {
+      logChoice = "";
+      showTab("logs");
+      await showLog();
+      $("crash").scrollIntoView({block: "nearest"});
+    }
+  }
+  if (stopped) {
+    stopFocused = false;
     try {
       await refreshGame(game);
       if (launchModes.get(path) === "cfg") {
@@ -2419,7 +2746,7 @@ async function readLog(path) {
         if (game === selected) refreshHealth();
       }
     } catch (error) {
-      toast("Couldn’t refresh " + game.name + ". Open Details and click Check again.");
+      toast("Couldn’t refresh " + game.name + ". Click Check Again.");
     }
   }
 }
@@ -2427,27 +2754,15 @@ async function readLog(path) {
 async function showLog() {
   const game = selected;
   await readLog(game.path);
-  if (selected === game && $("logs").open) {
-    $("log").scrollTop = $("log").scrollHeight;
-    $("logs").scrollIntoView({block: "start"});
-  }
+  if (selected === game) $("log").scrollTop = $("log").scrollHeight;
 }
-$("logs").ontoggle = () => {
-  if ($("logs").open) perform($("refresh"), showLog);
-};
-$("log-choice").onchange = () => showLog().catch(error => notice("Couldn’t load the log", error.message));
-onClick("view-log", () => {
-  $("log-choice").value = "";
-  if ($("logs").open) return showLog();
-  $("logs").open = true;
-});
 onClick("refresh", () => readLog(selected.path));
 onClick("open-logs", async () => {
   const result = await api("actions/open-logs", {path: selected.path});
   if (!result.ok) notice("Log folder", result.message);
 });
 onClick("copy", async () => {
-  const chosen = $("log-choice").value;
+  const chosen = logChoice;
   const result = await api("games/log-to-copy?path=" + encodeURIComponent(selected.path) + (chosen ? "&log=" + encodeURIComponent(chosen) : ""));
   await copyText(result.log, "Log copied. Private details are hidden.");
 });
