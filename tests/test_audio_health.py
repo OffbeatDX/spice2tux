@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 import struct
 import tempfile
@@ -128,15 +129,36 @@ class AdviceTests(unittest.TestCase):
         audio_health.record(self.state, bad)
         audio_health.record(self.state, Session(1.0, "Wine WASAPI", trial="low"))
         self.assertEqual(audio_health.advice(self.state, "LDJ", self.saved), {"kind": "next", "preset": "low"})
-        self.saved.audio_preset = "safe"  # Choosing a buffer cancels it.
-        self.assertEqual(upcoming(), "")
-        self.saved.audio_preset = "ultra-low"
+        audio_health.record(self.state, session((32, 128), trial="low"))
+        audio_health.settings_changed(self.state, "LDJ", self.saved)
+        self.assertEqual(upcoming(), "low")
+        # Choosing a buffer or backend cancels it, even if the player goes back later.
+        for key, value in (("audio_preset", "safe"), ("audio", "wasapi")):
+            changed = config.GameConfig(**{"audio_preset": "ultra-low", key: value})
+            audio_health.settings_changed(self.state, "LDJ", changed)
+            self.assertEqual(upcoming(), "")
+            self.advice(bad, bad)
+            audio_health.try_next(self.state, "LDJ", self.saved)
+            self.assertEqual(upcoming(), "low")
         audio_health.record(self.state, session((32, 32), trial="low"))
         self.assertEqual(upcoming(), "")
         self.assertEqual(audio_health.advice(self.state, "LDJ", self.saved)["kind"], "keep")
         for value in (3, {"preset": []}, {"preset": "huge", "from": [16, 16]}):
-            audio_health._save(self.state, next=value)
+            (self.state / "audio.json").write_text(json.dumps({"next": value}))
             self.assertEqual(upcoming(), "")
+
+    def test_a_finishing_game_and_a_click_both_count(self):
+        bad = session(dropouts=12)
+        self.advice(bad, bad)
+        with audio_health._editing(self.state) as data:
+            thread = threading.Thread(target=audio_health.record, args=(self.state, session(dropouts=99)))
+            thread.start()
+            thread.join(0.1)
+            self.assertTrue(thread.is_alive())  # Waits for its turn.
+            data["dismissed"] = "mine"
+        thread.join(5)
+        self.assertEqual(audio_health.sessions(self.state)[0].dropouts, 99)
+        self.assertEqual(audio_health._load(self.state)["dismissed"], "mine")
 
     def test_trials_never_lead_to_a_smaller_buffer(self):
         bad = session(dropouts=12)
@@ -171,7 +193,7 @@ class AdviceTests(unittest.TestCase):
             self.assertEqual(audio_health.sessions(self.state), [])
         base = '"ended": 1, "backend": "PipeWire"'
         for extra, count in (("", 1), (', "seconds": 5', 1), (', "seconds": NaN', 0), (', "dropouts": -1', 0),
-                             (', "block": 1.5', 0), (', "trial": 3', 0)):
+                             (', "block": 1.5', 0), (', "block": 1' + "0" * 400, 1), (', "trial": 3', 0)):
             (self.state / "audio.json").write_text('{"sessions": [{' + base + extra + "}]}")
             self.assertEqual(len(audio_health.sessions(self.state)), count, extra)
 

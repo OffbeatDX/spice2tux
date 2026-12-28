@@ -1352,6 +1352,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         for pref in buffers.values():
             if pref.override:
                 pref.save(pref.override)
+        audio_health.settings_changed(state_dir, info.profile, saved)
         print(f"Saved game configuration to {path}")
     if registering:
         config.register_game(game_dir, saved.name, info.model, info.profile)

@@ -392,6 +392,7 @@ def _register(folder: Path, changes: dict | None = None, *, refresh: bool = Fals
     name = "" if refresh else saved.name
     if changes is not None:
         config.save_game_config(state_dir, saved)
+        audio_health.settings_changed(state_dir, info.profile, saved)
         if "name" in changes and not name:
             name = config.automatic_name(folder, info.model)
     config.register_game(folder, name, info.model, info.profile)
@@ -480,7 +481,8 @@ def _action(action: str, data: dict) -> dict:
         saved = config.load_game_config(state_dir)
         info = game.resolve_game(folder, _prefix(state_dir, saved), saved.extra_spice_args)
         change = audio_health.try_next if action == "try-audio-advice" else audio_health.dismiss
-        change(state_dir, info.profile, saved)
+        if audio.use_bridge(saved.audio, info.options):
+            change(state_dir, info.profile, saved)
         return {"ok": True}
     if action == "open-logs":
         folder = _path(data.get("path"))

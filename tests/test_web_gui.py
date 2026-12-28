@@ -1717,6 +1717,13 @@ class ServerTests(IsolatedLibrary):
             self.assertEqual(self.request("/api/state")["games"][0]["audio_advice"]["preset"], "safe")
             info.options["wasapishared"] = ""
             self.assertIsNone(self.request("/api/state")["games"][0]["audio_advice"])
+            self.request("/api/actions/try-audio-advice", {"path": self.path})  # The page hasn't refreshed yet.
+            del info.options["wasapishared"]
+            self.assertEqual(self.request("/api/state")["games"][0]["audio_advice"]["kind"], "try")
+            self.request("/api/actions/try-audio-advice", {"path": self.path})
+            for preset in ("safe", "balanced"):
+                self.post_game("config", config={"audio_preset": preset})
+            self.assertEqual(self.request("/api/state")["games"][0]["audio_advice"]["kind"], "try")
 
     def test_automatic_choices_come_from_the_game(self):
         (self.game / "spice64.exe").touch()
@@ -1829,9 +1836,11 @@ class ServerTests(IsolatedLibrary):
             updateStatus();
             assert.equal($("audio-try").disabled, false);
             $("audio-try").onclick();
-            assert.equal($("audio-try").disabled, true);
+            const buttons = ["audio-try", "audio-keep", "audio-dismiss", "play", "cfg", "remove"];
+            assert.deepEqual(buttons.filter(id => !$(id).disabled), []);  // Play waits for the choice.
             await tick();
             assert.equal($("audio-try").disabled, false);
+            assert.equal($("play").disabled, false);
             updateStatus = () => {};
             assert.deepEqual(calls.splice(0), [["actions/try-audio-advice", {path: selected.path}], ["refresh", selected.path]]);
             selected.audio_advice.kind = "next";

@@ -1083,7 +1083,7 @@ function updateStatus() {
   updateHealthButtons();
   const path = selected.path;
   const active = running.has(path), code = exits.get(path);
-  const pending = $("play").hasAttribute("aria-busy") || $("cfg").hasAttribute("aria-busy");
+  const pending = ["play", "cfg", "audio-try", "audio-keep", "audio-dismiss"].some(id => $(id).hasAttribute("aria-busy"));
   const stopped = !active && stopping.has(path);
   const blockedReason = showReadiness();
   $("play").hidden = active;
@@ -1128,7 +1128,7 @@ function showAudioAdvice(active, busy) {
   $("audio-keep").hidden = advice.kind === "next";
   $("audio-dismiss").textContent = advice.kind === "next" ? "Cancel" : "Not Now";
   $("audio-dismiss").classList.toggle("quiet", advice.kind !== "next");
-  for (const id of ["audio-try", "audio-keep", "audio-dismiss"]) $(id).disabled = busy || $(id).hasAttribute("aria-busy");
+  for (const id of ["audio-try", "audio-keep", "audio-dismiss"]) $(id).disabled = busy;
 }
 
 function showTitle(game) {
@@ -2019,6 +2019,7 @@ onClick("play", () => launch("play"));
 onClick("cfg", () => launch("cfg"));
 async function answerAdvice(action) {
   const game = selected;
+  if (!await flushSettings()) return;
   await api("actions/" + action, {path: game.path});
   await refreshGame(game);
 }

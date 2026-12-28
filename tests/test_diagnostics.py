@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from spice2tux import __main__ as cli
-from spice2tux import diagnostics, directx, display, game, pcsc
+from spice2tux import config, diagnostics, directx, display, game, pcsc
 
 def setUpModule():
     # Don't depend on what's plugged into this computer, or keep its screen on.
@@ -1096,7 +1096,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                 cli.run(opts | {"audio": "wineasio"}, [])
                 # A buffer chosen with Try Once applies to any launch that doesn't set its own.
                 (state / "audio.json").write_text(json.dumps(
-                    {"sessions": [], "next": {"preset": "balanced", "from": [32, 64]}}))
+                    {"sessions": [], "next": {"preset": "balanced", "size": [64, 64], "from": [32, 64]}}))
                 with (mock.patch.object(cli.audio, "find_pipewire_daemon", return_value=self.root),
                       mock.patch.object(cli.audio, "find_asio_dll", return_value=self.root),
                       mock.patch.object(cli.audio, "register_asio_dll", return_value=True),
@@ -1107,6 +1107,30 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                     cli.run(opts | {"audio-preset": "safe"}, [])
                     self.assertEqual(bridge.call_args.kwargs["block"], "128")
                 explicit, tried = cli.audio_health.sessions(state)
+                self.assertEqual(cli.audio_health.next_preset(state, "KFC", config.GameConfig()), "balanced")
+
+                @contextlib.contextmanager
+                def play(*_args, monitor, **sizes):
+                    used.append((sizes["quantum"], sizes["block"]))
+                    monitor.first, monitor.last, monitor.events = heard
+                    yield "Z:/ring"
+
+                with (mock.patch.object(cli.audio, "find_pipewire_daemon", return_value=self.root),
+                      mock.patch.object(cli.audio, "find_asio_dll", return_value=self.root),
+                      mock.patch.object(cli.audio, "register_asio_dll", return_value=True),
+                      mock.patch.object(cli.audio, "run_pipewire_daemon", play),
+                      mock.patch.object(cli.game, "game_arch", return_value="x64")):
+                    used, heard = [], (None, 0, [])
+                    cli.run(opts, [])
+                    self.assertEqual(cli.audio_health.sessions(state)[0].backend, "Not PipeWire")
+                    heard = (100, 700, [(110, 1), (400, 2)])
+                    cli.run(opts | {"asio-buffer": "256"}, [])
+                    cli.run(opts, [])  # The trial.
+                    cli.run(opts, [])
+                    self.assertEqual(used, [("64", "64"), ("32", "256"), ("64", "64"), ("32", "64")])
+                    after, trial, *_ = cli.audio_health.sessions(state)
+                    self.assertEqual((trial.trial, trial.size, trial.dropouts, trial.starting), ("balanced", (64, 64), 2, 1))
+                    self.assertEqual(after.trial, "")
                 self.assertEqual((explicit.trial, tried.trial), ("safe", "balanced"))
                 self.assertIn("didn’t start", tried.reason)
                 (state / "audio.json").unlink()

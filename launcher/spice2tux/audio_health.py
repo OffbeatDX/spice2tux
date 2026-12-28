@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import contextlib
 from dataclasses import asdict, dataclass, fields
+import fcntl
 import json
 import math
 import os
@@ -141,12 +142,16 @@ def _load(state_dir: Path) -> dict:
 def _valid(value: object, kind: str) -> bool:
     if kind == "str":
         return isinstance(value, str)
-    return type(value) in ((int,) if kind == "int" else (int, float)) and math.isfinite(value) and value >= 0
+    return (type(value) is int or kind == "float" and type(value) is float and math.isfinite(value)) and value >= 0
 
 
 def sessions(state_dir: Path) -> list[Session]:
     """Recent sessions, newest first."""
-    saved = _load(state_dir).get("sessions")
+    return _sessions(_load(state_dir))
+
+
+def _sessions(data: dict) -> list[Session]:
+    saved = data.get("sessions")
     found = []
     for item in saved if isinstance(saved, list) else []:
         if not isinstance(item, dict):
@@ -157,18 +162,27 @@ def sessions(state_dir: Path) -> list[Session]:
     return found
 
 
-def _save(state_dir: Path, **changes) -> None:
-    config._atomic_write(_path(state_dir), json.dumps(_load(state_dir) | changes, indent=2) + "\n")
+@contextlib.contextmanager
+def _editing(state_dir: Path):
+    """Change the saved data. A game can finish while the player answers a suggestion, so take turns."""
+    state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with (state_dir / "audio.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        before = _load(state_dir)
+        data = dict(before)
+        yield data
+        if data != before:
+            config._atomic_write(_path(state_dir), json.dumps(data, indent=2) + "\n")
 
 
 def record(state_dir: Path, session: Session) -> None:
-    recent = [session, *sessions(state_dir)][:KEEP]
-    changes = {"sessions": [asdict(item) for item in recent]}
-    # A launch that failed or couldn't use PipeWire didn't test the buffer, so the next one still will.
-    upcoming = _load(state_dir).get("next")
-    if session.backend == PIPEWIRE and isinstance(upcoming, dict) and upcoming.get("preset") == session.trial:
-        changes["next"] = None
-    _save(state_dir, **changes)
+    with _editing(state_dir) as data:
+        data["sessions"] = [asdict(item) for item in [session, *_sessions(data)][:KEEP]]
+        # A launch that failed or couldn't use PipeWire didn't test the buffer, so the next one still will.
+        upcoming = data.get("next")
+        if (session.backend == PIPEWIRE and isinstance(upcoming, dict) and upcoming.get("preset") == session.trial
+                and upcoming.get("size") == list(session.size)):
+            data["next"] = None
 
 
 def _key(advice: dict, current: Size) -> str:
@@ -238,12 +252,23 @@ def try_next(state_dir: Path, profile: str | None, saved: config.GameConfig) -> 
     """Use the suggested buffer for the next launch, from any launcher."""
     found = advice(state_dir, profile, saved)
     if found and found["kind"] == "try":
-        current = _sizes(state_dir, profile)(saved.audio_preset)
-        _save(state_dir, next={"preset": found["preset"], "from": list(current)})
+        size = _sizes(state_dir, profile)
+        with _editing(state_dir) as data:
+            data["next"] = {"preset": found["preset"], "size": list(size(found["preset"])),
+                            "from": list(size(saved.audio_preset))}
+
+
+def settings_changed(state_dir: Path, profile: str | None, saved: config.GameConfig) -> None:
+    """Forget a waiting trial for good once the player picks another buffer or backend."""
+    if _load(state_dir).get("next") and (
+            saved.audio not in ("auto", "pipewire") or not next_preset(state_dir, profile, saved)):
+        with _editing(state_dir) as data:
+            data["next"] = None
 
 
 def dismiss(state_dir: Path, profile: str | None, saved: config.GameConfig) -> None:
     """Cancel a waiting trial, or don't repeat the current advice while the buffer stays the same."""
     if found := advice(state_dir, profile, saved):
         current = _sizes(state_dir, profile)(saved.audio_preset)
-        _save(state_dir, **({"next": None} if found["kind"] == "next" else {"dismissed": _key(found, current)}))
+        with _editing(state_dir) as data:
+            data.update({"next": None} if found["kind"] == "next" else {"dismissed": _key(found, current)})
