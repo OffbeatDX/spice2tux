@@ -13,19 +13,32 @@ from .versions import version_name
 
 
 class Title(NamedTuple):
-    settings_name: str
     display_name: str
     dll: str
     default_rate: int = 44100
 
 
 GAMES = {
-    "KFC": Title("Sound Voltex", "SOUND VOLTEX", "soundvoltex.dll", 44100),
-    "LDJ": Title("Beatmania IIDX", "beatmania IIDX", "bm2dx.dll", 44100),
-    "M39": Title("Pop'n Music", "pop'n music", "popn.dll", 44100),
+    "KFC": Title("SOUND VOLTEX", "soundvoltex.dll", 44100),
+    "LDJ": Title("beatmania IIDX", "bm2dx.dll", 44100),
+    "M39": Title("pop'n music", "popn.dll", 44100),
 }
 
-# Older IIDX model codes. spice2x keeps their settings under the same name as LDJ's.
+# What spice2x calls each series in spicecfg's settings, from eamuse_autodetect_game() in its eamuse.cpp.
+_SETTINGS_NAMES = {
+    "KFC": "Sound Voltex", "LDJ": "Beatmania IIDX", "M39": "Pop'n Music", "L44": "Jubeat", "T44": "Jubeat",
+    "KDM": "Dance Evolution", "NBT": "Beatstream", "I36": "Metal Gear", "MBR": "Reflec Beat", "KBI": "Tenkaichi Shogikai",
+    "KGG": "Steel Chronicle", "JGT": "Road Fighters 3D", "PIX": "Museca", "R66": "Bishi Bashi Channel", "M32": "GitaDora",
+    "MDX": "Dance Dance Revolution", "PAN": "Nostalgia", "JMA": "Quiz Magic Academy", "KMA": "Quiz Magic Academy",
+    "LMA": "Quiz Magic Academy", "MMD": "FutureTomTom", "KK9": "Mahjong Fight Club", "JMP": "HELLO! Pop'n Music",
+    "KLP": "LovePlus", "NSC": "Scotto", "REC": "DANCERUSH", "KCK": "Winning Eleven", "NCK": "Winning Eleven",
+    "NCG": "Otoca D'or", "LA9": "Charge Machine", "JC9": "Ongaku Paradise",
+    "TBS": "Busou Shinki: Armored Princess Battle Conductor", "UJK": "Chase Chase Jokers", "UKS": "QuizKnock STADIUM",
+    "VFG": "Mahjong Fight Girl", "XIF": "Polaris Chord", "UDN": "DANCE aROUND", "NDD": "Silent Scope: Bone Eater",
+    "TCS": "Card Connect",
+}
+
+# Older IIDX model codes.
 OLD_IIDX = ("JDZ", "KDZ")
 _OLDER = {older: newest for newest, codes in {
     "LDJ": ("JDJ", *OLD_IIDX), "M39": ("K39", "L39"), "L44": ("I44", "J44", "K44"), "MDX": ("JDX", "KDX"),
@@ -36,6 +49,11 @@ _OLDER = {older: newest for newest, codes in {
 def series(model: str) -> str:
     """One code for every version of a game, because some older versions have their own."""
     return _OLDER.get(model, model)
+
+
+def settings_name(model: str) -> str:
+    """The name of the game's own part of spicecfg's settings, or nothing if spice2x doesn't know it."""
+    return _SETTINGS_NAMES.get(series(model), "")
 
 
 # Match the order of check_dll calls in spice2x launcher.cpp, including
@@ -330,7 +348,7 @@ def read_spicecfg(xml_path: Path) -> ET.Element:
 
 
 def saved_options(xml_path: Path, model: str) -> dict[str, str]:
-    title = GAMES.get("LDJ" if model in OLD_IIDX else model)
+    title = settings_name(model)
     if not title:
         return {}
     try:
@@ -338,7 +356,7 @@ def saved_options(xml_path: Path, model: str) -> dict[str, str]:
     except (OSError, ET.ParseError, ValueError, LookupError):
         return {}
     for node in root.findall("game"):
-        if node.get("name") == title.settings_name:
+        if node.get("name") == title:
             saved: dict[str, str] = {}
             for opt in node.findall("options/option"):
                 name = opt.get("name", "")

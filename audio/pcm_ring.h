@@ -111,11 +111,12 @@ static inline uint32_t pcm_push(struct pcm_ring *r, const struct stereo_frame *s
 // Consumer-side pull (PipeWire RT thread only). Always fills all n frames.
 static inline void pcm_pull(struct pcm_ring *r, bool *started, void *out, uint32_t n) {
     const uint32_t stride = sizeof(struct stereo_frame);
+    // Before written, so a flush also drops what the producer pushed last.
+    const uint32_t state = pcm_load(&r->running);
     const uint32_t read = pcm_load(&r->consumed);
     const uint32_t written = pcm_load(&r->written);
     const uint32_t available = written - read;
     uint32_t take = 0;
-    const uint32_t state = pcm_load(&r->running);
 
     if (state != 1u) {
         *started = false;

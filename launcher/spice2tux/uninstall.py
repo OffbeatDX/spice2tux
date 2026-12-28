@@ -110,7 +110,7 @@ def running_games() -> bool:
 
 def own_prefixes() -> list[Path]:
     """Wine prefixes players chose themselves. These are theirs, so they're never deleted."""
-    prefixes = {Path(saved) for state in state_dirs() if (saved := config.load_game_config(state).wine_prefix)}
+    prefixes = {Path(saved).expanduser() for state in state_dirs() if (saved := config.load_game_config(state).wine_prefix)}
     return sorted(p for p in prefixes if p.is_dir() and not p.resolve().is_relative_to(config.data_root().resolve()))
 
 
@@ -169,7 +169,8 @@ def plan(purge: bool, root: Path | None, bin_dir: Path | None) -> tuple[list[Ste
             lambda links=links: _restore_dlls(links))
 
     if purge:
-        saved = _present([data / "games.json", config.window_file(), config.release_check_file(), *state_dirs(), data / "runtime"])
+        saved = _present([data / "games.json", config.window_file(), config.release_check_file(), data / "display.lock",
+                          *state_dirs(), data / "runtime"])
         _check_purge(saved)
 
         def delete_saved() -> None:

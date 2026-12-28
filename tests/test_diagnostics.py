@@ -182,6 +182,11 @@ class ChecklistTests(unittest.TestCase):
 
 
 class CardReaderTests(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(diagnostics, "_has_systemd", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     healthy = pcsc.PcscStatus(Path("/run/pcscd/pcscd.comm"), True, [], False)
     both = healthy._replace(pn533_conflict=True, socket_present=False)
 
@@ -209,7 +214,13 @@ class CardReaderTests(unittest.TestCase):
         for sc, missing in ((inactive, True), (inactive, False), (self.healthy, False)):
             checks.card_reader(sc, False, missing)
         self.assertEqual(checks.items, [])
-        checks.card_reader(inactive, True, False)
+        with mock.patch.object(diagnostics, "_has_systemd", return_value=False):
+            self.assertEqual(len(diagnostics.card_reader_fix_commands(self.both)), 2)  # Without systemctl.
+            self.assertNotIn("systemctl", diagnostics.card_reader_admin(self.both)["undo"])
+            conflict = diagnostics.SetupChecklist("void")
+            conflict.card_reader(self.both, True, False)
+            self.assertEqual(conflict.items[0]["action"], "fix-card-reader")
+            checks.card_reader(inactive, True, False)
         self.assertIn("runit", checks.items[0]["detail"])
         self.assertNotIn("action", checks.items[0])
 

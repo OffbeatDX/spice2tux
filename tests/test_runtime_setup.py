@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 import contextlib
 import hashlib
+from http.client import RemoteDisconnected
 import io
 import json
 import os
@@ -629,6 +630,11 @@ class DxvkInstallTests(RuntimeTest):
                 self.urlopen.side_effect = [self.release(self.url, digest)]
                 setup.install_dxvk(self.runtime)
         self.assertEqual(dest.read_bytes(), b"existing")
+
+    def test_a_dropped_connection_is_a_normal_error(self):
+        with (mock.patch("urllib.request.urlopen", side_effect=RemoteDisconnected),
+              self.assertRaisesRegex(OSError, "interrupted")):
+            setup._download("https://example.test", io.BytesIO(), 10, 1)
 
     def test_reject_untrusted_urls_before_download(self):
         for url in ("http://github.com/bad", "https://github.com.evil.example/a", "https://github.com@evil.example/a"):

@@ -778,7 +778,10 @@ private:
         if (sock_ != INVALID_SOCKET) {
             shutdown(sock_, SD_BOTH);
         }
-        if (worker_.joinable()) {
+        if (worker_.get_id() == std::this_thread::get_id()) {
+            *gone_ = true;  // A callback dropped the last reference. worker_loop() returns right after it.
+            worker_.detach();
+        } else if (worker_.joinable()) {
             worker_.join();
         }
         if (sock_ != INVALID_SOCKET) {
@@ -813,6 +816,8 @@ private:
     }
 
     void worker_loop() {
+        bool gone = false;  // Outlives this object if a callback destroys it.
+        gone_ = &gone;
         for (;;) {
             bool do_flush = false;
             bool do_read = false;
@@ -832,6 +837,7 @@ private:
 
             if (do_flush) {
                 callback_->OnFlush(0);
+                if (gone) return;
                 continue;
             }
             if (!do_read) continue;
@@ -886,6 +892,7 @@ private:
                 }
                 break;
             }
+            if (gone) return;  // Every callback above ends that loop.
         }
     }
 
@@ -905,6 +912,7 @@ private:
     bool stopping_ = false;
     bool read_requested_ = false;
     bool flush_requested_ = false;
+    bool *gone_ = nullptr;  // Only for the worker thread.
     std::thread worker_;
 };
 

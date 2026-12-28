@@ -65,10 +65,14 @@ def find_alsa_conf(runtime: Path) -> Path | None:
 def register_asio_dll(wine: str, env: dict[str, str], dll_path: Path, log) -> bool:
     """Idempotently register SpicePipeWireASIO.dll inside the Wine prefix."""
     win_path = "Z:" + str(dll_path.resolve()).replace("/", "\\")
-    res = sp.run(
-        [wine, "regsvr32", "/s", win_path],
-        env=env, stdout=log, stderr=sp.STDOUT, timeout=20,
-    )
+    try:
+        res = sp.run(
+            [wine, "regsvr32", "/s", win_path],
+            env=env, stdout=log, stderr=sp.STDOUT, timeout=20,
+        )
+    except (OSError, sp.SubprocessError) as err:
+        print(f"PipeWire ASIO: {err}", file=log, flush=True)
+        return False
     if res.returncode != 0:
         print(f"PipeWire ASIO: regsvr32 failed ({res.returncode})", file=log, flush=True)
         return False
@@ -110,7 +114,7 @@ def run_pipewire_daemon(
     log,
 ):
     """Spawn spice2tux-pipewire backed by a private tmpfs ring and yield its Wine Z: path."""
-    with tempfile.TemporaryDirectory(prefix="spice2x-pcm-", dir=os.getenv("XDG_RUNTIME_DIR")) as folder:
+    with tempfile.TemporaryDirectory(prefix="spice2x-pcm-", dir=os.getenv("XDG_RUNTIME_DIR") or None) as folder:
         ring_path = Path(folder) / "stereo.pcm"
         with ring_path.open("w+b") as ring:
             ring.truncate(65536)

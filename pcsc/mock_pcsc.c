@@ -5,6 +5,7 @@
 #include "pcsc_filter.h"
 
 char *mock_allocation;
+int mock_hotplug;  // How many size queries are one byte short, like when a reader is plugged in right after.
 
 pcsc_long SCardListReaders(pcsc_long context, const char *groups, char *readers, pcsc_dword *length) {
     if (!length) return SCARD_E_INVALID_PARAMETER;
@@ -30,7 +31,8 @@ pcsc_long SCardListReaders(pcsc_long context, const char *groups, char *readers,
         }
         memcpy(readers, groups, size);
     }
-    *length = size;
+    *length = !readers && mock_hotplug > 0 ? size - 1 : size;
+    if (!readers && mock_hotplug > 0) --mock_hotplug;
     return SCARD_S_SUCCESS;
 }
 

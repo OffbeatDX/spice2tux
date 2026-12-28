@@ -358,6 +358,7 @@ namespace spice_pw_asio {
                 const unsigned seq = sequence.load();
                 const uint64_t frame = position.load(std::memory_order_relaxed);
                 const uint64_t ns = timestamp.load(std::memory_order_relaxed);
+                std::atomic_thread_fence(std::memory_order_acquire);  // Both before the check below.
                 if ((seq & 1u) || seq != sequence.load()) {
                     continue;
                 }

@@ -674,6 +674,37 @@ class LauncherTests(unittest.TestCase):
             cli.emulate_display_modes("wine", {}, prefix, prefix, None)
             run.assert_not_called()
 
+    def test_protons_own_links_are_kept_to_put_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            system = root / "prefix/drive_c/windows/system32"
+            system.mkdir(parents=True)
+            for name in ("proton.dll", "old/spice2tux/d3d9.dll", "new.dll"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).touch()
+            link, backup = system / "d3d9.dll", system / "d3d9.dll.wine-orig"
+            for before, kept in (("old/spice2tux/d3d9.dll", False), ("gone.dll", False), ("proton.dll", True)):
+                link.unlink(missing_ok=True)
+                link.symlink_to(root / before)
+                cli._link_prefix_dlls(root / "prefix", {"d3d9": root / "new.dll"}, None)
+                self.assertEqual(link.resolve(), (root / "new.dll").resolve())
+                self.assertEqual(backup.is_symlink(), kept)
+            self.assertEqual(backup.resolve(), (root / "proton.dll").resolve())
+
+    def test_a_stuck_registration_falls_back(self):
+        with mock.patch("subprocess.run", side_effect=cli.sp.TimeoutExpired("wine", 20)):
+            self.assertFalse(cli.audio.register_asio_dll("wine", {}, Path("/a.dll"), io.StringIO()))
+
+    def test_options_from_spicecfg_count_for_every_game(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "spicetools.xml"
+            path.write_text('<games><game name="Jubeat"><options><option name="autoorientation" value="1"/></options></game>'
+                            '<game name="Dance Dance Revolution"><options><option name="w" value="/ENABLED"/></options></game>'
+                            "</games>")
+            for model, options in (("L44", {"autoorientation": "1"}), ("K44", {"autoorientation": "1"}),
+                                   ("MDX", {"w": "/ENABLED"}), ("XIF", {}), ("", {})):
+                self.assertEqual(game.saved_options(path, model), options, model)
+
     def test_x86_dlls_are_linked_where_32_bit_games_look(self):
         with tempfile.TemporaryDirectory() as tmp:
             prefix, dll = Path(tmp) / "prefix", Path(tmp) / "d3d9.dll"
@@ -1050,8 +1081,53 @@ class LaunchScriptTests(unittest.TestCase):
         self.trace.write_text("")
         return lines
 
+    def handle_signals(self):
+        for sig in cli._SIGNALS:
+            self.addCleanup(signal.signal, sig, signal.signal(sig, cli._on_signal))
+
     def saved(self):
         return config.load_game_config(config.game_state_dir(self.game))
+
+    def test_more_signals_do_not_interrupt_the_cleanup(self):
+        self.handle_signals()
+        self.script("wine", "echo game >> trace\nkill -TERM $PPID\nexec sleep 30\n")
+
+        @contextlib.contextmanager
+        def rotate(monitors, *_):
+            try:
+                yield monitors, True
+            finally:
+                for sig in cli._SIGNALS:
+                    os.kill(os.getpid(), sig)
+                self.note("restore")
+
+        with mock.patch.object(display, "temporary_orientation", rotate), self.assertRaises(SystemExit):
+            self.launch(pre=False, post=False)
+        self.assertEqual(self.steps(), ["game", "restore"])
+
+    def test_only_one_game_changes_the_display(self):
+        lock = config.data_root() / "display.lock"
+        lock.parent.mkdir(parents=True)
+        with display.claim(lock) as first:
+            self.assertTrue(first)
+            self.assertEqual(self.launch(pre=False, post=False), 0)
+        self.assertEqual(self.steps(), ["game"])
+        self.assertEqual(self.launch(pre=False, post=False), 0)
+        self.assertEqual(self.steps(), ["rotate A", "game", "restore"])
+
+    def test_a_folder_of_other_files_never_becomes_a_prefix(self):
+        documents = self.root / "Documents"
+        documents.mkdir()
+        (documents / "letter.txt").touch()
+        for folder in (documents, self.game):
+            with self.assertRaisesRegex(RuntimeError, "wine-prefix|Wine prefix"):
+                self.launch("--wine-prefix", str(folder), pre=False, post=False)
+            with mock.patch.dict(os.environ, {"WINEPREFIX": str(folder)}), self.assertRaises(RuntimeError):
+                self.launch(pre=False, post=False)
+        self.prepare.assert_not_called()
+        # One that's already in use keeps working wherever it is.
+        (self.game / "drive_c").mkdir()
+        self.assertEqual(self.launch("--wine-prefix", str(self.game), pre=False, post=False), 0)
 
     def test_scripts_run_around_everything_else(self):
         real = cli.hooks.run_script
@@ -1094,7 +1170,7 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertIn("Exec format error", self.stderr.getvalue())
 
     def test_post_exit_runs_when_the_launcher_is_stopped(self):
-        self.addCleanup(signal.signal, signal.SIGTERM, signal.signal(signal.SIGTERM, cli._on_signal))
+        self.handle_signals()
         self.script("wine", "echo game >> trace\nkill -TERM $PPID\nexec sleep 30\n")
         with self.assertRaises(SystemExit) as stopped:
             self.launch()
@@ -1102,7 +1178,7 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertEqual(self.steps(), ["pre-launch unset", "rotate A", "game", "restore", "post-exit [-15] unset unset"])
 
     def test_stopping_a_startup_retry_does_not_save_a_failed_log(self):
-        self.addCleanup(signal.signal, signal.SIGTERM, signal.signal(signal.SIGTERM, cli._on_signal))
+        self.handle_signals()
         self.script("wine", """
             if [ ! -f retried ]; then
                 touch retried

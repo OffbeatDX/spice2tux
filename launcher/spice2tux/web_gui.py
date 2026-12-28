@@ -256,12 +256,12 @@ def _has_spicecfg(folder: Path, state_dir: Path, prefix: Path, model: str, args:
     if not _state_file(path, folder, prefix, state_dir.resolve()):
         return False
     try:
-        title = game.GAMES.get(game.series(model))
+        title = game.settings_name(model)
         if not title:
             return path.stat().st_size > 0
         # A shared prefix may contain settings for other titles, or only bindings.
         root = game.read_spicecfg(path)
-        return any(node.get("name") == title.settings_name for node in root.findall("game"))
+        return any(node.get("name") == title for node in root.findall("game"))
     except (OSError, ET.ParseError, ValueError, LookupError):
         return False
 

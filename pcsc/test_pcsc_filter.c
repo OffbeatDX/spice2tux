@@ -65,6 +65,16 @@ static void test_autoallocate(pcsc_list_fn list, void *lib) {
     assert(list(0, ACR122U, (char *)&buf, &len) == SCARD_E_NO_SERVICE);
 }
 
+static void test_hotplug(pcsc_list_fn list, void *lib) {
+    int *hotplug = dlsym(lib, "mock_hotplug");
+    assert(hotplug);
+    *hotplug = 2;
+    char buf[sizeof(ACR122U)];
+    pcsc_dword len = sizeof(buf);
+    assert(list(1, YUBIKEY ACR122U, buf, &len) == SCARD_S_SUCCESS);
+    assert(len == sizeof(buf) && !memcmp(buf, ACR122U, len) && !*hotplug);
+}
+
 static void test_opt_out(pcsc_list_fn list) {
     char buf[sizeof(YUBIKEY)];
     pcsc_dword len = sizeof(buf);
@@ -87,6 +97,7 @@ int main(int argc, char **argv) {
     assert(list && list != dlsym(lib, "SCardListReaders"));
     test_caller_buffer(list);
     test_autoallocate(list, lib);
+    test_hotplug(list, lib);
     test_opt_out(list);
     dlclose(lib);
     return 0;

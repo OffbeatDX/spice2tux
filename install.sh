@@ -39,6 +39,10 @@ fi
 mkdir -p "$install_root/bin" "$install_root/launcher" "$runtime_dir/bin" "$runtime_dir/lib" \
          "$runtime_dir/plugins/record" "$runtime_dir/plugins/x32" "$runtime_dir/dxvk" \
          "$runtime_dir/directx" "$runtime_dir/stubs64" "$bin_dir"
+# The command and the menu entry need full paths.
+install_root=$(cd "$install_root" && pwd)
+runtime_dir="$install_root/runtime"
+bin_dir=$(cd "$bin_dir" && pwd)
 
 # Copy Python launcher package & CLI entry point
 install -m 755 "$src_dir/bin/spice2tux" "$install_root/bin/spice2tux"

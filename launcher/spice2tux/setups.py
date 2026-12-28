@@ -63,7 +63,7 @@ def _follow_options(data: bytes, old: Path, new: Path, model: str) -> tuple[byte
 
     Everything else stays exactly as spice2x wrote it, including device names that aren't valid UTF-8.
     """
-    title = game.GAMES.get(game.series(model))
+    title = game.settings_name(model)
     values = []
 
     def follow(match: re.Match) -> str:
@@ -78,7 +78,7 @@ def _follow_options(data: bytes, old: Path, new: Path, model: str) -> tuple[byte
         text = re.sub(r'(<option\b[^>]*?\svalue=")([^"]*)(")', follow, match[0])
         name = re.match(r'<game\b[^>]*?\sname="([^"]*)"', match[0])
         # The file has settings for every game, so ignore files that only the others use.
-        if title and not (name and html.unescape(name[1]) == title.settings_name):
+        if title and not (name and html.unescape(name[1]) == title):
             values = others
         return text
 
