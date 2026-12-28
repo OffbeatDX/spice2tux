@@ -1293,21 +1293,14 @@ class ServerTests(IsolatedLibrary):
         with mock.patch.object(cli, "inspect_setup", return_value=("Fix   Install Wine.", False, checks)) as check:
             result = self.post_game("check")
             self.assertEqual(result, {"report": "Fix   Install Wine.", "summary": checks.summary,
-                                      "support_report": "", "support_logs": "", "ok": False, "status": "blocking", "items": checks.items})
+                                      "ok": False, "status": "blocking", "items": checks.items})
             args = check.call_args.args
             self.assertEqual(args[:4], (self.game, "spice64.exe", config.runtime_dir(), self.state))
             self.assertIn("scard", args[4].options)
             self.assertTrue(args[-2]["guest"])
             self.assertEqual(args[-1]["pw-quantum"].requested, "128")
-            with mock.patch.object(web_gui, "diagnostics", mock.Mock()) as module:
-                check.return_value = ("Passed", True, diagnostics.SetupChecklist("debian"))
-                module.support_sections.return_value = ("Support details", "Recent log")
-                result = self.post_game("check")
-                self.assertTrue(result["ok"])
-                self.assertEqual(result["support_report"], "Support details")
-                self.assertEqual(result["support_logs"], "Recent log")
-                module.support_sections.assert_called_once_with(
-                    "Passed", self.state / "logs/launcher.log", failed_log=None)
+            check.return_value = ("Passed", True, diagnostics.SetupChecklist("debian"))
+            self.assertTrue(self.post_game("check")["ok"])
         self.assertEqual(list(self.game.iterdir()), [])
 
     def make_iidx(self):
@@ -1347,7 +1340,8 @@ class ServerTests(IsolatedLibrary):
             mock.patch.object(pcsc, "inspect", return_value=reader),
             mock.patch("shutil.which", side_effect=lambda exe: exe if exe in ("wine", "bsdtar") else None),
         ):
-            result = self.post_game("check")
+            with mock.patch.object(web_gui, "diagnostics", diagnostics):
+                result = web_gui._check(self.game, share=True)
             video.assert_called_once_with()
             self.assertFalse(result["ok"])
             self.assertEqual(result["status"], "blocking")
@@ -1637,42 +1631,60 @@ class ServerTests(IsolatedLibrary):
             self.assertEqual(self.request("/api/games/log?" + query)["log"], text)
 
     @unittest.skipUnless(NODE, "Node.js is needed to check sharing diagnostics")
-    def test_diagnostics_are_shown_before_copying(self):
+    def test_diagnostics_are_shown_before_saving(self):
         self.run_gui_script("""
             const share = $("share");
             share.showModal = () => share.open = true;
             share.close = () => share.open = false;
-            toast = updateStatus = () => {};
-            for (const id of ["diagnostics", "share-copy"]) Object.assign($(id), {setAttribute() {}, removeAttribute() {}});
-            let results = [null, {support_report: "Setup", support_logs: "Log"}], works = false, copied = "", chosen;
-            checkSetup = async () => results.shift();
-            window.getSelection = () => ({selectAllChildren: node => chosen = node});
-            Object.defineProperty(globalThis, "navigator", {configurable: true, value: {clipboard: {
-                writeText: async text => { if (!works) throw new Error("no"); copied = text; }
-            }}});
+            updateStatus = () => {};
+            for (const id of ["diagnostics", "share-save"]) Object.assign($(id), {setAttribute() {}, removeAttribute() {}});
+            let logs = "Log", opened = false;
+            const saved = [];
+            api = async (url, data) => {
+                if (url === "games/diagnostics") return {setup: "Setup", logs};
+                assert.equal(url, "games/save-diagnostics");
+                saved.push(data);
+                return {ok: opened, message: "It is in /folder"};
+            };
             await $("diagnostics").onclick();
-            assert.ok(share.open);  // The first check was replaced by a newer one.
+            assert.ok(share.open);
             assert.equal($("share-text").textContent, "Setup\\n\\nLog");
+            await $("share-save").onclick();
+            assert.ok(share.open);  // Without a file manager, it says where the file is.
+            assert.equal($("share-error").textContent, "It is in /folder");
+
             $("share-logs").checked = false;
             $("share-logs").onchange();
             assert.equal($("share-text").textContent, "Setup");
-
-            $("diagnostics").disabled = true;  // Another check started in the meantime.
-            await $("share-copy").onclick();
-            assert.ok(share.open);
-            assert.equal(chosen, $("share-text"));
-            assert.match($("share-error").textContent, /Ctrl/);
-            works = true;
-            await $("share-copy").onclick();
-            assert.equal(copied, "Setup");
+            opened = true;
+            await $("share-save").onclick();
             assert.ok(!share.open);
+            assert.deepEqual(saved, [{path: selected.path, logs: true}, {path: selected.path, logs: false}]);
 
-            $("diagnostics").disabled = false;
-            results = [{support_report: "Setup", support_logs: ""}];
+            logs = "";
             await $("diagnostics").onclick();
             assert.ok($("share-logs-row").hidden);
             assert.equal($("share-error").textContent, "");
         """)
+
+    @mock.patch.object(web_gui, "diagnostics", diagnostics)
+    def test_diagnostics_are_saved_as_shown(self):
+        self.post_game("diagnostics", status=400)  # Only for games in the library.
+        self.post_game("add")
+        self.post_game("save-diagnostics", status=400)  # Nothing was shown yet.
+        log = self.state / "logs/launcher.log"
+        log.parent.mkdir(parents=True)
+        log.write_text("Launching: wine spice64.exe -w -url http://play.example.test\n" + "line\n" * 5000)
+        with (mock.patch.object(cli, "inspect_setup", return_value=("Passed", True, diagnostics.SetupChecklist("debian"))),
+              mock.patch.object(web_gui, "_open_folder", return_value={"ok": True, "message": ""}) as show):
+            shown = self.post_game("diagnostics")
+            self.assertIn("Launching: wine spice64.exe -w -url [hidden]", shown["logs"])
+            log.write_text("A new launch\n")
+            for with_logs, text in ((True, f"{shown['setup']}\n\n{shown['logs']}\n"), (False, shown["setup"] + "\n")):
+                self.post_game("save-diagnostics", logs=with_logs)
+                folder = show.call_args.args[0]
+                self.assertEqual([path.read_text() for path in folder.iterdir()], [text])
+            self.assertEqual(folder, self.state / "diagnostics")
 
     def test_copied_log_hides_private_details(self):
         folder = self.state / "logs"

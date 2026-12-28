@@ -621,10 +621,10 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
 </dialog>
 <dialog id="share" aria-labelledby="share-title">
   <h2 id="share-title">Share Diagnostics</h2>
-  <p>Server addresses, card numbers, passwords and your username are hidden. Look it over before you post it.</p>
+  <p>Server addresses, card numbers, passwords and your username are hidden. Look it over, then attach <b>spice2tux-diagnostics.txt</b> where you’re asking for help.</p>
   <pre id="share-text" tabindex="0" aria-label="Diagnostics"></pre>
   <p class="warning" id="share-error" role="alert"></p>
-  <div class="spread"><label id="share-logs-row"><input type="checkbox" id="share-logs"> Include game logs</label><div class="row"><button class="quiet" id="share-cancel">Cancel</button><button id="share-copy" class="primary">Copy</button></div></div>
+  <div class="spread"><label id="share-logs-row"><input type="checkbox" id="share-logs"> Include game logs</label><div class="row"><button class="quiet" id="share-cancel">Cancel</button><button id="share-save" class="primary">Show File</button></div></div>
 </dialog>
 <dialog id="notice" aria-labelledby="notice-title">
   <h2 id="notice-title"></h2><p id="message"></p><button id="dismiss">Close</button>
@@ -1888,8 +1888,7 @@ async function checkSetup({refresh = false, silent = false} = {}) {
   }
   try {
     report.result = await api("games/check", {path: game.path});
-    // A newer check may have replaced this one.
-    return reports.get(game.path) === report ? report.result : null;
+    return report.result;
   } catch (error) {
     if (pending) {
       report.result = null;
@@ -1956,28 +1955,20 @@ setInterval(syncSetup, 3000);
 onClick("check", () => checkSetup({refresh: true}));
 onClick("diagnostics", async () => {
   const game = selected;
-  let result = await checkSetup({refresh: true});
-  if (result === null && selected === game) result = await checkSetup({refresh: true});
-  if (!result || selected !== game || document.querySelector("dialog[open]")) return;
+  if (!await flushSettings()) return;
+  const {setup, logs} = await api("games/diagnostics", {path: game.path});
+  if (selected !== game || document.querySelector("dialog[open]")) return;
   const dialog = $("share");
-  const show = () => {
-    $("share-error").textContent = "";
-    $("share-text").textContent = [result.support_report, $("share-logs").checked && result.support_logs].filter(Boolean).join("\n\n");
-  };
+  const show = () => $("share-text").textContent = [setup, $("share-logs").checked && logs].filter(Boolean).join("\n\n");
+  $("share-error").textContent = "";
   $("share-logs").checked = true;
-  $("share-logs-row").hidden = !result.support_logs;
+  $("share-logs-row").hidden = !logs;
   $("share-logs").onchange = show;
   $("share-cancel").onclick = () => dialog.close();
-  $("share-copy").onclick = () => perform($("share-copy"), async () => {
-    try {
-      await navigator.clipboard.writeText($("share-text").textContent);
-    } catch {
-      window.getSelection().selectAllChildren($("share-text"));
-      $("share-error").textContent = "Couldn’t copy it for you. It’s selected now, so press Ctrl+C.";
-      return;
-    }
+  $("share-save").onclick = () => perform($("share-save"), async () => {
+    const result = await api("games/save-diagnostics", {path: game.path, logs: $("share-logs").checked});
+    if (!result.ok) return $("share-error").textContent = result.message;
     dialog.close();
-    toast("Diagnostics copied.");
   });
   show();
   dialog.showModal();

@@ -405,7 +405,8 @@ def _register(folder: Path, changes: dict | None = None, *, refresh: bool = Fals
     return _game_data(next(entry for entry in config.name_games(only=folder) if entry.path == str(folder)), info)
 
 
-def _check(folder: Path) -> dict:
+def _check(folder: Path, *, share: bool = False) -> dict:
+    """Whether a game is ready to play. `share` adds the setup and logs to send when asking for help."""
     state_dir = config.game_state_dir(folder)
     saved = config.load_game_config(state_dir)
     opts = cli.merge_config_opts(saved, {})
@@ -420,13 +421,19 @@ def _check(folder: Path) -> dict:
         os.path.expanduser(wine or "wine"), prefix, source, display.list_monitors(),
         opts, config.buffer_prefs(state_dir, info.profile, opts),
     )
-    support, support_logs = diagnostics.support_sections(
-        report, logs.log_path(state_dir), failed_log=logs.last_failed(state_dir)) if diagnostics else ("", "")
-    return {
-        "ok": ok, "report": report, "support_report": support, "support_logs": support_logs,
-        "summary": checks.summary,
-        "status": checks.status, "items": checks.items,
-    }
+    result = {"ok": ok, "report": report, "summary": checks.summary, "status": checks.status, "items": checks.items}
+    if share:
+        result["support_report"], result["support_logs"] = diagnostics.support_sections(
+            report, logs.log_path(state_dir), failed_log=logs.last_failed(state_dir))
+    return result
+
+
+def save_diagnostics(folder: Path, text: str) -> Path:
+    """Save a report in a folder of its own, away from the logs, which still have private details."""
+    path = config.game_state_dir(folder) / "diagnostics" / "spice2tux-diagnostics.txt"
+    _outside_games(path, game_dir=folder)
+    config._atomic_write(path, text.rstrip() + "\n")
+    return path
 
 
 def _locate(old: Path, new: Path) -> tuple[dict, str]:
@@ -485,11 +492,11 @@ def _locate(old: Path, new: Path) -> tuple[dict, str]:
     return _register(new, refresh=True), steam
 
 
-def _open_folder(folder: Path) -> dict:
+def _open_folder(folder: Path, contents: str = "The logs are") -> dict:
     """Show a folder in the desktop's file manager, or say where it is if that doesn't work."""
     if not folder.is_dir():
         return {"ok": False, "message": "No logs yet. Launch this game first."}
-    failed = {"ok": False, "message": f"Couldn’t open a file manager. The logs are in {folder}"}
+    failed = {"ok": False, "message": f"Couldn’t open a file manager. {contents} in {folder}"}
     if not (opener := shutil.which("xdg-open")):
         return failed
     try:
@@ -600,6 +607,7 @@ def _log_tail(path: Path | None, *, hide: bool = False) -> str:
             lines += chunk.count(b"\n")
             chunks.append(chunk)
     text = b"\n".join(b"".join(reversed(chunks)).splitlines()[-100:]).decode("utf-8", "replace")
+    text = logs.without_dxvk_advice(text)
     return privacy.hide(text, private) if hide else text
 
 
@@ -618,6 +626,7 @@ class LauncherState:
         self.lock = threading.Lock()
         self.processes: dict[Path, sp.Popen] = {}
         self.launched: dict[Path, float] = {}
+        self.diagnostics: dict[Path, tuple[str, str]] = {}  # The setup and logs last shown for each game.
         self.installing: set[Path] = set()  # Folders getting spice2x. Guarded by lock.
         self.presence = threading.Lock()
         self.windows = self.requests = 0
@@ -679,6 +688,21 @@ class LauncherState:
         shown = next((log.path for log in logs.saved_logs(config.game_state_dir(folder))
                       if not name or log.path.name == name), None)
         return {"log": _log_tail(shown, hide=True)}
+
+    def _share(self, route: str, data: dict) -> dict:
+        if diagnostics is None:
+            raise RequestError(501, "This version of Spice2Tux can’t collect diagnostics.")
+        folder = _path(data.get("path"))
+        _require_registered_game(folder)
+        if route == "/api/games/diagnostics":
+            checked = _check(folder, share=True)
+            self.diagnostics[folder] = checked["support_report"], checked["support_logs"]
+            return {"setup": checked["support_report"], "logs": checked["support_logs"]}
+        # Save what the player looked over, not a newer report.
+        if not (shown := self.diagnostics.get(folder)):
+            raise ValueError("Open Share Diagnostics again, then try once more.")
+        path = save_diagnostics(folder, "\n\n".join(filter(None, shown if data.get("logs") is True else shown[:1])))
+        return _open_folder(path.parent, f"{path.name} is")
 
     def info(self, folder: Path) -> dict:
         with self.lock:
@@ -754,6 +778,8 @@ class LauncherState:
                 return _action(route.removeprefix("/api/actions/"), data)
         if route.startswith("/api/actions/"):
             return _action(route.removeprefix("/api/actions/"), data)
+        if route in ("/api/games/diagnostics", "/api/games/save-diagnostics"):
+            return self._share(route, data)
         if route == "/api/games/pick-folder":
             return _pick_folder()
         if route == "/api/games/pick-script":

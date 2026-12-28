@@ -1,5 +1,4 @@
 """Read-only setup probes, support reports, and explicit PC/SC repair."""
-from collections import deque
 import os
 from pathlib import Path
 import shlex
@@ -9,7 +8,7 @@ import sys
 import time
 from typing import NamedTuple
 
-from . import lights, pcsc, privacy
+from . import lights, logs, pcsc, privacy
 
 
 class DistroInfo(NamedTuple):
@@ -435,39 +434,35 @@ def apply_lights_fix(controllers: list[lights.Controller], approved: list[str] |
 
 
 def support_sections(check_report: str, log_path: Path, distro: DistroInfo | None = None,
-                     *, max_log_lines: int = 60, failed_log: Path | None = None) -> tuple[str, str]:
-    """The setup and the recent logs, apart so players can leave the logs out. Private details are hidden."""
+                     *, failed_log: Path | None = None) -> tuple[str, str]:
+    """The setup and the logs, apart so players can leave the logs out. Private details are hidden."""
     distro = distro or detect_distro()
     desktop = os.getenv("XDG_CURRENT_DESKTOP") or "unknown"
     session = os.getenv("XDG_SESSION_TYPE") or "unknown"
     setup = f"OS: {distro.pretty_name}\nDesktop: {desktop} ({session})\n\n{check_report}"
-    paths = [(log_path, "")]
+    paths = [(log_path, "last session")]
     try:
         if failed_log and not (log_path.is_file() and failed_log.samefile(log_path)):
             ended = time.strftime("%Y-%m-%d %H:%M", time.localtime(failed_log.stat().st_mtime))
-            paths.append((failed_log, f"last failure, {ended}, "))
+            paths.append((failed_log, f"last failure, {ended}"))
     except OSError:
         pass  # A new launch can move the logs at any time.
     sections = []
-    private = privacy.find_private(setup)
-    for path, note in paths if max_log_lines > 0 else ():
+    for path, note in paths:
         try:
             if path.is_file():
-                with path.open(encoding="utf-8", errors="replace") as log:
-                    # The server's address is near the start. Later lines can repeat it in a form that's hard to spot.
-                    private |= privacy.find_private(log.read(1024 * 1024))
-                    log.seek(0)
-                    tail = "".join(deque(log, maxlen=max_log_lines))
-                sections.append(f"{path} ({note}last {max_log_lines} lines)\n{tail.rstrip()}")
+                sections.append(f"{path} ({note})\n{logs.read_full(path).strip()}")
         except OSError:
             sections.append(f"Could not read {path}")
-    return privacy.hide(setup, private), privacy.hide("\n\n".join(sections), private)
+    saved = "\n\n".join(sections)
+    # The server's address is near the start. Later lines can repeat it in a form that's hard to spot.
+    private = privacy.find_private(setup) | privacy.find_private(saved)
+    return privacy.hide(setup, private), privacy.hide(saved, private)
 
 
 def build_support_report(check_report: str, log_path: Path, distro: DistroInfo | None = None,
-                         *, max_log_lines: int = 60, failed_log: Path | None = None) -> str:
-    return "\n\n".join(filter(None, support_sections(check_report, log_path, distro, max_log_lines=max_log_lines,
-                                                     failed_log=failed_log)))
+                         *, failed_log: Path | None = None) -> str:
+    return "\n\n".join(filter(None, support_sections(check_report, log_path, distro, failed_log=failed_log)))
 
 
 # spice2x logs one of these when IIDX opens its I/O, a few seconds after launch.
