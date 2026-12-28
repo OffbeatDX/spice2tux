@@ -4,6 +4,7 @@ from datetime import datetime
 import io
 import json
 import os
+import shlex
 from pathlib import Path
 import tempfile
 import unittest
@@ -199,6 +200,21 @@ class RegistryTests(GameTestCase):
         release, name = versions.VERSIONS["beatmania IIDX"][5]
         self.assertEqual(versions.version_name("beatmania IIDX", str(release)), f"beatmania IIDX {name}")
         self.assertNotEqual(versions.version_name("beatmania IIDX", str(release - 1)), f"beatmania IIDX {name}")
+
+    def test_settings_follow_a_moved_folder(self):
+        old, new = self.root / "Drive One/game", self.root / "New Drive/game"
+        new.mkdir(parents=True)
+        for name in ("pre.sh", "my hook.sh"):
+            (new / name).touch()
+        windows = lambda path: "Z:" + str(path).replace("/", "\\")
+        cfg = config.GameConfig(
+            pre_launch=f"{old}/my hook.sh", post_exit=f"'{old}/pre.sh' --in '{old}' '{old}2'",
+            extra_spice_args=["-e", windows(old) + "\\a.xml", "-k", f"{old}-extra/x.dll", "-modules", str(old), "mods/x"])
+        moved = config.follow_move(cfg, old, new)
+        self.assertEqual(moved.pre_launch, f"{new}/my hook.sh")
+        self.assertEqual(shlex.split(moved.post_exit), [f"{new}/pre.sh", "--in", str(new), f"{old}2"])
+        self.assertEqual(moved.extra_spice_args,
+                         ["-e", windows(new) + "\\a.xml", "-k", f"{old}-extra/x.dll", "-modules", str(new), "mods/x"])
 
     def test_date_code_falls_back_to_the_identity_file(self):
         self.write_dates(self.game, "2023000000", config_name="ea3-ident.xml")

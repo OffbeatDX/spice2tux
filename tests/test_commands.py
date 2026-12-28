@@ -1,8 +1,11 @@
 """Terminal commands and the guided setup."""
 from contextlib import ExitStack, redirect_stderr, redirect_stdout
+import fcntl
 import io
 import os
 from pathlib import Path
+import shlex
+import shutil
 import struct
 import subprocess as sp
 import sys
@@ -206,6 +209,117 @@ class CommandTests(unittest.TestCase):
         self.assertIn("folder not found", self.invoke("list"))
         self.invoke("remove", str(self.iidx))
         self.assertEqual(config.load_registry(), [])
+
+    def test_locate_brings_everything_along(self):
+        self.invoke("add", str(self.iidx), "Cab")
+        inside = self.iidx / "my config.xml"
+        self.invoke("settings", f"flags=-cfgpath {shlex.quote(str(inside))} -e {self.iidx}2/x.xml", "fps=on")
+        self.invoke("shortcut")
+        old_state = config.game_state_dir(self.iidx)
+        (old_state / "prefix").mkdir()
+        (old_state / "prefix/user.reg").write_text("mine")
+        new = self.root / "Drive two/iidx"
+        new.parent.mkdir()
+        self.assertIn("still in", self.invoke("locate", str(self.iidx), str(self.iidx), status=1))
+        self.iidx.rename(new)
+        self.assertIn("spice2tux locate GAME FOLDER", self.invoke("list"))
+        other = self.add_game("Arcade/other", "KFC", "soundvoltex.dll")
+        self.assertIn("not Cab", self.invoke("locate", "Cab", str(other), status=1))
+        # Settings from an earlier time in the new place are kept, just not used.
+        config.save_game_config(config.game_state_dir(new), config.GameConfig(name="Earlier"))
+
+        self.assertIn(str(new), self.invoke("locate", "Cab", str(new)))
+        entry, = config.load_registry()
+        self.assertEqual((entry.path, entry.name, entry.moved_from), (str(new), "Cab", [str(self.iidx)]))
+        saved = self.saved(new)
+        self.assertTrue(saved.fps)
+        self.assertEqual(saved.extra_spice_args, ["-cfgpath", str(new / "my config.xml"), "-e", f"{self.iidx}2/x.xml"])
+        self.assertEqual((config.game_state_dir(new) / "prefix/user.reg").read_text(), "mine")
+        self.assertEqual(config.load_game_config(old_state).name, "Earlier")
+        shortcut, = (self.root / "data/applications").glob("*.desktop")
+        self.assertIn(f'--game "{new}"', shortcut.read_text())
+        self.assertNotIn(str(self.iidx), shortcut.read_text())
+        self.assertTrue(shortcuts.remove_desktop_shortcut(new, "Cab"))
+
+        # Another launcher can still have the old folder.
+        self.invoke("play", str(self.iidx))
+        self.assertEqual(self.run_game.call_args.args[0]["game"], str(new))
+        self.assertEqual(config.find_registered_game(str(self.iidx)), entry)
+        for written in (f"{self.iidx}/", "Arcade/../Arcade/iidx-main/"):
+            self.invoke("play", written)
+            self.assertEqual(self.run_game.call_args.args[0]["game"], str(new))
+        # Once another game is there, the old folder belongs to that one.
+        self.add_game("Arcade/iidx-main", "KFC", "soundvoltex.dll")
+        self.invoke("add", str(self.iidx))
+        self.assertEqual(config.load_registry()[0].moved_from, [])
+        self.invoke("remove", str(self.iidx))
+        shutil.rmtree(self.iidx)
+        # Moving it back leaves no trace of the detour.
+        new.rename(self.iidx)
+        self.invoke("locate", "Cab", str(self.iidx))
+        self.assertEqual(config.load_registry()[0].moved_from, [str(new)])
+
+    def test_moving_back_keeps_shortcuts_and_a_new_game_gets_no_old_settings(self):
+        new = self.root / "Arcade/moved"
+        apps = Path(os.environ["XDG_DATA_HOME"]) / "applications"
+        self.invoke("add", str(self.iidx), "Cab")
+        web_gui.shortcuts.create_desktop_shortcut(self.iidx, "Cab", "/bin/spice2tux")
+        shown = [path.read_text() for path in apps.iterdir()]
+        for old, target in ((self.iidx, new), (new, self.iidx)):
+            old.rename(target)
+            with mock.patch.object(web_gui.shortcuts, "move_steam_shortcuts", return_value=0) as steam:
+                self.invoke("locate", str(old), str(target))
+            self.assertEqual([call.args[0] for call in steam.call_args_list], [old])
+        self.assertEqual([path.read_text() for path in apps.iterdir()], shown)
+
+        # Removing a game keeps its settings for its folder. Another game that moves there doesn't get them.
+        self.invoke("remove", "Cab")
+        self.iidx.rename(new)
+        config.register_game(new, "Fresh", "LDJ")
+        new.rename(self.iidx)
+        self.iidx.with_name("link").symlink_to(self.iidx)
+        self.invoke("locate", str(new), str(self.iidx.with_name("link")))
+        self.assertFalse(config.game_state_dir(self.iidx).exists())
+        self.assertEqual(config.load_game_config(config.game_state_dir(new)).name, "Cab")
+        # A link in a saved game's place doesn't hide the game from these commands.
+        self.iidx.rename(new)
+        self.iidx.symlink_to(new)
+        self.assertIn("folder not found", self.invoke("list"))
+        self.invoke("remove", str(self.iidx))
+        self.assertEqual(config.load_registry(), [])
+
+    def test_locate_refuses_a_running_game_and_undoes_a_failed_move(self):
+        self.invoke("add", str(self.iidx), "Cab")
+        new = self.root / "moved"
+        self.iidx.rename(new)
+        state = config.game_state_dir(self.iidx)
+        with (state / "launch.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertIn("still running", self.invoke("locate", "Cab", str(new), status=1))
+        cfg = config.load_game_config(state)
+        cfg.extra_spice_args = ["-cfgpath", f"{self.iidx}/x.xml"]
+        config.save_game_config(state, cfg)
+        with mock.patch.object(config, "_save_registry", side_effect=OSError("disk full")):
+            self.assertIn("disk full", self.invoke("locate", "Cab", str(new), status=1))
+        self.assertEqual(self.saved().extra_spice_args, cfg.extra_spice_args)
+        # The same goes for a move that stops halfway, with settings in both places.
+        earlier = config.game_state_dir(new)
+        config.save_game_config(earlier, config.GameConfig(name="Earlier"))
+        rename = Path.rename
+
+        def fail(before, after):
+            if before == state and after == earlier:
+                raise OSError("busy")
+            return rename(before, after)
+
+        with mock.patch.object(Path, "rename", fail):
+            self.assertIn("busy", self.invoke("locate", "Cab", str(new), status=1))
+        self.assertEqual(config.load_game_config(earlier).name, "Earlier")
+        self.assertEqual(len(list(state.parent.iterdir())), 2)
+        shutil.rmtree(earlier)
+        self.assertEqual(config.load_registry()[0].path, str(self.iidx))
+        self.assertEqual(self.saved().name, "Cab")
+        self.assertFalse(config.game_state_dir(new).exists())
 
     def test_shortcut_keeps_following_the_saved_settings(self):
         self.invoke("add", str(self.iidx), "Cab")

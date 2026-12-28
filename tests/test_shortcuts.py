@@ -329,6 +329,81 @@ class ShortcutTests(unittest.TestCase):
                 self.assertEqual(entries["0"], other)
                 self.assertEqual(entries["1"]["AppName"], "Mix")
 
+    def test_moved_game_keeps_its_steam_entry(self):
+        self.vdf.parent.mkdir(parents=True)
+        new = self.root / "New $place/Game"
+        plain = self.root / "plain"
+        other = {"Exe": "spice2tux", "LaunchOptions": f'--game "{self.game}0"'}
+        for old, options, expected in (
+            (self.game, f'--game "{self.game}" -- -w', f"--game {shortcuts._double_quote(str(new))} -- -w"),
+            (self.game, f"--fps '--game={self.game}'", None),
+            (self.game, f'gamescope -W 1920 -- %command% --game "{self.game}/" -- -w',
+             f"gamescope -W 1920 -- %command% --game {shortcuts._double_quote(str(new))} -- -w"),
+            (self.game, f'A="$HOME" %command% --fps --game "{self.game}" -- -e "{self.game}2/x"',
+             f'A="$HOME" %command% --fps --game {shortcuts._double_quote(str(new))} -- -e "{self.game}2/x"'),
+            (plain, f"--game {plain} --fps", f"--game {shortcuts._double_quote(str(new))} --fps"),
+        ):
+            with self.subTest(options=options):
+                entry = {"appid": 7, "AppName": "Mine", "Exe": '"/usr/bin/spice2tux"', "StartDir": f'"{old}/"',
+                         "LaunchOptions": options, "LastPlayTime": 5}
+                original = shortcuts.dump_binary_vdf({"shortcuts": {"0": other, "1": entry}})
+                self.vdf.write_bytes(original)
+                self.steam_running.return_value = True
+                with self.assertRaises(RuntimeError):
+                    shortcuts.move_steam_shortcuts(old, new, self.launcher)
+                self.assertEqual(self.vdf.read_bytes(), original)
+                self.assertEqual(shortcuts.move_steam_shortcuts(self.root / "unknown", new, self.launcher), 0)
+                self.steam_running.return_value = False
+                self.assertEqual(shortcuts.move_steam_shortcuts(old, new, self.launcher), 1)
+                entries = shortcuts.parse_binary_vdf(self.vdf.read_bytes())["shortcuts"]
+                self.assertEqual(entries["0"], other)
+                self.assertEqual(entries["1"]["StartDir"], shortcuts._double_quote(str(new)))
+                self.assertTrue(shortcuts._matches_game(entries["1"], new, ""))
+                self.assertEqual({k: entries["1"][k] for k in ("appid", "AppName", "LastPlayTime")},
+                                 {"appid": 7, "AppName": "Mine", "LastPlayTime": 5})
+                if expected:
+                    self.assertEqual(entries["1"]["LaunchOptions"], expected)
+
+    def test_moved_game_keeps_its_menu_and_desktop_shortcuts(self):
+        (self.home / "Desktop").mkdir()
+        new = self.root / "50% $new"
+        shortcuts.create_desktop_shortcut(self.game, "Mix", self.launcher, extra_args=["--", "-w"], desktop_copy=True)
+        self.assertEqual(shortcuts.move_desktop_shortcuts(self.game, new), 2)
+        expected = shortcuts.create_desktop_shortcut(new, "Mix", self.launcher, extra_args=["--", "-w"],
+                                                     applications_dir=self.root / "expected")
+        for folder in (self.share / "applications", self.home / "Desktop"):
+            path, = folder.glob("*.desktop")
+            self.assertEqual((path.name, path.read_text()), (expected.name, expected.read_text()))
+        self.assertTrue(os.access(path, os.X_OK))
+        # The new place can contain the old one's path, and other paths can start with it.
+        old, inside = Path("/games/a"), Path("/mnt/New /games/a sub")
+        quote = lambda value: shortcuts.desktop_exec_quote([value])
+        self.assertEqual(shortcuts._follow_move('Exec=s --game "/games/a" -- -e /games/a2/x /games/a', old, inside, quote),
+                         f'Exec=s --game "{inside}" -- -e /games/a2/x "{inside}"')
+
+    def test_moved_shortcuts_survive_links_and_a_move_back(self):
+        apps = self.root / "applications"
+        new = self.root / "moved"
+        shortcuts.create_desktop_shortcut(self.game, "Game", self.launcher, applications_dir=apps)
+        original = next(apps.iterdir()).read_text()
+        self.assertEqual(shortcuts.move_desktop_shortcuts(self.game, self.game, apps), 0)
+        self.game.rename(new)
+        self.game.symlink_to(new)
+        self.assertEqual(shortcuts.move_desktop_shortcuts(self.game, new, apps), 1)
+        path, = apps.iterdir()
+        self.assertIn(str(new), path.read_text())
+        self.game.unlink()
+        new.rename(self.game)
+        self.assertEqual(shortcuts.move_desktop_shortcuts(new, self.game, apps), 1)
+        self.assertEqual(next(apps.iterdir()).read_text(), original)
+
+    def test_steam_library_that_cannot_be_read_is_reported(self):
+        self.vdf.parent.mkdir(parents=True)
+        self.vdf.write_bytes(b"broken")
+        with self.assertRaises(ValueError):
+            shortcuts.move_steam_shortcuts(self.game, self.root / "new", self.launcher)
+        self.assertEqual(self.vdf.read_bytes(), b"broken")
+
     def test_steam_invalid_file_never_overwritten(self):
         self.vdf.parent.mkdir(parents=True)
         for data in (b"\0shortcuts\0\x08", b"\x01shortcuts\0invalid\0\x08"):

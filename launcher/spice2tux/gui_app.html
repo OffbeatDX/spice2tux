@@ -410,6 +410,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
       <div id="health" class="spread">
         <div role="status"><strong id="health-title"></strong><span id="summary"></span></div>
         <div class="row">
+          <button id="locate" class="primary" hidden>Locate Folder</button>
           <button id="install-all" hidden>Install recommended</button>
           <button id="details-toggle" class="quiet" aria-expanded="false" aria-controls="setup-details">Details
             <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button>
@@ -996,6 +997,20 @@ function checklistRow(item, busy, report) {
 }
 
 function showHealth() {
+  const lost = Boolean(selected.folder_missing);
+  $("locate").hidden = !lost;
+  $("details-toggle").hidden = $("settings").hidden = lost;
+  $("shortcuts").hidden = lost || !capabilities.can_shortcuts;
+  if (lost) {
+    $("health").className = "spread blocking";
+    $("health-title").textContent = "Can’t find this game’s folder";
+    $("summary").textContent = "If you moved it, choose where it is now. Your settings and controls stay. If it’s on another drive, connect the drive.";
+    $("install-all").hidden = true;
+    $("required").replaceChildren();
+    showDetails(false);
+    updateHealthButtons();
+    return;
+  }
   const report = reports.get(selected.path);
   const result = report?.result;
   const progress = fixProgress || (!report || report.pending ? "Checking setup…" : "");
@@ -1051,7 +1066,7 @@ function invalidateHealth(path) {
 function refreshHealth() {
   if (!selected) return;
   const report = reports.get(selected.path);
-  if ((!report?.result || report.stale) && !report?.pending && !fixProgress) checkSetup({silent: true});
+  if (!selected.folder_missing && (!report?.result || report.stale) && !report?.pending && !fixProgress) checkSetup({silent: true});
   else {
     showHealth();
     updateStatus();
@@ -1068,6 +1083,10 @@ function setStep(id, label, style) {
 }
 
 function showReadiness() {
+  if (selected.folder_missing) {
+    $("readiness").hidden = true;
+    return "Locate the game’s folder first.";
+  }
   const missing = !selected.has_spice_exe;
   const report = reports.get(selected.path);
   const checkStatus = report?.result?.status;
@@ -1103,7 +1122,7 @@ function updateStatus() {
   $("play").title = blockedReason;
   $("stop").hidden = !active;
   $("stop").disabled = stopping.has(path) || $("stop").hasAttribute("aria-busy");
-  $("cfg").disabled = active || pending || Boolean(fixProgress) || !selected.has_spice_exe;
+  $("cfg").disabled = active || pending || Boolean(fixProgress) || !selected.has_spice_exe || Boolean(selected.folder_missing);
   $("remove").disabled = active || pending || Boolean(fixProgress) || $("remove").hasAttribute("aria-busy");
   const status = $("launch-status");
   const failed = !active && !stopped && Boolean(code);
@@ -1128,7 +1147,7 @@ function updateStatus() {
 function showAudioAdvice(active, busy) {
   const advice = selected.audio_advice;
   const option = advice && Array.from($("settings").elements.audio_preset.options).find(item => item.value === advice.preset);
-  $("audio-advice").hidden = active || !option;
+  $("audio-advice").hidden = active || !option || Boolean(selected.folder_missing);
   if (!option) return;
   const buffer = option.text;
   const text = advice.kind === "keep" ? "No crackling with " + buffer + ". Use it from now on?"
@@ -1408,6 +1427,7 @@ $("location").oninput = () => {
 };
 async function browse(path, fromNativePicker = false) {
   const request = ++browseRequest;
+  $("pick-title").textContent = locating ? "Where is " + locating.name + " now?" : "Choose a game folder";
   $("folders").replaceChildren();
   $("folder-error").textContent = "";
   $("folder-status").textContent = "Looking for games…";
@@ -1432,6 +1452,14 @@ async function browse(path, fromNativePicker = false) {
     const boxes = [];
     // Ticked games come first, then this folder if it's a game, then every new game inside it.
     const updateSelect = () => {
+      if (locating) {
+        $("select").textContent = "Use This Folder";
+        $("select").classList.add("primary");
+        $("select").disabled = !folder.has_game_data || folder.in_library || modules;
+        const game = locating;
+        $("select").onclick = () => perform($("select"), () => locateGame(game, folder.path));
+        return;
+      }
       const ticked = boxes.filter(box => box.checked).map(box => box.value);
       const inside = gamesInside && !recognized;
       const paths = ticked.length ? ticked : inside ? newGames.map(dir => dir.path) : [folder.path];
@@ -1445,7 +1473,12 @@ async function browse(path, fromNativePicker = false) {
     };
     if (modules) {
       status.className = "warning";
-      status.textContent = "Go up one level to add the game folder that contains modules.";
+      status.textContent = "Go up one level to " + (locating ? "use" : "add") + " the game folder that contains modules.";
+    } else if (locating) {
+      status.className = folder.in_library ? "warning" : folder.has_game_data ? "live" : "muted";
+      status.textContent = folder.in_library ? "This folder is already in your library."
+        : folder.has_game_data ? (folder.detected_title || "Game data") + " found."
+          : "Open the game’s folder, then click Use This Folder.";
     } else if (folder.has_game_data) {
       status.className = "live";
       status.textContent = (folder.detected_title || "Game data") +
@@ -1481,7 +1514,7 @@ async function browse(path, fromNativePicker = false) {
         if (dir.in_library) {
           label.className = "owned";
           label.textContent = "In your library";
-        } else {
+        } else if (!locating) {
           const box = document.createElement("input");
           box.type = "checkbox";
           box.value = dir.path;
@@ -1508,22 +1541,48 @@ async function browse(path, fromNativePicker = false) {
   }
 }
 
-async function pickFolder() {
+// The missing game that the open picker is looking for, or null while adding games.
+let locating = null;
+async function locateGame(game, path) {
+  const result = await api("games/locate", {path: game.path, folder: path});
+  for (const saved of [reports, fingerprints, stopping, exits, launchModes, modeProblems]) saved.delete(game.path);
+  const index = games.indexOf(game);
+  if (index >= 0) games.splice(index, 1, result.game);
+  else games.push(result.game);
+  if ($("picker").open) $("picker").close();
+  // Someone may have moved on to another game while choosing the folder.
+  if (selected === game) {
+    selectGame(result.game);
+    $("library").children[games.indexOf(result.game)]?.focus();
+  } else renderLibrary();
+  if (result.message) notice("Found " + result.game.name, result.message);
+  else toast("Found " + result.game.name + ". Your settings came with it.");
+}
+onClick("locate", async () => {
+  await pickFolder(selected);
+});
+
+async function pickFolder(game = null) {
   // Opening the picker can be cancelled. Ask about unfinished quotes only on Add.
-  if (!invalidCommandField() && !await flushSettings()) return;
+  if (!game && !invalidCommandField() && !await flushSettings()) return;
   const result = await api("games/pick-folder", {});
+  if (result.path && game) return locateGame(game, result.path);
   if (result.unsupported) {
+    locating = game;
     $("picker").showModal();
     await browse("");
   } else if (result.path) await browse(result.path, true);
 }
-onClick("first", pickFolder);
-onClick("add", pickFolder);
+onClick("first", () => pickFolder());
+onClick("add", () => pickFolder());
 $("browse").onsubmit = event => {
   event.preventDefault();
   browse($("location").value);
 };
-$("picker").onclose = () => { browseRequest++; };
+$("picker").onclose = () => {
+  browseRequest++;
+  locating = null;
+};
 $("cancel").onclick = () => $("picker").close();
 
 let scriptBrowseRequest = 0, scriptTarget = null;
@@ -1733,6 +1792,11 @@ async function flushSettings({leaving = false, automatic = false} = {}) {
   const game = selected;
   clearTimeout(saveTimer);
   saveTimer = null;
+  // Nothing can be saved without the folder, and that shouldn't keep someone on this page.
+  if (game?.folder_missing) {
+    dirty = false;
+    return true;
+  }
   while (game && game === selected && (game.saving || dirty)) {
     if (!game.saving) {
       game.saving = saveSettings(game).finally(() => { delete game.saving; });
@@ -1754,7 +1818,7 @@ async function flushSettings({leaving = false, automatic = false} = {}) {
 
 // Closing the window can beat the typing delay. The launcher waits for this request before it exits.
 window.addEventListener("pagehide", () => {
-  if (!selected || !dirty || closed) return;
+  if (!selected || !dirty || closed || selected.folder_missing) return;
   clearTimeout(saveTimer);
   api("games/config", {path: selected.path, config: pendingConfig(selected)}, {keepalive: true}).catch(() => {});
 });
@@ -1793,8 +1857,13 @@ async function refreshGame(game) {
   const updated = await api("games/info?path=" + encodeURIComponent(game.path));
   // A concurrent save or install supersedes this snapshot.
   if (game.saving || game.config !== config || !games.includes(game)) return false;
+  const returned = game.folder_missing && !updated.folder_missing;
   updateGame(game, updated);
   renderLibrary();
+  if (returned) {
+    reports.delete(game.path);  // It may have changed while it was away.
+    if (game === selected) showHealth();
+  }
   if (game === selected) {
     showTitle(game);
     updateSettings(game);
@@ -1805,6 +1874,7 @@ async function refreshGame(game) {
 
 async function checkSetup({refresh = false, silent = false} = {}) {
   const game = selected;
+  if (game.folder_missing) return;
   if (refresh) {
     if (!await flushSettings() || !await refreshGame(game) || selected !== game) return;
   }
@@ -1844,8 +1914,17 @@ async function syncSetup() {
   if (!game || game.syncing || !canSync()) return;
   game.syncing = true;
   try {
-    const {fingerprint} = await api("games/fingerprint?path=" + encodeURIComponent(game.path));
+    const {fingerprint, folder_missing: missing} = await api("games/fingerprint?path=" + encodeURIComponent(game.path));
     if (!canSync()) return;
+    if (missing) {
+      if (!game.folder_missing) {
+        game.folder_missing = true;
+        refreshHealth();
+      }
+      return;
+    }
+    // Its drive may be connected again, with nothing changed on it.
+    if (game.folder_missing) fingerprints.delete(game.path);
     if (fingerprints.get(game.path) !== fingerprint) {
       if (!await refreshGame(game) || !canSync()) return;
       fingerprints.set(game.path, fingerprint);

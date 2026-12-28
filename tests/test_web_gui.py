@@ -1083,7 +1083,7 @@ class ServerTests(IsolatedLibrary):
             before = snapshot()
             result = self.request(route)
             self.assertEqual(snapshot(), before)
-            self.assertEqual(set(result), {"fingerprint"})
+            self.assertEqual(set(result), {"fingerprint", "folder_missing"})
             self.assertRegex(result["fingerprint"], "^[0-9a-f]+$")
             return result["fingerprint"]
 
@@ -1686,6 +1686,183 @@ class ServerTests(IsolatedLibrary):
         self.assertEqual(copy(log="launcher.1.log").strip(), "card [hidden]")
         self.assertEqual(copy(log="missing.log"), "")
         self.assertIn("play.example.test", self.log()["log"])
+
+    def test_locate_moves_a_game_that_went_missing(self):
+        self.make_iidx()
+        (self.game / "bm2dx.dll").write_bytes(PE64)
+        self.post_game("add")
+        self.post_game("config", config={"fps": True})
+        self.assertFalse(self.request("/api/state")["games"][0]["folder_missing"])
+        new = self.root / "Games/moved"
+        self.post_game("locate", folder=str(new), status=400)
+        self.game.rename(new)
+        self.assertTrue(self.request("/api/state")["games"][0]["folder_missing"])
+        self.assertTrue(self.request("/api/games/fingerprint?" + urlencode({"path": self.path}))["folder_missing"])
+        self.assertIn("no game", self.post_game("locate", folder=str(self.root), status=400)["error"])
+        with mock.patch.object(web_gui, "shortcuts", shortcuts), \
+                mock.patch.object(shortcuts, "move_steam_shortcuts", side_effect=RuntimeError("open")):
+            result = self.post_game("locate", folder=str(new / "modules/.."))
+        self.assertIn("Exit Steam", result["message"])
+        self.assertEqual(result["game"]["path"], str(new))
+        self.assertTrue(result["game"]["config"]["fps"])
+        self.assertFalse(result["game"]["folder_missing"])
+        self.post_game("locate", folder=str(new), status=404)
+
+    def test_locate_checks_the_game_and_ignores_links_in_its_old_place(self):
+        self.make_iidx()
+        (self.game / "bm2dx.dll").write_bytes(PE64)
+        self.post_game("add")
+        shared = self.root / "shared.xml"
+        shared.write_text("<ea3><soft><model>LDJ</model></soft></ea3>")
+        self.post_game("config", config={"fps": True, "extra_spice_args": f"-e {shared}"})
+        new, other = self.root / "Games/moved", self.root / "Games/other"
+        self.game.rename(new)
+        (other / "modules").mkdir(parents=True)
+        (other / "modules/soundvoltex.dll").write_bytes(PE64)
+        self.assertIn("SOUND VOLTEX", self.post_game("locate", folder=str(other), status=400)["error"])
+        for target in (self.root / "unplugged", new):
+            with self.subTest(target=target):
+                self.game.unlink(missing_ok=True)
+                self.game.symlink_to(target)
+                shown, = self.request("/api/state")["games"]
+                self.assertTrue(shown["folder_missing"])
+                self.assertTrue(shown["config"]["fps"])
+        result = self.post_game("locate", folder=str(new))
+        self.assertTrue(result["game"]["config"]["fps"])
+        self.assertEqual(result["game"]["path"], str(new))
+
+    def test_locate_recognizes_the_same_game(self):
+        def folder(name, dll, model="", extra=()):
+            path = self.root / "Games" / name
+            (path / "modules").mkdir(parents=True)
+            (path / "modules" / dll).write_bytes(PE64)
+            for file, code in {"ea3-config.xml": model, **dict(extra)}.items():
+                if code:
+                    (path / "prop").mkdir(exist_ok=True)
+                    (path / "prop" / file).write_text(f"<ea3><soft><model>{code}</model></soft></ea3>")
+            return path
+
+        shared = self.root / "shared.xml"
+        outside, inside = f"-e {shared}", "-e prop/own.xml"
+        ddr, popn, iidx = "arkmdxp3.dll", "popn22.dll", "bm2dx.dll"
+        cases = [
+            ("M39", popn, "", outside, (popn, "M39"), True),
+            ("MDX", ddr, "", outside, (ddr, ""), True),
+            ("MDX", ddr, "", outside, ("jubeat.dll", "L44"), False),
+            ("MDX", ddr, "MDX", "", ("jubeat.dll", ""), False),
+            ("MDX", ddr, "", outside, (iidx, ""), False),
+            ("K39", "popn19.dll", "", outside, ("popn19.dll", ""), True),
+            ("L39", "popn20.dll", "L39", "", ("popn20.dll", "L39"), True),
+            ("JDJ", iidx, "JDJ", "", (iidx, "JDJ"), True),
+            ("KDZ", iidx, "", outside, (iidx, "LDJ"), False),
+            ("KDZ", iidx, "", outside, (iidx, "KDZ"), True),
+            ("LDJ", iidx, "JDZ", inside, (iidx, "JDZ", [("own.xml", "LDJ")]), True),
+        ]
+        for i, (model, dll, own, flags, target, found) in enumerate(cases):
+            with self.subTest(model=model, target=target):
+                shared.write_text(f"<ea3><soft><model>{model}</model></soft></ea3>")
+                old = folder(f"old{i}", dll, own, [("own.xml", model)] if flags == inside else ())
+                self.path = str(old)
+                self.post_game("add")
+                self.post_game("config", config={"extra_spice_args": flags})
+                if model in ("K39", "L39", "JDJ"):
+                    self.post_game("config", config={"name": "My cab"})
+                self.assertEqual(config.find_registered_game(str(old)).model, model)
+                shutil.rmtree(old)
+                self.post_game("locate", folder=str(folder(f"new{i}", *target)), status=200 if found else 400)
+
+    def test_locate_accepts_the_old_place_when_it_links_to_the_new_one(self):
+        self.make_iidx()
+        (self.game / "bm2dx.dll").write_bytes(PE64)
+        self.post_game("add")
+        new = self.root / "Games/moved"
+        self.game.rename(new)
+        self.game.symlink_to(new)
+        result = self.post_game("locate", folder=self.path)
+        self.assertEqual(result["game"]["path"], str(new))
+
+    def test_locate_updates_shortcuts_from_every_earlier_move(self):
+        self.make_iidx()
+        (self.game / "bm2dx.dll").write_bytes(PE64)
+        self.post_game("add")
+        first, second = self.root / "Games/first", self.root / "Games/second"
+        with (mock.patch.object(web_gui, "shortcuts", shortcuts),
+              mock.patch.object(shortcuts, "move_desktop_shortcuts", side_effect=OSError("read-only")),
+              mock.patch.object(shortcuts, "move_steam_shortcuts", return_value=0) as steam):
+            self.game.rename(first)
+            self.assertIn("read-only", self.post_game("locate", folder=str(first))["message"])
+            first.rename(second)
+            self.path = str(first)
+            self.post_game("locate", folder=str(second))
+        self.assertEqual([call.args[0] for call in steam.call_args_list], [self.game, first, self.game])
+
+    @unittest.skipUnless(NODE, "Node.js is needed to check missing folders")
+    def test_missing_folder_offers_to_locate_it(self):
+        self.run_gui_script("""
+            for (const id of ["locate", "select", "details-toggle", "check", "diagnostics", "install-all", "stop", "remove"]) {
+                Object.assign($(id), {hasAttribute: () => false, setAttribute() {}, removeAttribute() {}});
+            }
+            for (const id of ["required", "folders"]) Object.assign($(id), {replaceChildren() {}});
+            $("picker").close = () => {};
+            toast = () => {};
+            const old = selected;
+            const requests = [];
+            const moved = {...old, path: "/new"};
+            api = async (url, data) => {
+                requests.push([url, data]);
+                if (url.startsWith("games/fingerprint")) return {fingerprint: "a", folder_missing: true};
+                if (url === "games/pick-folder") return {path: "/new"};
+                if (url === "games/locate") return {game: moved, message: ""};
+                throw new Error("Unexpected " + url);
+            };
+            await syncSetup();
+            assert.ok(!$("locate").hidden);
+            assert.ok($("settings").hidden);  // They can't be saved without the folder.
+            assert.match(showReadiness(), /Locate/);  // This keeps Play disabled.
+            assert.match($("health-title").textContent, /folder/);
+            assert.equal(requests.length, 1);  // There's nothing to check without the folder.
+
+            // Unsaved changes can't be saved now, and mustn't block leaving.
+            dirty = true;
+            assert.ok(await flushSettings({leaving: true}));
+            assert.ok(!dirty);
+
+            let shown;
+            selectGame = game => shown = game;
+            $("library").children = [];
+            await $("locate").onclick();
+            assert.deepEqual(requests.at(-1), ["games/locate", {path: old.path, folder: "/new"}]);
+            assert.equal(shown, moved);
+            assert.ok(games.includes(moved) && !games.includes(old));
+
+            // Someone can look at another game while the desktop's folder dialog is open.
+            games = [old, selected = {...old, path: "/other"}];
+            shown = null;
+            await locateGame(old, "/new");
+            assert.equal(shown, null);
+            assert.deepEqual(games.map(game => game.path), ["/new", "/other"]);
+
+            // Closing the desktop's dialog doesn't change what an open Add Game picker is for.
+            api = async () => ({path: ""});
+            await pickFolder(old);
+            assert.equal(locating, null);
+            // Another window removed the game in the meantime.
+            api = async () => ({game: moved, message: ""});
+            games = [selected];
+            await locateGame(old, "/new");
+            assert.deepEqual(games.map(game => game.path), ["/other", "/new"]);
+
+            // A drive that comes back needs a new check.
+            selected.folder_missing = true;
+            selected.config = {};
+            reports.set("/other", {result: {status: "ready"}});
+            let checkedAgain = false;
+            showHealth = () => checkedAgain = !selected.folder_missing;
+            api = async () => ({...selected, folder_missing: false, config: {}});
+            await refreshGame(selected);
+            assert.ok(!reports.has("/other"));
+            assert.ok(checkedAgain);
+        """)
 
     def test_log_folder_opens_or_says_where_it_is(self):
         route = "/api/actions/open-logs"
