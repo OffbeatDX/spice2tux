@@ -139,7 +139,8 @@ h2 { font-size: 18px; font-weight: 640; letter-spacing: -.015em }
 #setup-offer { align-items: end }
 #setup-offer strong { display: block; padding-right: 32px }
 #setup-offer .check { margin-top: 10px }
-#offer-dismiss { position: absolute; top: 8px; right: 8px }
+#lights-offer { padding-right: 52px }
+#offer-dismiss, #lights-dismiss { position: absolute; top: 8px; right: 8px }
 .check { display: flex; align-items: center; gap: 10px; cursor: pointer }
 .check input[type=checkbox] { margin: 0 }
 
@@ -513,6 +514,11 @@ dialog p:empty { display: none }
         <button id="offer-dismiss" class="icon" aria-label="Dismiss" title="Dismiss"><svg><use href="#i-x"/></svg></button>
         <button id="setup-offer-copy"><svg><use href="#i-import"/></svg>Import</button>
       </div>
+      <div id="lights-offer" class="notice" hidden>
+        <div role="status"><strong>Your controller’s lights aren’t on yet</strong><p id="lights-text"></p></div>
+        <button id="lights-fix">Fix Lights</button>
+        <button id="lights-dismiss" class="icon" aria-label="Dismiss" title="Dismiss"><svg><use href="#i-x"/></svg></button>
+      </div>
       <div id="audio-advice" class="notice" hidden>
         <div role="status"><strong id="audio-advice-title"></strong><p id="audio-advice-text"></p></div>
         <div class="row"><button id="audio-try">Try It Once</button><button id="audio-keep"></button><button id="audio-dismiss" class="quiet"></button></div>
@@ -846,7 +852,7 @@ async function perform(button, task) {
 // A button can disappear once it's used. Keep keyboard users close to where they were.
 function focusNear(button) {
   const usable = item => item?.offsetParent && !item.disabled;
-  const next = {"hint-dismiss": "details", "offer-dismiss": "copy-setup"}[button.id];
+  const next = {"hint-dismiss": "details", "offer-dismiss": "copy-setup", "lights-dismiss": "details"}[button.id];
   [button, $(next || "stop"), ...["stop", "play", "install-all", "cfg", "settings-tab", "logs-tab"].map($)].find(usable)?.focus({preventScroll: true});
 }
 
@@ -1235,7 +1241,7 @@ const hintHidden = name => Boolean(selected.hidden_hints?.includes(name));
 function updateStatus() {
   if (!selected) return;
   const path = selected.path, active = running.has(path);
-  const pending = ["play", "cfg", "audio-try", "audio-keep", "audio-dismiss", "setup-offer-copy", "copy-confirm", "restore-confirm"]
+  const pending = ["play", "cfg", "audio-try", "audio-keep", "audio-dismiss", "lights-fix", "setup-offer-copy", "copy-confirm", "restore-confirm"]
     .some(id => $(id).hasAttribute("aria-busy"));
   const busy = pending || Boolean(fixProgress);
   const {kind, text, installs, blocking, items} = setupState();
@@ -1279,12 +1285,12 @@ function updateStatus() {
   if ($("mode-problem").textContent !== problem) $("mode-problem").textContent = problem;
   $("diagnostics").hidden = !capabilities.can_diagnostics || lost || crashed;
   showChecks();
-  showNotices({active, busy, crashed, ready});
+  showNotices({active, busy, crashed, ready, items});
   showTab();
 }
 
 // One message at a time, in the same place, with the most important one first.
-function showNotices({active, busy, crashed, ready}) {
+function showNotices({active, busy, crashed, ready, items}) {
   $("crash").hidden = !crashed;
   if (crashed) {
     const name = launchModes.get(selected.path) === "cfg" ? "spicecfg" : selected.name;
@@ -1292,7 +1298,19 @@ function showNotices({active, busy, crashed, ready}) {
     $("crash-share").hidden = !capabilities.can_diagnostics;
   }
   showSetupOffer({active, busy, quiet: active || crashed || !ready});
-  showAudioAdvice(active || crashed || !ready || !$("setup-offer").hidden, busy);
+  showLightsOffer(active || crashed || !ready || !$("setup-offer").hidden, busy, items);
+  showAudioAdvice(active || crashed || !ready || !$("setup-offer").hidden || !$("lights-offer").hidden, busy);
+}
+
+// Lights stay off without any sign of why, so this doesn't wait in the checklist like other recommendations.
+function showLightsOffer(hidden, busy, items) {
+  const off = (items || []).filter(item => item.action === "fix-lights" && item.status !== "ok" && canFix(item));
+  hidden ||= !off.length || hintHidden("lights");
+  $("lights-offer").hidden = hidden;
+  // Screen readers only announce text that changes while it's shown.
+  const text = hidden ? "" : off.map(item => item.detail).join(" ");
+  if ($("lights-text").textContent !== text) $("lights-text").textContent = text;
+  $("lights-fix").disabled = busy;
 }
 
 function showAudioAdvice(hidden, busy) {
@@ -1364,6 +1382,8 @@ async function hideHint(name) {
 }
 onClick("hint-dismiss", () => hideHint("configure"));
 onClick("offer-dismiss", () => hideHint("import"));
+onClick("lights-dismiss", () => hideHint("lights"));
+onClick("lights-fix", () => runFixes(["fix-lights"]));
 
 function showTab(name = tab) {
   tab = name;

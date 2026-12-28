@@ -15,7 +15,10 @@ DEV = Path("/dev")
 UDEV_RULE = Path("/etc/udev/rules.d/70-spice2tux-lights.rules")
 REQUEST = "turn-on-lights"
 
-_JOYSTICK, _GAMEPAD, _LED, _ORDINAL = 0x00010004, 0x00010005, 0x08, 0x0A
+_MOUSE, _KEYBOARD = 0x00010002, 0x00010006
+_JOYSTICK, _GAMEPAD, _LED, _BUTTON, _ORDINAL = 0x00010004, 0x00010005, 0x08, 0x09, 0x0A
+# Some controller firmware leaves out what the part with the lights is.
+_UNDEFINED = 0x00010000
 # Rumble and force feedback. Vendor pages (0xFF00 and up) are left out too: they're PlayStation-style data.
 _NOT_LIGHTS = (0x0E, 0x0F)
 # Light boards that spice2x knows by ID: Minimaid and PacDrive.
@@ -27,7 +30,7 @@ class Controller(NamedTuple):
     pid: int
     name: str
     nodes: tuple[Path, ...]
-    # Wine already uses hidraw for anything that isn't a joystick or gamepad.
+    # Wine only uses hidraw by itself for a part that doesn't start as a joystick, gamepad, mouse or keyboard.
     needs_hidraw: bool
 
     @property
@@ -39,9 +42,9 @@ class Controller(NamedTuple):
         return all(os.access(node, os.R_OK | os.W_OK) for node in self.nodes)
 
 
-def parse_descriptor(data: bytes) -> tuple[set[int], bool]:
-    """Return the usages of the top-level collections, and whether any has outputs that look like lights."""
-    top: set[int] = set()
+def parse_descriptor(data: bytes) -> tuple[list[int], bool]:
+    """Return the usages of the top-level collections in order, and whether any has outputs that look like lights."""
+    top: list[int] = []
     lights = False
     page = depth = current = pos = 0
     pages: list[int] = []
@@ -66,7 +69,7 @@ def parse_descriptor(data: bytes) -> tuple[set[int], bool]:
         elif tag == 0xA0:  # Collection
             if not depth:
                 current = usages[0] if usages else 0
-                top.add(current)
+                top.append(current)
             depth += 1
         elif tag == 0xC0:  # End Collection
             depth = max(0, depth - 1)
@@ -74,6 +77,8 @@ def parse_descriptor(data: bytes) -> tuple[set[int], bool]:
             # A keyboard's Num Lock and a headset's mute light don't count.
             if current in (_JOYSTICK, _GAMEPAD) or current >> 16 in (_LED, _ORDINAL):
                 lights |= any(u >> 16 not in _NOT_LIGHTS and u >> 16 < 0xFF00 for u in usages)
+            elif current == _UNDEFINED:  # This could be anything, so only take the usual kinds of lights.
+                lights |= any(u >> 16 in (_LED, _BUTTON, _ORDINAL) for u in usages)
         if prefix & 0x0C == 0:  # Main items end the current list of usages.
             usages = []
     return top, lights
@@ -109,11 +114,12 @@ def find() -> list[Controller]:
     for (vid, pid), parts in devices.items():
         if (vid, pid) not in _BOARDS and not any(lights for *_, lights in parts):
             continue
-        # The buttons can be on another interface. Wine moves every joystick with this ID to hidraw.
-        joystick = [bool(top & {_JOYSTICK, _GAMEPAD}) for _, _, top, _ in parts]
-        nodes = [part[0] for part, is_joystick in zip(parts, joystick)
-                 if is_joystick or part[3] or (vid, pid) in _BOARDS]
-        found.append(Controller(vid, pid, _name(parts[0][1]), tuple(nodes), any(joystick)))
+        needs_hidraw = any(lights and top[:1] and top[0] in (_JOYSTICK, _GAMEPAD, _MOUSE, _KEYBOARD)
+                           for *_, top, lights in parts)
+        # The buttons can be on another interface. Wine's setting moves every joystick with this ID to hidraw.
+        nodes = [node for node, _, top, lights in parts
+                 if lights or (vid, pid) in _BOARDS or needs_hidraw and {_JOYSTICK, _GAMEPAD} & set(top)]
+        found.append(Controller(vid, pid, _name(parts[0][1]), tuple(nodes), needs_hidraw))
     return found
 
 
