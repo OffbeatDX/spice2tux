@@ -1,0 +1,210 @@
+"""How the sound held up in recent sessions, and whether a larger buffer would help.
+
+The PipeWire bridge counts every time it runs out of sound to play. Following that count during a session
+tells dropouts in play apart from the ones while a game loads or closes, which nobody hears as crackling.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+import contextlib
+from dataclasses import asdict, dataclass, fields
+import json
+import os
+from pathlib import Path
+import struct
+import threading
+import time
+
+from . import config
+
+KEEP = 10
+STARTING = 60  # Seconds of sound at the start that count as loading.
+CLOSING = 5
+MIN_SESSION = 60  # Anything shorter was a failed launch or a quick look.
+MIN_PLAY = 180  # Seconds of play needed to judge a buffer.
+
+PIPEWIRE = "PipeWire"
+Size = tuple[int, int]  # PipeWire's buffer, then the game's.
+
+
+@dataclass(frozen=True)
+class Session:
+    ended: float
+    backend: str
+    reason: str = ""  # Why it wasn't PipeWire, if it should have been.
+    quantum: int = 0
+    block: int = 0
+    seconds: int = 0  # Of play, without starting and closing.
+    dropouts: int = 0
+    starting: int = 0
+    closing: int = 0
+    trial: str = ""  # The preset, if it was only used for this session.
+
+    @property
+    def size(self) -> Size:
+        return self.quantum, self.block
+
+    @property
+    def judged(self) -> bool:
+        return self.backend == PIPEWIRE and self.seconds >= MIN_PLAY
+
+    @property
+    def crackled(self) -> bool:
+        """Whether dropouts were common enough to notice: at least three, and one every five minutes."""
+        return self.dropouts >= 3 and self.dropouts * 300 >= self.seconds
+
+    def summary(self) -> str:
+        if self.backend != PIPEWIRE:
+            return self.backend + (f" ({self.reason})" if self.reason else "")
+        text = f"{PIPEWIRE}, {self.block} frames"
+        if self.seconds < MIN_SESSION:
+            return text
+        minutes = round(self.seconds / 60)
+        count = f"{self.dropouts or 'no'} dropout{'' if self.dropouts == 1 else 's'}"
+        return f"{text}, {count} in {minutes} minute{'' if minutes == 1 else 's'}"
+
+    def details(self) -> str:
+        """The summary with everything that helps when reading someone's report."""
+        if self.backend != PIPEWIRE:
+            return self.summary()
+        return (f"{self.summary()} (PipeWire buffer {self.quantum}, "
+                f"{self.starting} more while starting, {self.closing} while closing)")
+
+
+class Monitor:
+    """Follows the bridge's counters from outside, without touching the sound."""
+
+    # From audio/pcm_ring.h.
+    _RUNNING = 16
+    _WRITTEN = 20
+    _UNDERRUNS = 68
+
+    def __init__(self) -> None:
+        self.first: float | None = None  # When the game started playing sound.
+        self.last = 0.0  # When it last did.
+        self.events: list[tuple[float, int]] = []
+        self._written = self._underruns = 0
+
+    def sample(self, fd: int, now: float) -> None:
+        running, written = struct.unpack("<II", os.pread(fd, 8, self._RUNNING))
+        underruns, = struct.unpack("<I", os.pread(fd, 4, self._UNDERRUNS))
+        if running == 1 and self.first is None:
+            self.first = self.last = now
+        if written != self._written:
+            self.last = now
+            self._written = written
+        if underruns != self._underruns:
+            self.events.append((now, underruns - self._underruns))
+            self._underruns = underruns
+
+    @contextlib.contextmanager
+    def watch(self, fd: int, interval: float = 1.0):
+        stop = threading.Event()
+
+        def follow() -> None:
+            with contextlib.suppress(OSError, struct.error):
+                while not stop.wait(interval):
+                    self.sample(fd, time.monotonic())
+
+        thread = threading.Thread(target=follow, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join()
+            with contextlib.suppress(OSError, struct.error):
+                self.sample(fd, time.monotonic())
+
+    def counts(self) -> dict[str, int]:
+        if self.first is None:
+            return {}
+        begin, end = self.first + STARTING, self.last - CLOSING
+        starting = sum(count for at, count in self.events if at < begin)
+        closing = sum(count for at, count in self.events if at >= begin and at > end)
+        total = sum(count for _, count in self.events)
+        return {"seconds": max(0, round(end - begin)), "dropouts": total - starting - closing,
+                "starting": starting, "closing": closing}
+
+
+def _path(state_dir: Path) -> Path:
+    return state_dir / "audio.json"
+
+
+def _load(state_dir: Path) -> dict:
+    data = config._read_json(_path(state_dir))
+    return data if isinstance(data, dict) else {}
+
+
+def sessions(state_dir: Path) -> list[Session]:
+    """Recent sessions, newest first."""
+    saved = _load(state_dir).get("sessions")
+    found = []
+    for item in saved if isinstance(saved, list) else []:
+        if not isinstance(item, dict):
+            continue
+        values = {field.name: item.get(field.name) for field in fields(Session)}
+        numbers = [values[field.name] for field in fields(Session) if field.type in ("int", "float")]
+        texts = [values[field.name] for field in fields(Session) if field.type == "str"]
+        if all(type(value) in (int, float) for value in numbers) and all(isinstance(value, str) for value in texts):
+            found.append(Session(**values))
+    return found
+
+
+def _save(state_dir: Path, recent: list[Session], dismissed: str) -> None:
+    data = {"sessions": [asdict(session) for session in recent[:KEEP]], "dismissed": dismissed}
+    config._atomic_write(_path(state_dir), json.dumps(data, indent=2) + "\n")
+
+
+def record(state_dir: Path, session: Session) -> None:
+    _save(state_dir, [session, *sessions(state_dir)], str(_load(state_dir).get("dismissed") or ""))
+
+
+def _key(advice: dict, current: Size) -> str:
+    return f"{advice['kind']} {advice['preset']} {current[0]}/{current[1]}"
+
+
+def _advice(recent: list[Session], size: Callable[[str], Size], current: Size) -> dict | None:
+    judged = [session for session in recent if session.judged]
+    if not judged:
+        return None
+    newest = judged[0]
+    base, count = current, 0
+    if newest.trial and newest.size != current:
+        if not newest.crackled:
+            larger = all(new >= old for new, old in zip(newest.size, current))
+            return {"kind": "keep", "preset": newest.trial} if larger else None
+        base = newest.size  # That wasn't enough either.
+    else:
+        same = [session for session in judged if session.size == current][:3]
+        count = sum(session.crackled for session in same)
+        if count < 2 or not same[0].crackled:
+            return None
+    for preset in config.AUDIO_PRESETS:
+        new = size(preset)
+        if new != base and all(a >= b for a, b in zip(new, base)):
+            return {"kind": "try", "preset": preset, "sessions": count}
+    return None
+
+
+def advice(state_dir: Path, profile: str | None, saved: config.GameConfig) -> dict | None:
+    """A buffer worth trying ("try"), or one that worked when tried ("keep"). Never changes anything itself."""
+    if saved.audio not in ("auto", "pipewire") or profile not in config.ASIO_DEFAULTS:
+        return None
+
+    def size(preset: str) -> Size:
+        # Sizes set one by one in a terminal win over a preset, so ask for what would really be used.
+        prefs = config.buffer_prefs(state_dir, profile, {"audio-preset": preset})
+        return int(prefs["pw-quantum"].requested), int(prefs["asio-buffer"].requested)
+
+    current = size(saved.audio_preset)
+    found = _advice(sessions(state_dir), size, current)
+    return found if found and _key(found, current) != _load(state_dir).get("dismissed") else None
+
+
+def dismiss(state_dir: Path, profile: str | None, saved: config.GameConfig) -> None:
+    """Don't repeat the current advice while the buffer stays the same."""
+    if found := advice(state_dir, profile, saved):
+        prefs = config.buffer_prefs(state_dir, profile, {"audio-preset": saved.audio_preset})
+        current = int(prefs["pw-quantum"].requested), int(prefs["asio-buffer"].requested)
+        _save(state_dir, sessions(state_dir), _key(found, current))

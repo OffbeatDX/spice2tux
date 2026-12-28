@@ -19,7 +19,7 @@ import webbrowser
 import xml.etree.ElementTree as ET
 
 from . import __main__ as cli
-from . import amdgpu, config, display, game, hooks, lights, logs, pcsc
+from . import amdgpu, audio_health, config, display, game, hooks, lights, logs, pcsc
 from .versions import version_name
 
 try:
@@ -267,6 +267,7 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
         info = game.resolve_game(folder, prefix, saved.extra_spice_args)
     detected = game.detect_game_data(folder)
     date = game.date_code(folder, prefix, info.options)
+    recent = audio_health.sessions(state_dir)
     return {
         **asdict(entry), "config": asdict(saved),
         "has_spice_exe": (folder / (saved.exe or (detected.spice_exe if detected else "spice64.exe"))).is_file(),
@@ -276,6 +277,8 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
         "detected_arch": detected.arch if detected else "",
         "detected_spice_exe": detected.spice_exe if detected else "",
         "default_audio_buffer": config.ASIO_DEFAULTS.get(entry.profile, "64"),
+        "last_audio": recent[0].summary() if recent else "",
+        "audio_advice": audio_health.advice(state_dir, info.profile, saved),
         "auto_refresh": info.refresh_hz,
         "has_subscreen": info.has_subscreen,
         "has_prefix": _state_file(prefix / "user.reg", folder, prefix),
@@ -464,6 +467,15 @@ def _action(action: str, data: dict) -> dict:
         _require_registered_game(folder)
         ok, message, entry = turn_on_lights(folder, data.get("approved") or [])
         return {"ok": ok, "message": message} | ({"game": entry} if entry else {})
+    if action == "dismiss-audio-advice":
+        folder = _path(data.get("path"))
+        _require_registered_game(folder)
+        state_dir = config.game_state_dir(folder)
+        _outside_games(state_dir, game_dir=folder)
+        saved = config.load_game_config(state_dir)
+        info = game.resolve_game(folder, _prefix(state_dir, saved), saved.extra_spice_args)
+        audio_health.dismiss(state_dir, info.profile, saved)
+        return {"ok": True}
     if action == "open-logs":
         folder = _path(data.get("path"))
         _require_registered_game(folder)
@@ -587,9 +599,11 @@ class LauncherState:
         with self.lock:
             return _register(folder, refresh=True)
 
-    def _launch(self, folder: Path, mode: str) -> dict:
+    def _launch(self, folder: Path, mode: str, audio_preset: str | None = None) -> dict:
         if mode not in ("play", "cfg"):
             raise ValueError("Choose Play or Configure.")
+        if audio_preset is not None and audio_preset not in config.AUDIO_PRESETS:
+            raise ValueError("Choose one of the audio buffers.")
         if not folder.is_dir():
             raise ValueError(f"Can’t find the game folder at {folder}.")
         state = config.game_state_dir(folder)
@@ -598,6 +612,8 @@ class LauncherState:
                        prefix, prefix / "drive_c/windows/system32", config.runtime_dir() / "directx",
                        game_dir=folder)
         cmd = [sys.executable, str(LAUNCHER_BIN), "--game", str(folder)]
+        if audio_preset:
+            cmd.extend(["--audio-preset", audio_preset])  # For this launch only.
         if mode == "cfg":
             cmd.extend(["--", "-cfg"])
         self.launched[folder] = time.time()
@@ -704,7 +720,7 @@ class LauncherState:
                 self.processes.pop(folder, None)
                 self.launched.pop(folder, None)
                 return {"removed": config.remove_game(folder)}
-            return self._launch(folder, data.get("mode", "play"))
+            return self._launch(folder, data.get("mode", "play"), data.get("audio_preset"))
 
 
 class LauncherServer(ThreadingHTTPServer):

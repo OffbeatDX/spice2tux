@@ -1,0 +1,133 @@
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+
+from spice2tux import audio_health, config
+from spice2tux.audio_health import PIPEWIRE, Monitor, Session
+
+
+def session(size=(16, 16), dropouts=0, seconds=600, **values):
+    return Session(1.0, PIPEWIRE, "", *size, seconds, dropouts, **values)
+
+
+class MonitorTests(unittest.TestCase):
+    def follow(self, *samples):
+        monitor = Monitor()
+        with tempfile.TemporaryFile() as ring:
+            for now, running, written, underruns in samples:
+                ring.seek(0)
+                ring.write(struct.pack("<4I2I44xI", 0, 0, 0, 0, running, written, underruns))
+                ring.flush()
+                monitor.sample(ring.fileno(), now)
+        return monitor.counts()
+
+    def test_starting_and_closing_are_kept_apart_from_play(self):
+        self.assertEqual(self.follow(
+            (10, 0, 0, 0),
+            (100, 1, 0, 0),  # The game opens its sound here.
+            (130, 1, 10, 4),
+            (300, 1, 20, 6),
+            (699, 1, 30, 7),
+            (700, 1, 40, 7),
+            (701, 1, 40, 8),  # The game is gone, so the bridge ran dry.
+        ), {"seconds": 535, "dropouts": 2, "starting": 4, "closing": 2})
+
+    def test_counters_can_wrap_and_short_sessions_have_no_play(self):
+        self.assertEqual(self.follow((0, 1, 2**32 - 1, 1), (30, 1, 5, 3)),
+                         {"seconds": 0, "dropouts": 0, "starting": 3, "closing": 0})
+
+    def test_a_game_that_never_uses_the_bridge(self):
+        self.assertEqual(self.follow((0, 0, 0, 0), (500, 0, 0, 0)), {})
+
+    def test_offsets_match_the_shared_header(self):
+        header = (Path(__file__).parents[1] / "audio/pcm_ring.h").read_text()
+        body = header.split("struct pcm_ring {")[1].split("struct stereo_frame samples")[0]
+        offset, found = 0, {}
+        for line in body.splitlines():
+            if "uint32_t" in line:
+                name, _, size = line.split("uint32_t")[1].split(";")[0].strip().partition("[")
+                found[name] = offset
+                offset += 4 * int(size.rstrip("]") or 1)
+        self.assertEqual((found["running"], found["written"], found["underruns"]),
+                         (Monitor._RUNNING, Monitor._WRITTEN, Monitor._UNDERRUNS))
+
+
+class AdviceTests(unittest.TestCase):
+    def setUp(self):
+        self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.saved = config.GameConfig(audio_preset="ultra-low")
+
+    def advice(self, *recent, profile="LDJ"):
+        """Advice for these sessions, given from oldest to newest."""
+        (self.state / "audio.json").unlink(missing_ok=True)
+        for item in recent:
+            audio_health.record(self.state, item)
+        return audio_health.advice(self.state, profile, self.saved)
+
+    def test_repeated_dropouts_suggest_the_next_buffer(self):
+        bad, good = session(dropouts=12), session(dropouts=1)
+        self.assertEqual(self.advice(bad, bad), {"kind": "try", "preset": "low", "sessions": 2})
+        self.assertEqual(self.advice(bad, good, bad)["sessions"], 2)
+        for recent in ((), (bad,), (good, good), (bad, bad, good), (bad, session(dropouts=12, seconds=100)),
+                       (session(starting=30), session(closing=30)), (session((32, 32), 12), session((32, 32), 12))):
+            with self.subTest(recent=recent):
+                self.assertIsNone(self.advice(*recent))
+        self.saved.audio = "wasapi"
+        self.assertIsNone(self.advice(bad, bad))
+        self.saved.audio = "auto"
+        self.assertIsNone(self.advice(bad, bad, profile=""))
+
+    def test_suggestions_never_make_either_buffer_smaller(self):
+        self.saved.audio_preset = ""  # KFC defaults to 32 for PipeWire and 64 for the game.
+        bad = session((32, 64), 12)
+        self.assertEqual(self.advice(bad, bad, profile="KFC")["preset"], "balanced")
+        self.saved.audio_preset = "safe"
+        bad = session((128, 128), 12)
+        self.assertIsNone(self.advice(bad, bad))
+
+    def test_sizes_set_in_a_terminal_count(self):
+        for name in ("pw-quantum", "asio-buffer"):
+            (self.state / name).write_text("16\n")
+        bad = session(dropouts=12)
+        self.assertIsNone(self.advice(bad, bad))  # They win over every preset.
+
+    def test_trying_a_buffer_once(self):
+        bad = session(dropouts=12)
+        self.assertEqual(self.advice(bad, bad, session((32, 32), trial="low")), {"kind": "keep", "preset": "low"})
+        self.assertEqual(self.advice(bad, bad, session((32, 32), 12, trial="low")),
+                         {"kind": "try", "preset": "balanced", "sessions": 0})
+        # Too short to tell, so the first suggestion stays.
+        self.assertEqual(self.advice(bad, bad, session((32, 32), seconds=60, trial="low"))["preset"], "low")
+        self.saved.audio_preset = "low"
+        self.assertIsNone(self.advice(bad, bad, session((32, 32), trial="low")))
+
+    def test_dismissed_advice_returns_only_when_it_changes(self):
+        bad = session(dropouts=12)
+        self.advice(bad, bad)
+        audio_health.dismiss(self.state, "LDJ", self.saved)
+        audio_health.record(self.state, bad)
+        self.assertIsNone(audio_health.advice(self.state, "LDJ", self.saved))
+        self.saved.audio_preset = "low"
+        for _ in range(2):
+            audio_health.record(self.state, session((32, 32), 12))
+        self.assertEqual(audio_health.advice(self.state, "LDJ", self.saved)["preset"], "balanced")
+
+    def test_history_is_short_and_survives_damage(self):
+        self.advice(*(session(dropouts=count) for count in range(audio_health.KEEP + 3)))
+        kept = audio_health.sessions(self.state)
+        self.assertEqual((len(kept), kept[0].dropouts), (audio_health.KEEP, audio_health.KEEP + 2))
+        for text in ("", "[]", '{"sessions": 5}', '{"sessions": [1, {"ended": "x"}]}'):
+            (self.state / "audio.json").write_text(text)
+            self.assertEqual(audio_health.sessions(self.state), [])
+
+    def test_summaries(self):
+        self.assertEqual(session(dropouts=1).summary(), "PipeWire, 16 frames, 1 dropout in 10 minutes")
+        self.assertEqual(session(seconds=20).summary(), "PipeWire, 16 frames")
+        self.assertIn("3 more while starting, 1 while closing", session(starting=3, closing=1).details())
+        self.assertEqual(Session(1.0, "Wine WASAPI", "PipeWire didn’t start").details(),
+                         "Wine WASAPI (PipeWire didn’t start)")
+
+
+if __name__ == "__main__":
+    unittest.main()

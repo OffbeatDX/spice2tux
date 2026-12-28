@@ -10,7 +10,7 @@ import subprocess as sp
 import tempfile
 import time
 
-from . import config
+from . import audio_health, config
 
 
 def find_pipewire_daemon(runtime: Path) -> Path | None:
@@ -97,6 +97,7 @@ def run_pipewire_daemon(
     node_name: str,
     label: str,
     measure_delay: bool,
+    monitor: audio_health.Monitor,
     log,
 ):
     """Spawn spice2tux-pipewire backed by a private tmpfs ring and yield its Wine Z: path."""
@@ -125,7 +126,8 @@ def run_pipewire_daemon(
                 callbacks, frames = struct.unpack("<II", os.pread(ring.fileno(), 8, 76))
                 if not callbacks or not (0 < frames <= 1024) or proc.poll() is not None:
                     raise RuntimeError(f"PipeWire callbacks stalled or unsupported period ({frames} frames)")
-                yield "Z:" + str(ring_path)
+                with monitor.watch(ring.fileno()):
+                    yield "Z:" + str(ring_path)
             finally:
                 if proc.stdout:
                     proc.stdout.close()

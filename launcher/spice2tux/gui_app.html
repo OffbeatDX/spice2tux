@@ -132,6 +132,8 @@ h2 svg { width: 21px; height: 21px }
   border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px #69db9e18; margin: 0 7px 2px 3px;
 }
 .warning { color: var(--amber) }
+#audio-advice { margin-top: 12px }
+#audio-advice-text { flex-basis: 100% }
 #mode-problem:not(:empty) { margin-top: 12px; max-width: 70ch }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 15px;
         padding: 21px 23px; margin-top: 16px; box-shadow: 0 3px 8px #0002 }
@@ -392,6 +394,12 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
         </div>
       </div>
       <p class="warning" id="mode-problem" role="status"></p>
+      <div id="audio-advice" class="row" hidden>
+        <span id="audio-advice-text" role="status"></span>
+        <button id="audio-try">Try Once</button>
+        <button id="audio-keep">Use It</button>
+        <button id="audio-dismiss" class="quiet">Not Now</button>
+      </div>
     </header>
     <section class="card" id="setup" aria-label="Setup">
       <div id="health" class="spread">
@@ -436,6 +444,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
             <option value="balanced">Balanced (64 frames)</option><option value="safe">Safe (128 frames)</option>
           </select>
           <small>Lower it for less delay. Raise it if you hear crackling.</small>
+          <small id="last-audio" hidden></small>
         </label>
         <label>Touch panel display
           <select id="panel" name="panel"></select>
@@ -1100,7 +1109,21 @@ function updateStatus() {
   $("view-log").hidden = !failed;
   const problem = modeProblems.get(path) || "";
   if ($("mode-problem").textContent !== problem) $("mode-problem").textContent = problem;
+  showAudioAdvice(active);
   $("exit").textContent = active ? "Running" : code == null ? "" : "Exit code " + code;
+}
+
+function showAudioAdvice(active) {
+  const advice = selected.audio_advice;
+  $("audio-advice").hidden = active || !advice;
+  if (!advice) return;
+  const buffer = $("settings").elements.audio_preset.querySelector('[value="' + advice.preset + '"]').textContent;
+  const text = advice.kind === "keep" ? "No crackling with " + buffer + ". Use it from now on?"
+    : "The sound dropped out " + (advice.sessions ? "in " + advice.sessions + " recent sessions" : "again") +
+      ". " + buffer + " should be steadier, with a little more delay.";
+  if ($("audio-advice-text").textContent !== text) $("audio-advice-text").textContent = text;
+  $("audio-try").hidden = advice.kind === "keep";
+  $("audio-try").disabled = $("play").disabled;
 }
 
 function showTitle(game) {
@@ -1244,6 +1267,8 @@ function showSettings(game) {
 // Refresh profile-dependent hints without replacing the draft, cursor or selection.
 function updateSettings(game) {
   $("audio-default").textContent = game.profile ? "Default (" + game.default_audio_buffer + " frames)" : "Default";
+  $("last-audio").textContent = game.last_audio ? "Last session: " + game.last_audio + "." : "";
+  $("last-audio").hidden = !game.last_audio;
   const controls = $("settings").elements;
   $("refresh-default").textContent = "Automatic (" + (game.auto_refresh ? game.auto_refresh + " Hz" : "desktop rate") + ")";
   controls.sub_refresh.closest("label").hidden = controls.sub_refresh.value === "keep" &&
@@ -1959,10 +1984,10 @@ for (const button of document.querySelectorAll("[data-action]")) {
   });
 }
 
-async function launch(mode) {
+async function launch(mode, audio_preset) {
   const path = selected.path;
   if (!await flushSettings()) return;
-  await api("games/launch", {path, mode});
+  await api("games/launch", {path, mode, audio_preset});
   launchModes.set(path, mode);
   running.add(path);
   stopping.delete(path);
@@ -1973,6 +1998,18 @@ async function launch(mode) {
 }
 onClick("play", () => launch("play"));
 onClick("cfg", () => launch("cfg"));
+onClick("audio-try", () => launch("play", selected.audio_advice.preset));
+onClick("audio-keep", async () => {
+  const field = $("settings").elements.audio_preset;
+  field.value = selected.audio_advice.preset;
+  editSettings(field);
+  await flushSettings();
+});
+onClick("audio-dismiss", async () => {
+  const game = selected;
+  await api("actions/dismiss-audio-advice", {path: game.path});
+  game.audio_advice = null;
+});
 onClick("stop", async () => {
   const path = selected.path;
   stopping.add(path);

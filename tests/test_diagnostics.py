@@ -1072,6 +1072,33 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             self.assertEqual(log, state / "logs/launcher.log")
             self.assertIn(str(log), err.getvalue())
 
+    def test_sessions_record_the_audio_that_was_used(self):
+        state = self.root / "state"
+        info = game.GameInfo("KFC", "G", "KFC", self.folder, {}, "")
+        with (
+            mock.patch.object(cli.config, "game_state_dir", return_value=state),
+            mock.patch.object(cli.game, "resolve_game", return_value=info),
+            mock.patch.object(cli.display, "list_monitors", return_value={}),
+            mock.patch.object(cli, "prepare_prefix"),
+            mock.patch.object(cli, "emulate_display_modes"),
+            mock.patch.object(cli, "crashed_while_starting", return_value=False),
+            mock.patch.object(cli.audio, "find_pipewire_daemon", return_value=None),
+            mock.patch("shutil.which", return_value="/usr/bin/wine"),
+            mock.patch("subprocess.Popen") as popen,
+        ):
+            popen.return_value.wait.return_value = 0
+            opts = {"game": str(self.folder), "wine": "/usr/bin/wine", "runtime": str(self.root / "runtime")}
+            cli.run(opts, [])
+            self.assertEqual(cli.audio_health.sessions(state), [])  # Too short to mean anything.
+            with mock.patch.object(cli.audio_health, "MIN_SESSION", 0):
+                cli.run(opts | {"audio-preset": "safe"}, [])
+                cli.run(opts | {"audio": "wineasio"}, [])
+        asio, wasapi = cli.audio_health.sessions(state)
+        self.assertEqual((asio.backend, asio.reason, asio.trial), ("WineASIO", "", ""))
+        self.assertEqual((wasapi.backend, wasapi.trial), ("Wine WASAPI", "safe"))
+        self.assertIn("bridge isn’t available", wasapi.reason)
+        self.assertIn("Audio: WineASIO", (state / "logs/launcher.log").read_text())
+
     def test_log_is_shown_after_cleanup_only_when_asked(self):
         state = self.root / "state"
         copying = []

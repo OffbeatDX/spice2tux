@@ -22,7 +22,7 @@ from urllib.parse import urlencode
 import zipfile
 
 from spice2tux import __main__ as cli
-from spice2tux import amdgpu, commands, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts, web_gui
+from spice2tux import amdgpu, audio_health, commands, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts, web_gui
 
 def setUpModule():
     # Don't depend on what's plugged into this computer, or keep its screen on.
@@ -1686,6 +1686,62 @@ class ServerTests(IsolatedLibrary):
             proc.terminate.assert_called_once()
             self.post_game("launch", mode="cfg")
             self.assertEqual(popen.call_args.args[0], command + ["--", "-cfg"])
+            proc.poll.return_value = 0
+            self.post_game("launch", mode="play", audio_preset="huge", status=400)
+            self.post_game("launch", mode="play", audio_preset="safe")
+            self.assertEqual(popen.call_args.args[0], command + ["--audio-preset", "safe"])
+            self.assertEqual(config.load_game_config(self.state).audio_preset, "")
+
+    def test_audio_advice_is_shown_until_dismissed(self):
+        (self.game / "spice64.exe").touch()
+        self.post_game("add")
+        info = game.GameInfo("LDJ", "A", "LDJ", self.game, {}, "")
+        with mock.patch.object(game, "resolve_game", return_value=info):
+            for _ in range(2):
+                audio_health.record(self.state, audio_health.Session(1.0, "PipeWire", "", 32, 32, 600, 9))
+            shown = self.request("/api/state")["games"][0]
+            self.assertEqual(shown["audio_advice"], {"kind": "try", "preset": "balanced", "sessions": 2})
+            self.assertEqual(shown["last_audio"], "PipeWire, 32 frames, 9 dropouts in 10 minutes")
+            self.request("/api/actions/dismiss-audio-advice", {"path": str(self.root / "other")}, status=400)
+            self.request("/api/actions/dismiss-audio-advice", {"path": self.path})
+            shown = self.request("/api/state")["games"][0]
+            self.assertIsNone(shown["audio_advice"])
+            self.assertTrue(shown["last_audio"])
+
+    @unittest.skipUnless(NODE, "Node.js is needed to try a buffer")
+    def test_audio_advice_buttons(self):
+        self.run_gui_script("""
+            const calls = [], preset = {type: "select-one", name: "audio_preset", value: "",
+                                        querySelector: query => ({textContent: "Balanced " + query})};
+            nodes.settings.elements.audio_preset = preset;
+            api = async (route, data) => { calls.push([route, data]); return {}; };
+            flushSettings = async () => true;
+            editSettings = field => calls.push(["edit", field.value]);
+            renderLibrary = () => {};
+            showAudioAdvice(false);
+            assert.equal($("audio-advice").hidden, true);
+            selected.audio_advice = {kind: "try", preset: "balanced", sessions: 2};
+            showAudioAdvice(true);
+            assert.equal($("audio-advice").hidden, true);
+            showAudioAdvice(false);
+            assert.equal($("audio-advice").hidden, false);
+            assert.match($("audio-advice-text").textContent, /in 2 recent sessions.*balanced/);
+            await launch("play", selected.audio_advice.preset);
+            assert.deepEqual(calls.pop(), ["games/launch", {path: selected.path, mode: "play", audio_preset: "balanced"}]);
+            selected.audio_advice.kind = "keep";
+            showAudioAdvice(false);
+            assert.equal($("audio-try").hidden, true);
+            Object.assign($("audio-keep"), {setAttribute() {}, removeAttribute() {}, hasAttribute: () => false});
+            Object.assign($("audio-dismiss"), $("audio-keep"), {onclick: $("audio-dismiss").onclick});
+            $("audio-keep").onclick();
+            await tick();
+            assert.deepEqual(calls.pop(), ["edit", "balanced"]);
+            $("audio-dismiss").disabled = false;
+            $("audio-dismiss").onclick();
+            await tick();
+            assert.deepEqual(calls.pop(), ["actions/dismiss-audio-advice", {path: selected.path}]);
+            assert.equal(selected.audio_advice, null);
+        """)
 
     def test_mode_problem_comes_only_from_the_current_launch(self):
         (self.game / "spice64.exe").touch()
