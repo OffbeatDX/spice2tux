@@ -385,6 +385,10 @@ def reorder_games(order: list[str], *, path: Path | None = None) -> None:
         _save_registry(ordered, path)
 
 
+def release_check_file() -> Path:
+    return data_root() / "release.json"
+
+
 def window_file() -> Path:
     return data_root() / "window.json"
 

@@ -112,6 +112,7 @@ class UninstallTests(unittest.TestCase):
                 self.install()
                 config.save_game_config(self.state, config.GameConfig())
                 config.save_sidebar_width(300)
+                config.release_check_file().touch()
                 self.script("--purge", "--yes", installer=installer)
                 self.assertFalse(self.data.exists())
                 self.assert_integrations_gone()

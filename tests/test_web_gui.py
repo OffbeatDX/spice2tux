@@ -1838,6 +1838,47 @@ class ServerTests(IsolatedLibrary):
             assert.equal(shown(), "copy-setup");
         """)
 
+    def test_newer_release(self):
+        with mock.patch.object(web_gui.updates, "newer_release", return_value="") as newer:
+            self.assertEqual(self.request("/api/release"), {"version": ""})
+            self.request("/api/release/notes", {}, status=400)
+            newer.return_value = "2026.12.27.1"
+            self.assertEqual(self.request("/api/release")["version"], "2026.12.27.1")
+            newer.side_effect = AssertionError  # The click doesn't check again.
+            with mock.patch.object(web_gui, "_xdg_open", return_value=True) as opened:
+                self.assertTrue(self.request("/api/release/notes", {})["ok"])
+            opened.assert_called_once_with("https://github.com/OffbeatDX/spice2tux/releases/tag/v2026.12.27.1")
+            with mock.patch.object(web_gui, "_xdg_open", return_value=False):
+                self.assertIn("releases/tag/v2026.12.27.1", self.request("/api/release/notes", {})["message"])
+
+    @unittest.skipUnless(NODE, "Node.js is needed to check the release icon")
+    def test_icon_for_a_newer_release(self):
+        self.run_gui_script("""
+            $("release").hidden = true;
+            api = async () => { throw new Error("offline"); };
+            await checkRelease();
+            api = async () => ({});
+            await checkRelease();
+            assert.ok($("release").hidden);
+            api = async () => ({version: "2026.12.27.1"});
+            await checkRelease();
+            assert.ok(!$("release").hidden);
+            assert.equal($("release-title").textContent, "Spice2Tux 2026.12.27.1 is out");
+            assert.match($("release").getAttribute("aria-label"), /^Spice2Tux 2026.12.27.1 is out/);
+            const sent = [];
+            api = async (...args) => { sent.push(args); return {ok: true}; };
+            await $("release").onclick();
+            assert.deepEqual(sent, [["release/notes", {}]]);
+            assert.ok(!$("notice").open);
+            api = async () => ({ok: false, message: "They’re at example.test"});
+            await $("release").onclick();
+            assert.equal($("message").textContent, "They’re at example.test");
+            $("notice-title").textContent = "";
+            api = async () => { throw new Error("Gone"); };
+            await $("release").onclick();
+            assert.equal($("notice-title").textContent, "Couldn’t open the release notes");
+        """)
+
     @unittest.skipUnless(NODE, "Node.js is needed to check the lights message")
     def test_lights_that_are_off_are_offered_next_to_play(self):
         self.run_gui_script("""
