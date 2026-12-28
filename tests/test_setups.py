@@ -476,6 +476,19 @@ class CopySetupTests(unittest.TestCase):
             undo = web_gui.restore_setup(self.new, chosen)[2]
         self.assertLessEqual({chosen, undo}, {backup.id for backup in self.backups(self.new)})
 
+    def test_failed_restores_never_cost_the_restored_backup(self):
+        controls = self.controls(self.new, "good")
+        chosen = self.back_up(self.new)
+        for text in ("good", "b0", "b1", "b2", "b3"):
+            self.controls(self.new, text)
+            with mock.patch.object(config, "save_game_config", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    web_gui.restore_setup(self.new, chosen)
+        self.controls(self.new, "b4")
+        undo = web_gui.restore_setup(self.new, chosen)[2]
+        self.assertIn("good", controls.read_text())
+        self.assertLessEqual({chosen, undo}, {backup.id for backup in self.backups(self.new)})
+
     def test_files_that_were_absent_make_a_setup_different(self):
         self.controls(self.new)
         state = config.game_state_dir(self.new)

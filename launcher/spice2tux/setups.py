@@ -243,14 +243,17 @@ def prune(state_dir: Path, *keep: str) -> None:
 
     with contextlib.suppress(OSError):
         found = sorted(backups(state_dir), key=lambda backup: path(backup).stat().st_mtime_ns, reverse=True)
-        for often in (True, False):
-            # A newer backup with the same files replaces one from opening spicecfg.
-            group = [backup for backup in found if (backup.reason == "spicecfg") == often]
-            repeated = [old for old in group if often and any(
-                other.id > old.id and (other.folder, other.files) == (old.folder, old.files) for other in found)]
-            for old in (*repeated, *[backup for backup in group if backup not in repeated][_KEEP:]):
-                if old.id not in keep:
-                    path(old).unlink()
+        stay: list[Backup] = []
+        # Opening spicecfg comes last: its backups only go as repeated when the same setup really stays.
+        for often in (False, True):
+            count = 0
+            for backup in (backup for backup in found if (backup.reason == "spicecfg") == often):
+                repeated = often and any((other.folder, other.files) == (backup.folder, backup.files) for other in stay)
+                if backup.id in keep or count < _KEEP and not repeated:
+                    stay.append(backup)
+                    count += 1
+                else:
+                    path(backup).unlink()
 
 
 def compare(entry: config.GameEntry, backup: Backup, *, cards: bool = False) -> Change:
