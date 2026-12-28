@@ -709,6 +709,18 @@ def locate(args: list[str]) -> int:
     return 0
 
 
+def copy_setup(args: list[str]) -> int:
+    which, args = _switches(args, "--cards")
+    if len(args) != 2:
+        raise ValueError("Usage: spice2tux copy-setup FROM TO [--cards]")
+    source, target = (_entry_at(query) or _saved_game(query) for query in args)
+    updated, notes = web_gui.copy_setup(Path(source.path), Path(target.path), cards="--cards" in which)
+    print(f"{updated['name']} now has the settings and controls from {source.name}. Patches aren't copied.")
+    if notes:
+        print(notes)
+    return 0
+
+
 def settings(args: list[str]) -> int:
     _switches(args)
     query = args[0] if args and not re.match(r"[\w-]+=", args[0]) else None
@@ -894,6 +906,12 @@ The game's log is printed while it runs. `spice2tux log` shows it again later.
     "remove": Command(remove, "remove GAME", "Take a game out of your library, and keep its files"),
     "locate": Command(locate, "locate GAME FOLDER", "Find a game again after moving its folder", """
 Keeps the game's settings, controls and Wine prefix, and updates its shortcuts.
+"""),
+    "copy-setup": Command(copy_setup, "copy-setup FROM TO [--cards]",
+                          "Copy settings and controls to another version of the same game", """
+  --cards   Also copy the cards saved in spice2x's card manager
+
+Patches aren't copied, because they only fit one version.
 """),
     "settings": Command(settings, "settings [GAME] [NAME=VALUE...]", "Show or change a game's settings",
                         _GAME_HELP + "\nSettings:\n" + "".join(

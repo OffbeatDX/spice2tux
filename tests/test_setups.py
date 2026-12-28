@@ -1,0 +1,155 @@
+"""Copying a setup between installations. Every game date, server and card here is invented."""
+import fcntl
+import json
+import os
+from pathlib import Path
+import struct
+import tempfile
+import unittest
+from unittest import mock
+
+from spice2tux import commands, config, game, setups, web_gui
+
+PE64 = b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0" + struct.pack("<H", 0x8664)
+
+
+class CopySetupTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        env = {"HOME": str(self.root), "XDG_DATA_HOME": str(self.root / "data"), "PATH": os.environ["PATH"]}
+        patched = mock.patch.dict(os.environ, env, clear=True)
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.old, self.new = self.add("Old Cab", "KDZ"), self.add("new", "LDJ")
+
+    def add(self, name, model, dll="bm2dx.dll"):
+        folder = self.root / "Games" / name
+        (folder / "modules").mkdir(parents=True)
+        (folder / "modules" / dll).write_bytes(PE64)
+        (folder / "prop").mkdir()
+        (folder / "prop/ea3-config.xml").write_text(f"<ea3><soft><model>{model}</model></soft></ea3>")
+        web_gui._register(folder)
+        return folder
+
+    def roaming(self, folder):
+        return game.spicecfg_path(folder, config.game_state_dir(folder) / "prefix", None).parent
+
+    def controls(self, folder, text="mine", options=""):
+        path = self.roaming(folder) / "spicetools.xml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'<games><game name="Beatmania IIDX"><buttons><button name="{text}"/></buttons>'
+                        f"<options>{options}</options></game></games>", encoding="utf-8")
+        return path
+
+    def save(self, folder, **values):
+        config.save_game_config(config.game_state_dir(folder), config.GameConfig(**values))
+
+    def load(self, folder):
+        return config.load_game_config(config.game_state_dir(folder))
+
+    def data(self, folder):
+        return web_gui._game_data(config.find_registered_game(str(folder)))
+
+    def test_settings_and_controls_are_copied(self):
+        (self.old / "hook.dll").write_bytes(b"")
+        (self.old / "Shared.dll").write_bytes(b"")
+        (self.new / "modules/shared.dll").write_bytes(b"")
+        self.save(self.old, name="My cab", audio_preset="safe", wine_prefix="", exe="custom.exe",
+                  extra_spice_args=["-w", "-k", "hook.dll", "-k", "Shared.dll", "-e", f"{self.old}/prop/ea3-config.xml"])
+        self.save(self.new, name="New cab")
+        controls = self.controls(self.old, options=f'<option name="x" value="Z:{self.old}/x"/>'.replace("/x", "\\x"))
+        extras = controls.parent / "spice2x"
+        extras.mkdir()
+        for name in ("spicetools_camera_control.json", "spicetools_patch_manager.json", "spicetools_card_manager.json"):
+            (extras / name).write_text(name)
+        (controls.parent / "spicetools_presets.xml").write_text("older place")
+        self.assertFalse(self.data(self.new)["has_setup"])
+        self.assertTrue(self.data(self.old)["has_setup"])
+        self.assertTrue(self.data(self.old)["has_cards"])
+        self.assertEqual(self.data(self.old)["series"], self.data(self.new)["series"])
+
+        updated, notes = web_gui.copy_setup(self.old, self.new)
+        saved = self.load(self.new)
+        self.assertEqual((saved.name, saved.audio_preset, saved.exe), ("New cab", "safe", ""))
+        self.assertEqual(saved.extra_spice_args[-1], f"{self.new}/prop/ea3-config.xml")
+        self.assertIn("hook.dll", notes)
+        self.assertNotIn("hared.dll", notes)
+        self.assertTrue(updated["has_spicecfg"])
+        copied = self.roaming(self.new)
+        self.assertEqual({path.name for path in (copied / "spice2x").iterdir()},
+                         {"spicetools_camera_control.json", "spicetools_presets.xml"})
+        self.assertIn(str(self.old), controls.read_text())  # The other game stays as it was.
+        self.assertEqual(self.load(self.old).name, "My cab")
+
+        self.controls(self.new, "edited")
+        web_gui.copy_setup(self.old, self.new, cards=True)
+        self.assertTrue((copied / "spice2x/spicetools_card_manager.json").is_file())
+        self.assertIn("mine", (copied / "spicetools.xml").read_text())
+        backup = config.game_state_dir(self.new) / setups.BACKUP
+        self.assertIn("edited", (backup / "spicetools.xml").read_text())
+        self.assertEqual(json.loads((backup / "config.json").read_text())["name"], "New cab")
+
+    def test_paths_in_spicecfg_options_follow_the_new_folder(self):
+        windows = lambda path: "Z:" + str(path).replace("/", "\\")
+        self.controls(self.old, options=f'<option name="Hook" value="{windows(self.old)}\\a.dll"/>'
+                                        f'<option name="Other" value="{windows(self.old)}2\\a.dll"/>')
+        web_gui.copy_setup(self.old, self.new)
+        text = (self.roaming(self.new) / "spicetools.xml").read_text()
+        self.assertIn(windows(self.new) + "\\a.dll", text)
+        self.assertIn(windows(self.old) + "2\\a.dll", text)
+
+    def test_own_prefixes_are_left_alone(self):
+        own = self.root / "Own Prefix"
+        self.controls(self.old)
+        self.save(self.old, fps=True)
+        self.save(self.new, wine_prefix=str(own))
+        _, notes = web_gui.copy_setup(self.old, self.new)
+        self.assertIn("weren’t copied", notes)
+        self.assertFalse(own.exists())
+        self.assertEqual((self.load(self.new).fps, self.load(self.new).wine_prefix), (True, str(own)))
+        # The other way round, only the settings move. The game keeps its own prefix.
+        other = self.add("other", "LDJ")
+        path = game.spicecfg_path(self.new, own, None)
+        path.parent.mkdir(parents=True)
+        path.write_text("<games/>")
+        web_gui.copy_setup(self.new, other)
+        self.assertEqual(self.load(other).wine_prefix, "")
+        self.assertEqual((self.roaming(other) / "spicetools.xml").read_text(), "<games/>")
+
+    def test_wrong_games_running_games_and_failures_change_nothing(self):
+        self.save(self.old, fps=True)
+        self.controls(self.old)
+        self.save(self.new, guest=True)
+        before = self.controls(self.new, "keep").read_bytes()
+        volt = self.add("volt", "KFC", "soundvoltex.dll")
+        for source, target, reason in ((self.old, volt, "different games"), (self.old, self.old, "two different")):
+            with self.assertRaisesRegex(ValueError, reason):
+                web_gui.copy_setup(source, target)
+        for running in (self.old, self.new):
+            with (config.game_state_dir(running) / "launch.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                with self.assertRaisesRegex(ValueError, "still running"):
+                    web_gui.copy_setup(self.old, self.new)
+        with mock.patch.object(config, "save_game_config", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                web_gui.copy_setup(self.old, self.new)
+        self.controls(self.old).write_text("<games")
+        with self.assertRaisesRegex(ValueError, "Couldn’t read"):
+            web_gui.copy_setup(self.old, self.new)
+        self.assertEqual((self.roaming(self.new) / "spicetools.xml").read_bytes(), before)
+        self.assertTrue(self.load(self.new).guest)
+        self.assertFalse(self.load(self.new).fps)
+
+    def test_command(self):
+        self.save(self.old, fps=True)
+        with mock.patch("sys.stdout"):
+            self.assertEqual(commands.COMMANDS["copy-setup"].run([str(self.old), str(self.new)]), 0)
+        self.assertTrue(self.load(self.new).fps)
+        with self.assertRaisesRegex(ValueError, "Usage"):
+            commands.copy_setup([str(self.old)])
+
+
+if __name__ == "__main__":
+    unittest.main()

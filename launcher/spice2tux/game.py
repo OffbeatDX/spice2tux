@@ -27,6 +27,13 @@ GAMES = {
 
 # Older IIDX model codes. spice2x keeps their settings under the same name as LDJ's.
 OLD_IIDX = ("JDZ", "KDZ")
+_OLDER = {"JDJ": "LDJ", "JDZ": "LDJ", "KDZ": "LDJ", "K39": "M39", "L39": "M39"}
+
+
+def series(model: str) -> str:
+    """One code for every version of a game, because some older versions have their own."""
+    return _OLDER.get(model, model)
+
 
 # Match the order of check_dll calls in spice2x launcher.cpp, including
 # the markers for games that load system.dll. Profiles are a separate concern.

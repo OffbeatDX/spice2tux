@@ -1671,6 +1671,63 @@ class ServerTests(IsolatedLibrary):
             assert.equal($("share-error").textContent, "");
         """)
 
+    @unittest.skipUnless(NODE, "Node.js is needed to check copying a setup")
+    def test_a_new_game_offers_the_setup_of_another_version(self):
+        self.run_gui_script("""
+            $("copy-from").replaceChildren = (...options) => {
+                Object.assign($("copy-from"), {options, selectedIndex: 0});
+            };
+            const dialog = $("copy-dialog");
+            dialog.showModal = () => dialog.open = true;
+            dialog.close = () => dialog.open = false;
+            Object.assign($("copy-confirm"), {setAttribute() {}, removeAttribute() {}});
+            globalThis.Option = function (text, value) { Object.assign(this, {text, value}); };
+            toast = notice = showSettings = showHealth = () => {};
+            const game = {...selected, name: "New", series: "LDJ", date_code: "", has_setup: false};
+            const version = (path, extra) => ({...game, path, name: path, has_setup: true, ...extra});
+            selected = game;
+            games = [game, version("/kfc", {series: "KFC"}), version("/empty", {has_setup: false}), version("/a", {date_code: "2015000000"})];
+            const shown = () => [!$("setup-offer").hidden, !$("copy-setup").hidden];
+            showSetupOffer(false, false);
+            assert.deepEqual(shown(), [true, false]);
+            assert.match($("setup-offer-text").textContent, /in \\/a\\?/);
+            showSetupOffer(true, false);  // It can't be replaced while the game runs.
+            assert.deepEqual(shown(), [false, true]);
+            assert.ok($("copy-setup").disabled);
+
+            games.push(version("/b", {date_code: "2016000000", has_cards: true}));
+            await openCopy();
+            assert.deepEqual($("copy-from").options.map(option => option.value), ["/b", "/a"]);
+            assert.ok(!$("copy-cards-row").hidden);
+            $("copy-cards").checked = true;
+            $("copy-from").selectedIndex = 1;
+            $("copy-from").onchange();
+            assert.ok($("copy-cards-row").hidden);
+            let sent;
+            api = async (url, data) => { sent = [url, data]; throw new Error("Busy"); };
+            await $("copy-confirm").onclick();
+            assert.ok(dialog.open);
+            assert.equal($("copy-error").textContent, "Busy");
+            assert.deepEqual(sent, ["games/copy-setup", {path: game.path, from: "/a", cards: undefined}]);
+            api = async () => ({game: {...game, has_setup: true}, message: ""});
+            await $("copy-confirm").onclick();
+            assert.ok(!dialog.open);
+            showSetupOffer(false, false);
+            assert.deepEqual(shown(), [false, true]);
+        """)
+
+    def test_copying_a_setup_over_http(self):
+        self.make_iidx()
+        self.post_game("add")
+        other = self.root / "Games/other"
+        shutil.copytree(self.game, other)
+        self.request("/api/games/add", {"path": str(other)})
+        self.post_game("config", config={"fps": True})
+        result = self.request("/api/games/copy-setup", {"path": str(other), "from": self.path})
+        self.assertTrue(result["game"]["config"]["fps"])
+        self.assertTrue(result["game"]["has_setup"])
+        self.request("/api/games/copy-setup", {"path": str(other), "from": str(self.root)}, status=404)
+
     @mock.patch.object(web_gui, "diagnostics", diagnostics)
     def test_diagnostics_are_saved_as_shown(self):
         self.post_game("diagnostics", status=400)  # Only for games in the library.
