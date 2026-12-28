@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 
-from . import amdgpu, audio, camera, config, diagnostics, directx, display, fonts, game, hooks, inhibit, lavfilters, lights, pcsc, recorder, runtime_setup, shortcuts
+from . import amdgpu, audio, camera, config, diagnostics, directx, display, fonts, game, hooks, inhibit, lavfilters, lights, logs, pcsc, recorder, runtime_setup, shortcuts
 
 LAUNCH_OPTIONS = """
 Launch options:
@@ -1372,7 +1372,8 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             game_dir, exe_name, runtime, state_dir, info, wine, prefix, prefix_source, monitors, opts, buffers
         )
         if opts.get("diagnostics"):
-            print(diagnostics.build_support_report(report, log_dir / "launcher.log"))
+            print(diagnostics.build_support_report(report, logs.log_path(state_dir),
+                                                   failed_log=logs.last_failed(state_dir)))
             return 0
         if ok and (game_dir / exe_name).is_file():
             auto_register()
@@ -1398,6 +1399,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
 
     state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
     log_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    log_path = logs.log_path(state_dir, "cfg" if "cfg" in info.options else "play")
 
     rc = post_rc = 0
     post_error = ""
@@ -1419,6 +1421,15 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             if rc or sys.exc_info()[0] is not None:
                 print(post_error, file=sys.stderr, flush=True)
 
+    def finish_log(_type, err, _traceback) -> None:
+        # Being stopped raises SystemExit, which isn't a failure.
+        failed = isinstance(err, Exception)
+        with contextlib.suppress(OSError):
+            if failed:
+                print(f"spice2tux: {err}", file=log, flush=True)
+            if failed or rc or post_rc:
+                logs.keep_failed(log_path)
+
     # The output finishes last, so a paused terminal can't delay restoring the display or keep the game locked.
     with contextlib.ExitStack() as output, contextlib.ExitStack() as stack:
         lock_file = stack.enter_context((state_dir / "launch.lock").open("a"))
@@ -1427,10 +1438,12 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         except BlockingIOError:
             raise RuntimeError(f"spice2x is already running for {game_dir}") from None
 
-        log = stack.enter_context((log_dir / "launcher.log").open("w"))
+        logs.rotate(log_path)
+        log = stack.enter_context(log_path.open("w"))
+        stack.push(finish_log)
         if show_log and sys.stdout:  # There's none if it was closed, as in `>&-`.
             sys.stdout.flush()
-            output.enter_context(copy_log(log_dir / "launcher.log", sys.stdout.fileno()))
+            output.enter_context(copy_log(log_path, sys.stdout.fileno()))
         print(f"Game folder: {game_dir} ({info.display_name})", file=log, flush=True)
         print(f"Wine prefix: {prefix}", file=log, flush=True)
 
@@ -1643,7 +1656,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         print("Launching:", " ".join(cmd), file=log, flush=True)
 
         if info.model == "LDJ" and "cfg" not in info.options:
-            stack.enter_context(watch_iidx_mode(log_dir / "launcher.log"))
+            stack.enter_context(watch_iidx_mode(log_path))
         for attempts_left in (2, 1, 0):
             proc = sp.Popen(cmd, cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT)
             try:
@@ -1658,18 +1671,18 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
                         proc.kill()
                         proc.wait()
                 game_rc = proc.returncode
-            if not attempts_left or not crashed_while_starting(rc, log_dir / "launcher.log"):
+            if not attempts_left or not crashed_while_starting(rc, log_path):
                 break
             print("spice2x crashed while starting; trying again.", file=log, flush=True)
 
     if rc:
         message = f"spice2x exited with status {rc}."
-        print(f"{message} See {log_dir / 'launcher.log'}", file=sys.stderr)
-        diagnostics.show_error_dialog("Spice2Tux", message, log_dir / "launcher.log")
+        print(f"{message} See {log_path}", file=sys.stderr)
+        diagnostics.show_error_dialog("Spice2Tux", message, log_path)
     elif post_rc:
         message = post_error or f"Post-exit script exited with status {post_rc}."
-        print(f"{message} See {log_dir / 'launcher.log'}", file=sys.stderr)
-        diagnostics.show_error_dialog("Spice2Tux", message, log_dir / "launcher.log")
+        print(f"{message} See {log_path}", file=sys.stderr)
+        diagnostics.show_error_dialog("Spice2Tux", message, log_path)
         rc = post_rc
     return rc if rc >= 0 else 128 - rc
 

@@ -195,6 +195,7 @@ input[type=checkbox], input[type=radio] { margin: 2px 0 0; width: 16px; height: 
 #logs[open] .chevron { transform: rotate(180deg) }
 #logs .row, #shortcuts .grid { margin-top: 15px }
 #shortcuts label, #shortcuts p { margin-top: 10px; color: var(--muted); font-size: 13px }
+#log-choice { width: auto; max-width: 100%; margin-top: 0; font-size: 13px }
 #exit { margin-left: auto }
 dialog { background: var(--card); border: 1px solid #4d353c; border-radius: 16px; padding: 23px;
          color: inherit; width: min(600px, 95vw); box-shadow: 0 20px 70px #000a }
@@ -525,7 +526,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
       <summary><h2><svg viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></svg>Recent Log</h2>
         <svg class="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
       </summary>
-      <div class="row"><button id="refresh">Refresh</button><button id="copy">Copy</button><small id="exit"></small></div>
+      <div class="row"><button id="refresh">Refresh</button><button id="copy">Copy</button><button id="open-logs">Open Folder</button><select id="log-choice" aria-label="Log to show"></select><small id="exit"></small></div>
       <pre id="log"></pre>
     </details>
   </section>
@@ -1049,6 +1050,7 @@ function selectGame(game) {
   $("advanced-settings").open = $("logs").open = $("report-details").open = false;
   showDetails(false);
   $("log").textContent = "";
+  showLogChoices([]);
   showHealth();
   updateStatus();
   syncSetup();
@@ -1673,6 +1675,7 @@ async function launch(mode) {
   stopping.delete(path);
   exits.delete(path);
   modeProblems.delete(path);
+  if (selected?.path === path) $("log-choice").value = "";
   renderLibrary();
 }
 onClick("play", () => launch("play"));
@@ -1688,11 +1691,30 @@ onClick("stop", async () => {
   }
 });
 
+function showLogChoices(logs) {
+  const select = $("log-choice");
+  const chosen = select.value;
+  const options = [new Option("Latest", "")];
+  for (const log of logs) {
+    const time = new Date(log.ended * 1000).toLocaleString([], {dateStyle: "medium", timeStyle: "short"});
+    options.push(new Option((log.mode === "cfg" ? "Configure" : "Play") + ", " + time + (log.failed ? " (failed)" : ""), log.name));
+  }
+  // Replacing the options would close an open menu, so leave them alone unless they changed.
+  const key = list => Array.from(list, option => option.value + "|" + option.text).join("\n");
+  if (key(options) !== key(select.options)) {
+    select.replaceChildren(...options);
+    select.value = options.some(option => option.value === chosen) ? chosen : "";
+  }
+  select.hidden = logs.length < 2;
+  $("open-logs").disabled = !logs.length;
+}
+
 async function readLog(path) {
   const game = games.find(item => item.path === path);
   if (!game) return;
   const wasRunning = running.has(path);
-  const result = await api("games/log?path=" + encodeURIComponent(path));
+  const chosen = game === selected ? $("log-choice").value : "";
+  const result = await api("games/log?path=" + encodeURIComponent(path) + (chosen ? "&log=" + encodeURIComponent(chosen) : ""));
   // A concurrent poll or launch may already have moved on to the next state.
   if (wasRunning !== running.has(path) || !games.includes(game)) return;
   if (result.has_prefix != null) game.has_prefix = result.has_prefix;
@@ -1712,7 +1734,8 @@ async function readLog(path) {
   }
   exits.set(path, result.exit_code);
   modeProblems.set(path, result.mode_problem);
-  if (selected === game) {
+  if (selected === game && chosen === $("log-choice").value) {
+    showLogChoices(result.logs);
     const log = $("log");
     const text = result.log || "Launch this game to see its log here.";
     if (log.textContent !== text) {
@@ -1721,8 +1744,8 @@ async function readLog(path) {
       if (follow) log.scrollTop = log.scrollHeight;
     }
     $("copy").disabled = !result.log;
-    updateStatus();
   }
+  if (selected === game) updateStatus();
   if (wasRunning && !result.running) {
     try {
       await refreshGame(game);
@@ -1747,11 +1770,17 @@ async function showLog() {
 $("logs").ontoggle = () => {
   if ($("logs").open) perform($("refresh"), showLog);
 };
+$("log-choice").onchange = () => showLog().catch(error => notice("Couldn’t load the log", error.message));
 onClick("view-log", () => {
+  $("log-choice").value = "";
   if ($("logs").open) return showLog();
   $("logs").open = true;
 });
 onClick("refresh", () => readLog(selected.path));
+onClick("open-logs", async () => {
+  const result = await api("actions/open-logs", {path: selected.path});
+  if (!result.ok) notice("Log folder", result.message);
+});
 onClick("copy", () => copyText($("log").textContent, "Log copied."));
 
 async function poll() {

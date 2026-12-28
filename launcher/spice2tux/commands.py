@@ -8,10 +8,11 @@ import shlex
 import shutil
 import subprocess as sp
 import sys
+import time
 from typing import Callable, NamedTuple
 
 from . import __main__ as cli
-from . import config, diagnostics, display, game, hooks, lights, pcsc, runtime_setup, shortcuts, uninstall, web_gui
+from . import config, diagnostics, display, game, hooks, lights, logs, pcsc, runtime_setup, shortcuts, uninstall, web_gui
 
 LAUNCHER_BIN = Path(__file__).resolve().parents[2] / "bin/spice2tux"
 MARKS = {"ok": "✓", "recommended": "!", "blocking": "✗"}
@@ -731,11 +732,28 @@ def shortcut(args: list[str]) -> int:
 
 
 def log(args: list[str]) -> int:
-    _switches(args)
-    folder = find_game(_one_game(args))
-    path = config.game_state_dir(folder) / "logs/launcher.log"
-    if not path.is_file():
-        print("No log yet. Play the game once first.", file=sys.stderr)
+    which, names = _switches(args, "--failed", "--configure", "--list")
+    state_dir = config.game_state_dir(find_game(_one_game(names)))
+    kind = "cfg" if "--configure" in which else "play"
+    if "--list" in which:
+        saved = [item for item in logs.saved_logs(state_dir)
+                 if (item.failed or "--failed" not in which) and (item.kind == "cfg" or "--configure" not in which)]
+        for item in saved:
+            ended = time.strftime("%Y-%m-%d %H:%M", time.localtime(item.ended))
+            print(f"{ended}  {'Configure' if item.kind == 'cfg' else 'Play':<9}  "
+                  f"{'failed' if item.failed else '':<6}  {item.path}")
+        if not saved:
+            print("No saved logs.", file=sys.stderr)
+        return 0 if saved else 1
+    if "--failed" in which:
+        path = logs.last_failed(state_dir, "cfg" if kind == "cfg" else None)
+        missing = "No failed launch has been saved."
+    else:
+        path = logs.log_path(state_dir, kind)
+        missing = ("No log yet. Open spicecfg once first." if kind == "cfg"
+                   else "No log yet. Play the game once first.")
+    if path is None or not path.is_file():
+        print(missing, file=sys.stderr)
         return 1
     with path.open(encoding="utf-8", errors="replace") as text:
         shutil.copyfileobj(text, sys.stdout)
@@ -835,7 +853,12 @@ Components:
   --desktop   Also put a shortcut on the desktop
   --steam     Add it to Steam instead. Exit Steam first.
 """),
-    "log": Command(log, "log [GAME]", "Print the log from the last launch", _GAME_HELP),
+    "log": Command(log, "log [GAME] [--failed] [--configure] [--list]", "Print the log from the last launch",
+                   _GAME_HELP + """
+  --failed      Print the last launch that failed instead
+  --configure   Print the log from spicecfg instead
+  --list        List the saved logs. The last 5 of each kind are kept, plus the last failure.
+"""),
     "report": Command(report, "report [GAME]", "Print a report to share when asking for help", _GAME_HELP),
     "fix-card-reader": Command(fix_card_reader, "fix-card-reader", "Fix card reader drivers (asks for your password)"),
     "fix-lights": Command(fix_lights, "fix-lights [GAME]", "Fix your controller's lights (can ask for your password)", _GAME_HELP),

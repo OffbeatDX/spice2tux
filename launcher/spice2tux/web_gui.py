@@ -19,7 +19,7 @@ import webbrowser
 import xml.etree.ElementTree as ET
 
 from . import __main__ as cli
-from . import amdgpu, config, display, game, hooks, lights, pcsc
+from . import amdgpu, config, display, game, hooks, lights, logs, pcsc
 
 try:
     from . import runtime_setup
@@ -396,11 +396,31 @@ def _check(folder: Path) -> dict:
         os.path.expanduser(wine or "wine"), prefix, source, display.list_monitors(),
         opts, config.buffer_prefs(state_dir, info.profile, opts),
     )
-    support = diagnostics.build_support_report(report, state_dir / "logs/launcher.log") if diagnostics else ""
+    support = diagnostics.build_support_report(
+        report, logs.log_path(state_dir), failed_log=logs.last_failed(state_dir)) if diagnostics else ""
     return {
         "ok": ok, "report": report, "support_report": support, "summary": checks.summary,
         "status": checks.status, "items": checks.items,
     }
+
+
+def _open_folder(folder: Path) -> dict:
+    """Show a folder in the desktop's file manager, or say where it is if that doesn't work."""
+    if not folder.is_dir():
+        return {"ok": False, "message": "No logs yet. Launch this game first."}
+    failed = {"ok": False, "message": f"Couldn’t open a file manager. The logs are in {folder}"}
+    if not (opener := shutil.which("xdg-open")):
+        return failed
+    try:
+        proc = sp.Popen([opener, str(folder)], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
+                        start_new_session=True)
+    except OSError:
+        return failed
+    try:
+        return failed if proc.wait(timeout=3) else {"ok": True, "message": ""}
+    except sp.TimeoutExpired:  # Some file managers keep it running until their window closes.
+        threading.Thread(target=proc.wait, daemon=True).start()
+        return {"ok": True, "message": ""}
 
 
 def _action(action: str, data: dict) -> dict:
@@ -435,6 +455,10 @@ def _action(action: str, data: dict) -> dict:
         _require_registered_game(folder)
         ok, message, entry = turn_on_lights(folder, data.get("approved") or [])
         return {"ok": ok, "message": message} | ({"game": entry} if entry else {})
+    if action == "open-logs":
+        folder = _path(data.get("path"))
+        _require_registered_game(folder)
+        return _open_folder(config.game_state_dir(folder) / "logs")
     if action in ("create-shortcut", "add-to-steam"):
         if shortcuts is None:
             raise RequestError(501, "This version of Spice2Tux can’t create shortcuts.")
@@ -457,12 +481,15 @@ def _action(action: str, data: dict) -> dict:
     raise RequestError(404, "Unknown action.")
 
 
-def _log_tail(folder: Path) -> str:
-    path = config.game_state_dir(folder) / "logs/launcher.log"
-    if not path.is_file():
+def _log_tail(path: Path | None) -> str:
+    try:
+        log = path.open("rb") if path else None
+    except FileNotFoundError:  # A new launch just moved it.
+        log = None
+    if log is None:
         return ""
     # Seek from the end so polling doesn't read a multi-megabyte log on each refresh.
-    with path.open("rb") as log:
+    with log:
         pos = log.seek(0, os.SEEK_END)
         chunks = []
         lines = 0
@@ -524,17 +551,23 @@ class LauncherState:
             "games": [_game_data(entry) for entry in entries], "monitors": monitors, "running": running,
         }
 
-    def log(self, folder: Path) -> dict:
+    def log(self, folder: Path, name: str | None = None) -> dict:
+        """The game's status, with the end of its newest log or of the saved one called `name`."""
+        saved = logs.saved_logs(config.game_state_dir(folder))
+        newest = saved[0].path if saved else None
+        shown = next((log.path for log in saved if log.path.name == name), None) if name else newest
         with self.lock:
             proc = self.processes.get(folder)
             code = proc.poll() if proc else None
             launched = self.launched.get(folder)
-        result = {"log": _log_tail(folder), "running": proc is not None and code is None, "exit_code": code}
-        if launched is not None:
-            path = config.game_state_dir(folder) / "logs/launcher.log"
-            # Until the new launch opens the log, it still describes the previous one.
-            if path.is_file() and path.stat().st_mtime >= launched:
-                result["mode_problem"] = diagnostics.iidx_mode_problem(path) if diagnostics else ""
+        result = {
+            "log": _log_tail(shown), "running": proc is not None and code is None, "exit_code": code,
+            "logs": [{"name": log.path.name, "mode": log.kind, "failed": log.failed, "ended": log.ended}
+                     for log in saved],
+        }
+        # Until the new launch opens its log, the newest one is still from the launch before.
+        if launched is not None and saved and saved[0].ended >= launched:
+            result["mode_problem"] = diagnostics.iidx_mode_problem(newest) if diagnostics else ""
         if result["running"]:
             state_dir = config.game_state_dir(folder)
             prefix = _prefix(state_dir, config.load_game_config(state_dir))
@@ -552,7 +585,7 @@ class LauncherState:
             raise ValueError(f"Can’t find the game folder at {folder}.")
         state = config.game_state_dir(folder)
         prefix = _prefix(state, config.load_game_config(state))
-        _outside_games(config.data_root(), state, state / "logs/launcher.log", state / "launch.lock",
+        _outside_games(config.data_root(), state, logs.log_path(state, mode), state / "launch.lock",
                        prefix, prefix / "drive_c/windows/system32", config.runtime_dir() / "directx",
                        game_dir=folder)
         cmd = [sys.executable, str(LAUNCHER_BIN), "--game", str(folder)]
@@ -737,7 +770,7 @@ class LauncherHandler(BaseHTTPRequestHandler):
             except PermissionError as err:
                 raise ValueError("You don’t have permission to open this folder.") from err
         if self.route == "/api/games/log":
-            return self.server.state.log(_path(path))
+            return self.server.state.log(_path(path), query.get("log", [None])[0])
         if self.route == "/api/games/info":
             return self.server.state.info(_path(path))
         if self.route == "/api/games/fingerprint":

@@ -1132,6 +1132,48 @@ class LaunchScriptTests(unittest.TestCase):
         self.script("post", "")
         self.assertEqual(self.launch(), 0)  # The game isn't left locked.
 
+    def test_sessions_and_the_last_failure_are_kept(self):
+        state = config.game_state_dir(self.game)
+        play = state / "logs/launcher.log"
+        self.script("wine", "echo broken; exit 7\n")
+        self.assertEqual(self.launch(), 7)
+        self.script("wine", "echo fine\n")
+        self.assertEqual(self.launch(), 0)
+        self.assertIn("fine", play.read_text())
+        self.assertEqual([log.failed for log in cli.logs.saved_logs(state)], [False, True])  # Listed once each.
+        for _ in range(cli.logs.KEEP):
+            self.launch()
+        failed = play.with_name("launcher.failed.log")
+        self.assertEqual(cli.logs.last_failed(state), failed)
+        self.assertIn("broken", failed.read_text())
+        self.assertEqual(len(cli.logs.saved_logs(state)), cli.logs.KEEP + 1)
+
+        before = play.read_text()
+        self.info.options["cfg"] = ""
+        self.launch()
+        self.assertEqual(play.read_text(), before)
+        self.assertIn("fine", play.with_name("configure.log").read_text())
+
+    def test_setup_error_is_kept_but_stopping_is_not_a_failure(self):
+        state = config.game_state_dir(self.game)
+        self.prepare.side_effect = SystemExit(143)
+        with self.assertRaises(SystemExit):
+            self.launch()
+        self.assertIsNone(cli.logs.last_failed(state))
+        self.prepare.side_effect = RuntimeError("no prefix")
+        with self.assertRaises(RuntimeError):
+            self.launch()
+        self.assertIn("spice2tux: no prefix", cli.logs.last_failed(state).read_text())
+
+    def test_game_already_running_leaves_its_log_alone(self):
+        state = config.game_state_dir(self.game)
+        self.assertEqual(self.launch(), 0)
+        with (state / "launch.lock").open("a") as lock:
+            cli.fcntl.flock(lock, cli.fcntl.LOCK_EX)
+            with self.assertRaisesRegex(RuntimeError, "already running"):
+                self.launch()
+        self.assertEqual([log.path.name for log in cli.logs.saved_logs(state)], ["launcher.log"])
+
     def test_spicecfg_never_runs_scripts(self):
         self.info.options["cfg"] = ""
         self.post.unlink()
