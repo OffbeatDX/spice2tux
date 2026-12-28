@@ -1859,6 +1859,14 @@ class ServerTests(IsolatedLibrary):
             show(lights, {...lights, detail: "Your B has lights."});
             assert.equal($("lights-text").textContent, "Your A has lights. Your B has lights.");
             assert.equal(show(lights, {id: "wine", label: "Wine", status: "blocking"}), "");
+            assert.equal($("lights-text").textContent, "");  // So it's announced once it's shown.
+            Object.assign(selected, {series: "A", has_setup: false});
+            games = [selected, {...selected, path: "/b", name: "B", date_code: "", has_setup: true}];
+            assert.equal(show(lights), "setup-offer");
+            games = [selected];
+            crashes.add(selected.path);
+            assert.equal(show(lights), "");
+            crashes.clear();
             running.add(selected.path);
             assert.equal(show(lights), "");
             running.clear();
@@ -1868,6 +1876,11 @@ class ServerTests(IsolatedLibrary):
             refreshHealth = () => {};
             toast = () => {};
             api = async (...args) => { sent.push(args); return {ok: true, message: "Ready"}; };
+            const cancelled = $("lights-fix").onclick();
+            $("admin-cancel").onclick();
+            await cancelled;
+            assert.deepEqual(sent, []);
+            assert.ok(!$("play").disabled && !$("lights-fix").disabled);
             const turningOn = $("lights-fix").onclick();
             assert.ok($("admin").open);  // Nothing runs as root before it's shown.
             assert.ok($("play").disabled);
@@ -2201,8 +2214,9 @@ class ServerTests(IsolatedLibrary):
         self.post_game("hide-hint", hint="anything", status=400)
         self.assertEqual(self.post_game("hide-hint", hint="configure"), {"hidden_hints": ["configure"]})
         self.post_game("hide-hint", hint="import")
+        self.post_game("hide-hint", hint="lights")
         shown = self.request("/api/state")["games"][0]
-        self.assertEqual(shown["hidden_hints"], ["configure", "import"])
+        self.assertEqual(shown["hidden_hints"], ["configure", "import", "lights"])
         self.assertFalse(shown["has_setup"])
         web_gui.setups.back_up(self.game, self.state, "spicecfg")
         backup, = web_gui.setups.backups(self.state)

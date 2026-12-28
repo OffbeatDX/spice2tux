@@ -82,22 +82,31 @@ class LightsTests(unittest.TestCase):
 
     def test_finds_lights_in_a_part_without_a_type(self):
         self.plug_in(KEYPAD_MOUSE, vid=1, pid=1)
-        # A vendor's own data in such a part isn't lights.
+        # A vendor's own data in such a part isn't lights, and neither are media keys.
         self.plug_in(UNDEFINED_LIGHTS.replace(b"\x05\x0a", b"\x06\x00\xff"), vid=2, pid=2)
+        self.plug_in(UNDEFINED_LIGHTS.replace(b"\x05\x0a", b"\x05\x0c"), vid=2, pid=3)
         self.assertEqual(lights.find(), [])
-        self.plug_in(UNDEFINED_LIGHTS + KEYPAD_MOUSE, pid=0x101C, name="Maker Controller", blocked=True)
+        self.plug_in(UNDEFINED_LIGHTS + KEYPAD_MOUSE, pid=0x101C, name="Maker Controller")
         controller, = lights.find()
-        self.assertEqual((controller.id, controller.needs_hidraw, controller.accessible), ("1CCF:101C", False, False))
-        self.assertTrue(lights.access_commands([controller]))
-        # Wine reads game controllers through SDL, wherever the lights are.
-        self.plug_in(JOYSTICK + UNDEFINED_LIGHTS, vid=3, pid=3)
-        self.assertTrue(lights.find()[1].needs_hidraw)
+        self.assertEqual((controller.id, controller.needs_hidraw, controller.accessible), ("1CCF:101C", False, True))
+        with mock.patch("os.access", return_value=False):
+            self.assertTrue(lights.access_commands([controller]))
+
+    def test_wine_goes_by_what_the_part_with_the_lights_starts_with(self):
+        self.plug_in(JOYSTICK + UNDEFINED_LIGHTS, vid=1, pid=1)
+        self.plug_in(KEYPAD_MOUSE[41:] + UNDEFINED_LIGHTS, vid=1, pid=2)  # Only the mouse
+        self.plug_in(KEYBOARD + UNDEFINED_LIGHTS, vid=1, pid=3)
+        self.plug_in(UNDEFINED_LIGHTS + JOYSTICK, vid=1, pid=4)
+        self.plug_in(JOYSTICK, UNDEFINED_LIGHTS, vid=1, pid=5)  # The buttons can stay as they are.
+        found = lights.find()
+        self.assertEqual([c.needs_hidraw for c in found], [True, True, True, False, False])
+        self.assertEqual([node.name for node in found[-1].nodes], ["hidraw5"])
 
     def test_old_prefix_with_controls_still_gets_the_fix(self):
         (self.prefix / "system.reg").write_text(WINEBUS + "\n#time=1\n")
-        self.plug_in(LIGHTS, BUTTONS, blocked=True)
+        self.plug_in(LIGHTS, BUTTONS)
         for bound in (False, True):
-            with self.subTest(bound=bound):
+            with self.subTest(bound=bound), mock.patch("os.access", return_value=False):
                 if bound:
                     self.bind()
                 checks = diagnostics.SetupChecklist("arch")

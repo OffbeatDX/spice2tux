@@ -516,8 +516,8 @@ dialog p:empty { display: none }
       </div>
       <div id="lights-offer" class="notice" hidden>
         <div role="status"><strong>Your controller’s lights aren’t on yet</strong><p id="lights-text"></p></div>
-        <button id="lights-dismiss" class="icon" aria-label="Dismiss" title="Dismiss"><svg><use href="#i-x"/></svg></button>
         <button id="lights-fix">Fix Lights</button>
+        <button id="lights-dismiss" class="icon" aria-label="Dismiss" title="Dismiss"><svg><use href="#i-x"/></svg></button>
       </div>
       <div id="audio-advice" class="notice" hidden>
         <div role="status"><strong id="audio-advice-title"></strong><p id="audio-advice-text"></p></div>
@@ -1305,9 +1305,11 @@ function showNotices({active, busy, crashed, ready, items}) {
 // Lights stay off without any sign of why, so this doesn't wait in the checklist like other recommendations.
 function showLightsOffer(hidden, busy, items) {
   const off = (items || []).filter(item => item.action === "fix-lights" && item.status !== "ok" && canFix(item));
-  $("lights-offer").hidden = hidden || !off.length || hintHidden("lights");
-  const text = off.map(item => item.detail).join(" ");
-  if (off.length && $("lights-text").textContent !== text) $("lights-text").textContent = text;
+  hidden ||= !off.length || hintHidden("lights");
+  $("lights-offer").hidden = hidden;
+  // Screen readers only announce text that changes while it's shown.
+  const text = hidden ? "" : off.map(item => item.detail).join(" ");
+  if ($("lights-text").textContent !== text) $("lights-text").textContent = text;
   $("lights-fix").disabled = busy;
 }
 
