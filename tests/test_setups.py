@@ -102,7 +102,7 @@ class CopySetupTests(unittest.TestCase):
         backup = self.backups(self.new)[0]
         self.assertEqual(backup.label, "Before copying from beatmania IIDX")
         self.assertIn(b"edited", next(data for name, data in backup.files.items() if name.endswith("spicetools.xml")))
-        self.assertEqual(json.loads(backup.files["config.json"])["name"], "New cab")
+        self.assertEqual(json.loads(backup.files["config.json"])["audio_preset"], "safe")
 
     def test_paths_in_spicecfg_options_follow_the_new_folder(self):
         windows = lambda path: "Z:" + str(path).replace("/", "\\")
@@ -357,7 +357,7 @@ class CopySetupTests(unittest.TestCase):
         settings = self.controls(self.new, "later")
         undo = web_gui.restore_setup(self.new, first)[2]
         self.assertTrue(custom.is_file())
-        web_gui.restore_setup(self.new, undo)
+        first = web_gui.restore_setup(self.new, undo)[2]
         self.assertFalse(custom.exists())
         self.assertIn("later", settings.read_text())
         # A game that has its own prefix by now keeps it, and the files in the old one.
@@ -393,13 +393,18 @@ class CopySetupTests(unittest.TestCase):
             return any(text.encode() in b"".join(filter(None, backup.files.values()))
                        for backup in self.backups(self.new))
 
+        self.save(self.new)
         for number in range(5):
             self.controls(self.new, f"copy {number}")
             self.back_up(self.new, "copy")
+        copies = self.backups(self.new)
         self.controls(self.new, "now")
-        web_gui.restore_setup(self.new, self.backups(self.new)[-1].id)
+        web_gui.restore_setup(self.new, copies[-1].id)
         self.back_up(self.new)
         self.assertTrue(has("copy 0"))
+        web_gui.restore_setup(self.new, copies[2].id)  # From one old copy to another.
+        self.back_up(self.new)
+        self.assertTrue(has("copy 0") and has("copy 2") and has("now"))
         self.controls(self.new, "edited")
         self.back_up(self.new)
         self.assertTrue(has("copy 0") and has("now"))
@@ -416,19 +421,33 @@ class CopySetupTests(unittest.TestCase):
         web_gui.restore_setup(self.new, undo)
         self.assertIn("visit 0", (self.roaming(self.new) / "spicetools.xml").read_text())
 
-    def test_undoing_a_restore_costs_no_copies(self):
-        for number in range(4):
+    def test_going_back_and_forth_adds_no_backups(self):
+        for number in range(3):
             self.controls(self.new, f"copy {number}")
             self.back_up(self.new, "copy")
         self.controls(self.new, "visit")
         visit = self.back_up(self.new)
         self.controls(self.new, "now")
         undo = web_gui.restore_setup(self.new, visit)[2]
+        visit = web_gui.restore_setup(self.new, undo)[2]  # This one stays now, however often spicecfg opens.
         kept = [backup.id for backup in self.backups(self.new)]
+        self.assertEqual(len(kept), 5)
         for _ in range(3):
-            web_gui.restore_setup(self.new, undo)
             self.assertEqual(web_gui.restore_setup(self.new, visit)[2], undo)
+            self.assertEqual(web_gui.restore_setup(self.new, undo)[2], visit)
         self.assertEqual([backup.id for backup in self.backups(self.new)], kept)
+
+    def test_any_earlier_restore_can_be_undone_after_many_visits(self):
+        self.controls(self.new, "old")
+        web_gui.restore_setup(self.new, self.back_up(self.new, "restore"))
+        self.controls(self.new, "good")
+        self.back_up(self.new)
+        undo = web_gui.restore_setup(self.new, self.backups(self.new)[-1].id)[2]
+        for number in range(8):
+            self.controls(self.new, f"visit {number}")
+            self.back_up(self.new)
+        web_gui.restore_setup(self.new, undo)
+        self.assertIn("good", (self.roaming(self.new) / "spicetools.xml").read_text())
 
     def test_files_that_were_absent_make_a_setup_different(self):
         self.controls(self.new)
@@ -447,6 +466,10 @@ class CopySetupTests(unittest.TestCase):
             folder.mkdir(exist_ok=True)
             (folder / "spicetools_card_manager.json").write_text("cards")
         self.assertEqual(web_gui.list_backups(self.new)[0]["cards"], "remove")
+        (roaming / "spice2x/spicetools_card_manager.json").unlink()
+        self.back_up(self.new, "copy")  # With cards in the older place only.
+        (roaming / "spice2x/spicetools_card_manager.json").write_text("copied")
+        self.assertEqual(web_gui.list_backups(self.new)[0]["cards"], "replace")
 
     def test_settings_outside_the_prefix_stay(self):
         (self.new / "my.xml").write_text("first")
