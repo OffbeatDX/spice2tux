@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import struct
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -90,7 +91,7 @@ class CopySetupTests(unittest.TestCase):
         self.assertTrue((copied / "spice2x/spicetools_card_manager.json").is_file())
         self.assertIn("mine", (copied / "spicetools.xml").read_text())
         backup = config.game_state_dir(self.new) / setups.BACKUP
-        self.assertIn("edited", (backup / "spicecfg/spicetools.xml").read_text())
+        self.assertIn("edited", next(backup.rglob("spicetools.xml")).read_text())
         self.assertEqual(json.loads((backup / "config.json").read_text())["name"], "New cab")
 
     def test_paths_in_spicecfg_options_follow_the_new_folder(self):
@@ -139,15 +140,30 @@ class CopySetupTests(unittest.TestCase):
         with mock.patch.object(config, "save_game_config", side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
                 web_gui.copy_setup(self.old, self.new)
-        self.assertEqual(list(config.game_state_dir(self.new).glob("before-copy*")), [])
+        state = config.game_state_dir(self.new)
+        self.assertEqual(list(state.glob("before-copy*")), [])
+        # If the old files can't be put back either, the backup stays.
+        write = setups._write
+
+        def full(path, data):
+            if "before-copy" not in str(path):
+                path.write_bytes(b"")
+                raise OSError("disk full")
+            write(path, data)
+
+        with mock.patch.object(setups, "_write", full), self.assertRaises(OSError):
+            web_gui.copy_setup(self.old, self.new)
+        kept, = (path for path in state.glob("before-copy.*/**/spicetools.xml"))
+        self.assertEqual(kept.read_bytes(), before)
+        write(self.roaming(self.new) / "spicetools.xml", before)
         self.assertEqual((self.roaming(self.new) / "spicetools.xml").read_bytes(), before)
         self.assertTrue(self.load(self.new).guest)
         self.assertFalse(self.load(self.new).fps)
 
     def test_everything_else_in_spicecfgs_file_stays(self):
         path = self.controls(self.old)
-        data = (b'<?xml version="1.0" encoding="UTF-8"?>\n<!-- kept --><games><game name="Jubeat"><options>'
-                b'<option name="Hook" value="only-other.dll"/></options></game><game name="Beatmania IIDX">'
+        data = (b'<?xml version="1.0" encoding="UTF-8"?>\n<!-- kept --><games><game name="Museca"/><game name="Jubeat"><options>'
+                b'<option name="Hook" value="only-other.dll"/></options></game><game name="Scotto"/><game name="Beatmania IIDX">'
                 b'<buttons><button devid="\x83R\x83\x93"/></buttons><options><option name="Hook" value="OLD/a&amp;b.dll"/>'
                 b"</options></game></games>")
         for name in ("only-other.dll", "a&b.dll"):
@@ -158,6 +174,10 @@ class CopySetupTests(unittest.TestCase):
         self.assertEqual(copied, data.replace(b"OLD", os.fsencode(self.new)))
         self.assertIn("a&b.dll", notes)
         self.assertNotIn("only-other", notes)
+        damaged = b'<game name="X">' * 20000
+        started = time.monotonic()
+        self.assertEqual(setups._follow_options(damaged, self.old, self.new, "LDJ"), (damaged, []))
+        self.assertLess(time.monotonic() - started, 2)
 
     def test_wine_drives_and_links(self):
         prefix = config.game_state_dir(self.new) / "prefix"

@@ -69,7 +69,9 @@ def _follow_options(data: bytes, old: Path, new: Path, model: str) -> tuple[byte
             values = others
         return text
 
-    text = re.sub(r"<game\b.*?</game>", follow_game, data.decode("utf-8", "surrogateescape"), flags=re.S)
+    # A game without settings can be a single <game/> tag, so never read on into the next one.
+    text = re.sub(r"<game\b[^>]*(?<!/)>(?:[^<]|<(?!/?game\b))*</game>", follow_game,
+                  data.decode("utf-8", "surrogateescape"))
     return text.encode("utf-8", "surrogateescape"), values
 
 
@@ -146,7 +148,8 @@ def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path
                     name=current.name, wine_prefix=current.wine_prefix, exe=current.exe)
     source_prefix, target_prefix = _prefix(source_state, before), _prefix(target_state, saved)
     drive = (target_prefix / "drive_c").resolve()
-    managed = target_prefix.is_relative_to(target_state.resolve()) and drive.is_relative_to(target_prefix)
+    managed = (not (saved.wine_prefix or os.getenv("WINEPREFIX"))
+               and target_prefix == target_state.resolve() / "prefix" and drive == target_prefix / "drive_c")
     result = Copied()
     values = [*saved.extra_spice_args, *(config.follow_path(str(script), old, new)
                                          for command in (before.pre_launch, before.post_exit)
@@ -179,26 +182,38 @@ def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path
 
     originals = {path: path.read_bytes() if path.is_file() else None
                  for path in (*files, target_state / "config.json")}
+    changed = []
     backup = Path(tempfile.mkdtemp(prefix=f"{BACKUP}.", dir=target_state))
     try:
         for path, data in originals.items():
             if data is not None:
-                # -cfgpath can give spicecfg's file any name.
-                _write(backup / ("spicecfg" if path in files else "") / path.name, data)
+                _write(backup / path.resolve().relative_to(target_state.resolve()), data)
         for path, data in files.items():
+            changed.append(path)
             _write(path, data)
+        changed.append(target_state / "config.json")
         config.save_game_config(target_state, saved)
     except BaseException:
-        for path, data in originals.items():
-            with contextlib.suppress(OSError):
-                if data is None:
+        undone = True
+        for path in changed:
+            try:
+                if (data := originals[path]) is None:
                     path.unlink(missing_ok=True)
-                else:
+                elif path.read_bytes() != data:
                     _write(path, data)
-        shutil.rmtree(backup, ignore_errors=True)
+            except OSError:
+                undone = False
+        if undone:  # Otherwise the backup is the only complete copy.
+            shutil.rmtree(backup, ignore_errors=True)
         raise
-    with contextlib.suppress(OSError):  # The copy itself worked.
-        shutil.rmtree(target_state / BACKUP, ignore_errors=True)
-        backup.rename(target_state / BACKUP)
+    # The copy itself worked, so don't fail over the rest.
+    with contextlib.suppress(OSError):
+        kept = target_state / BACKUP
+        if kept.is_dir() and not kept.is_symlink():
+            shutil.rmtree(kept)
+        else:
+            kept.unlink(missing_ok=True)
+        backup.rename(kept)
+    with contextlib.suppress(OSError):
         audio_health.settings_changed(target_state, target.profile, saved)
     return result
