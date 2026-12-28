@@ -132,8 +132,8 @@ h2 svg { width: 21px; height: 21px }
   border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px #69db9e18; margin: 0 7px 2px 3px;
 }
 .warning { color: var(--amber) }
-#audio-advice { margin-top: 12px }
-#audio-advice-text { flex-basis: 100% }
+#audio-advice, #setup-offer { margin-top: 12px }
+#audio-advice-text, #setup-offer-text { flex-basis: 100% }
 #mode-problem:not(:empty) { margin-top: 12px; max-width: 70ch }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 15px;
         padding: 21px 23px; margin-top: 16px; box-shadow: 0 3px 8px #0002 }
@@ -222,10 +222,12 @@ dialog { background: var(--card); border: 1px solid #4d353c; border-radius: 16px
 #admin .spread { margin-top: 16px }
 #admin pre { margin: 5px 0; overflow-wrap: anywhere }
 #share { width: min(760px, 95vw) }
+#copy-dialog > :not(h2) { margin: 14px 0 0 }
+#copy-dialog > .spread { margin-top: 20px }
 #share p { margin: 10px 0 }
 #share pre { max-height: 55vh; margin: 0 0 16px }
 #share .spread > .row { margin-left: auto }
-#share label { display: flex; align-items: center; gap: 10px; cursor: pointer }
+#share label, #copy-dialog .check { display: flex; align-items: center; gap: 10px; cursor: pointer }
 dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
 #browse, #script-browse { margin: 15px auto 10px; flex-wrap: nowrap; gap: 6px }
 #browse input, #script-browse input { flex: 1; margin: 0 }
@@ -242,8 +244,8 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
 #folders small.owned { color: var(--muted) }
 #folders p, #script-files p { text-align: center; margin: 32px 0; color: var(--muted) }
 #folder-status, #script-status { font-size: 13px; margin: 14px 0; min-height: 2.9em; overflow-wrap: anywhere }
-#folder-status:empty, #folder-error:empty, #script-status:empty, #script-error:empty, #share-error:empty { display: none }
-#folder-error, #script-error, #share-error, #message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 15px 0 }
+#folder-status:empty, #folder-error:empty, #script-status:empty, #script-error:empty, #share-error:empty, #copy-error:empty, #copy-replaces:empty { display: none }
+#folder-error, #script-error, #share-error, #copy-error, #message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 15px 0 }
 #version-status { font-size: 13px; margin: 8px 0 14px }
 #version-list { display: grid; gap: 8px; margin-bottom: 18px }
 #version-list label { display: flex; align-items: start; gap: 11px; padding: 13px 15px; cursor: pointer;
@@ -405,6 +407,10 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
         <button id="audio-keep">Use It</button>
         <button id="audio-dismiss" class="quiet">Ignore</button>
       </div>
+      <div id="setup-offer" class="row" hidden>
+        <span id="setup-offer-text"></span>
+        <button id="setup-offer-copy">Copy Setup</button>
+      </div>
     </header>
     <section class="card" id="setup" aria-label="Setup">
       <div id="health" class="spread">
@@ -429,7 +435,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
     <form class="card" id="settings">
       <div class="spread">
         <h2><svg><use href="#sliders"/></svg>Launch Settings</h2>
-        <small id="save-status" role="status"></small>
+        <div class="row"><small id="save-status" role="status"></small><button type="button" id="copy-setup" hidden>Copy Setup</button></div>
       </div>
       <div class="grid">
         <label>Display name
@@ -619,6 +625,15 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
   <p class="muted">Your system asks for your password next. Spice2Tux never sees it. You can also copy the commands and run them yourself.</p>
   <div class="spread"><button class="quiet" id="admin-cancel">Cancel</button><div class="row"><button id="admin-copy">Copy Commands</button><button id="admin-continue" class="primary">Continue</button></div></div>
 </dialog>
+<dialog id="copy-dialog" aria-labelledby="copy-title">
+  <h2 id="copy-title">Copy Setup</h2>
+  <p>Copies your launch settings and everything from spicecfg except patches, because they only fit one version.</p>
+  <label>Copy from<select id="copy-from"></select></label>
+  <label id="copy-cards-row" class="check"><input type="checkbox" id="copy-cards"> Include cards from the card manager</label>
+  <p class="warning" id="copy-replaces"></p>
+  <p class="warning" id="copy-error" role="alert"></p>
+  <div class="spread"><button class="quiet" id="copy-cancel">Cancel</button><button id="copy-confirm" class="primary">Copy Setup</button></div>
+</dialog>
 <dialog id="share" aria-labelledby="share-title">
   <h2 id="share-title">Share Diagnostics</h2>
   <p>Server addresses, card numbers, passwords and your username are hidden. Look it over, then attach <b>spice2tux-diagnostics.txt</b> where you’re asking for help.</p>
@@ -695,6 +710,7 @@ async function perform(button, task) {
     if ($("picker").open) $("folder-error").textContent = error.message;
     else if ($("script-picker").open) $("script-error").textContent = error.message;
     else if ($("share").open) $("share-error").textContent = error.message;
+    else if ($("copy-dialog").open) $("copy-error").textContent = error.message;
     else {
       const title = {
         play: "Couldn’t start the game", cfg: "Couldn’t open spicecfg",
@@ -1142,6 +1158,7 @@ function updateStatus() {
   const problem = modeProblems.get(path) || "";
   if ($("mode-problem").textContent !== problem) $("mode-problem").textContent = problem;
   showAudioAdvice(active, pending || Boolean(fixProgress));
+  showSetupOffer(active, pending || Boolean(fixProgress));
   $("exit").textContent = active ? "Running" : code == null ? "" : "Exit code " + code;
 }
 
@@ -1161,6 +1178,23 @@ function showAudioAdvice(active, busy) {
   $("audio-dismiss").textContent = advice.kind === "next" ? "Cancel" : "Ignore";
   $("audio-dismiss").classList.toggle("quiet", advice.kind !== "next");
   for (const id of ["audio-try", "audio-keep", "audio-dismiss"]) $(id).disabled = busy;
+}
+
+// Other installations of the same game with a setup worth copying, newest version first.
+function setupSources(game) {
+  return games.filter(other => other !== game && game.series && other.series === game.series && other.has_setup)
+    .sort((a, b) => b.date_code.localeCompare(a.date_code));
+}
+
+function showSetupOffer(active, busy) {
+  const sources = selected.folder_missing ? [] : setupSources(selected);
+  $("setup-offer").hidden = active || !sources.length || selected.has_setup;
+  $("copy-setup").hidden = !sources.length || !$("setup-offer").hidden;
+  if (sources.length) {
+    const name = sources.length === 1 ? sources[0].name : "another version";
+    $("setup-offer-text").textContent = "Want the settings and controls you use in " + name + "?";
+  }
+  for (const id of ["copy-setup", "setup-offer-copy"]) $(id).disabled = active || busy;
 }
 
 function showTitle(game) {
@@ -2142,6 +2176,53 @@ onClick("audio-keep", async () => {
   editSettings(field);
   await flushSettings();
 });
+async function openCopy() {
+  const game = selected;
+  if (!await flushSettings() || selected !== game) return;
+  const sources = setupSources(game);
+  if (!sources.length) return;
+  const source = () => sources[$("copy-from").selectedIndex];
+  const names = sources.map(other => other.name);
+  $("copy-from").replaceChildren(...sources.map(other => {
+    const twice = names.filter(name => name === other.name).length > 1;
+    return new Option(other.name + (twice ? " (" + other.path + ")" : ""), other.path);
+  }));
+  const show = () => $("copy-cards-row").hidden = !source().has_cards || Boolean(game.config.wine_prefix);
+  $("copy-from").onchange = show;
+  $("copy-cards").checked = false;
+  $("copy-error").textContent = "";
+  $("copy-replaces").textContent = game.has_setup ? "This replaces the setup " + game.name + " has now." : "";
+  $("copy-cancel").onclick = () => $("copy-dialog").close();
+  $("copy-confirm").onclick = () => perform($("copy-confirm"), async () => {
+    $("copy-error").textContent = "";
+    const from = source();
+    const cards = !$("copy-cards-row").hidden && $("copy-cards").checked;
+    $("copy-cancel").disabled = true;  // It can't be stopped halfway.
+    let result;
+    try {
+      result = await api("games/copy-setup", {path: game.path, from: from.path, cards});
+    } finally {
+      $("copy-cancel").disabled = false;
+    }
+    updateGame(game, result.game);
+    reports.delete(game.path);
+    fingerprints.delete(game.path);
+    $("copy-dialog").close();
+    renderLibrary();
+    if (selected === game) {
+      showTitle(game);
+      showSettings(game);
+      refreshHealth();
+    }
+    if (result.message) notice("Setup copied from " + from.name, result.message);
+    else toast("Setup copied from " + from.name + ".");
+  });
+  $("copy-dialog").oncancel = event => { if ($("copy-cancel").disabled) event.preventDefault(); };
+  show();
+  $("copy-dialog").showModal();
+}
+onClick("copy-setup", openCopy);
+onClick("setup-offer-copy", openCopy);
 onClick("audio-dismiss", () => answerAdvice("dismiss-audio-advice"));
 onClick("stop", async () => {
   const path = selected.path;

@@ -287,22 +287,25 @@ def remove_game(game_dir: Path, *, path: Path | None = None) -> bool:
     return True
 
 
+def follow_path(value: str, old: Path, new: Path) -> str:
+    """An option's value, with any path inside the game's folder updated."""
+    # It can also use Wine's name for a Linux path, such as Z:\\games\\LDJ.
+    for before, after in ((str(old), str(new)), (str(old).replace("/", "\\"), str(new).replace("/", "\\"))):
+        value = re.sub(r"(?<![^\s=:;,])" + re.escape(before) + r"(?=[\\/]|$)", lambda _: after, value)
+    return value
+
+
 def follow_move(cfg: GameConfig, old: Path, new: Path) -> GameConfig:
     """The same settings, with any that point inside the game's folder updated."""
-    # Flags can also use Wine's name for a Linux path, such as Z:\\games\\LDJ.
-    pairs = [(str(old), str(new))]
-    pairs += [(before.replace("/", "\\"), after.replace("/", "\\")) for before, after in pairs]
-
     def follow(arg: str) -> str:
-        for before, after in pairs:
-            arg = re.sub(r"(?<![^\s=:;,])" + re.escape(before) + r"(?=[\\/]|$)", lambda _: after, arg)
-        return arg
+        return follow_path(arg, old, new)
 
     cfg = replace(cfg, extra_spice_args=[follow(arg) for arg in cfg.extra_spice_args])
     for key in ("pre_launch", "post_exit"):
         # A path without arguments is saved without quotes, even if it has spaces.
         command = getattr(cfg, key).strip()
-        if command.startswith(f"{old}/") and Path(direct := str(new) + command[len(str(old)):]).is_file():
+        direct = str(new) + command[len(str(old)):]
+        if command.startswith(f"{old}/") and (Path(command).is_file() or Path(direct).is_file()):
             setattr(cfg, key, direct)
             continue
         with contextlib.suppress(ValueError):  # Leave a command with unfinished quotes alone.

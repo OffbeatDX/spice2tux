@@ -1,5 +1,5 @@
 """Loopback-only desktop launcher. All game launches go through the normal CLI."""
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import lru_cache
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,7 +19,7 @@ import webbrowser
 import xml.etree.ElementTree as ET
 
 from . import __main__ as cli
-from . import amdgpu, audio, audio_health, config, display, game, hooks, lights, logs, pcsc, privacy
+from . import amdgpu, audio, audio_health, config, display, game, hooks, lights, logs, pcsc, privacy, setups
 from .versions import is_automatic_name, version_name
 
 try:
@@ -253,7 +253,7 @@ def _has_spicecfg(folder: Path, state_dir: Path, prefix: Path, model: str, args:
     if not _state_file(path, folder, prefix, state_dir.resolve()):
         return False
     try:
-        title = game.GAMES.get(model)
+        title = game.GAMES.get(game.series(model))
         if not title:
             return path.stat().st_size > 0
         # A shared prefix may contain settings for other titles, or only bindings.
@@ -274,8 +274,11 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
     date = game.date_code(folder, prefix, info.options)
     recent = audio_health.sessions(state_dir)
     buffers = config.buffer_prefs(state_dir, info.profile, {})
+    has_spicecfg = _has_spicecfg(folder, state_dir, prefix, entry.model, saved.extra_spice_args)
     return {
         **asdict(entry), "config": asdict(saved),
+        "series": game.series(entry.model),
+        "has_setup": has_spicecfg or replace(saved, name="", wine_prefix="") != config.GameConfig(),
         "folder_missing": config.is_missing(folder),
         "has_spice_exe": (folder / (saved.exe or (detected.spice_exe if detected else "spice64.exe"))).is_file(),
         "has_game_data": detected is not None,
@@ -293,7 +296,8 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
         "has_subscreen": info.in_tdj.has_subscreen,
         "subscreen_by_mode": info.in_tdj.has_subscreen != info.has_subscreen,
         "has_prefix": _state_file(prefix / "user.reg", folder, prefix),
-        "has_spicecfg": _has_spicecfg(folder, state_dir, prefix, entry.model, saved.extra_spice_args),
+        "has_spicecfg": has_spicecfg,
+        "has_cards": setups.has_cards(folder, state_dir, saved),
         "flags": shlex.join(saved.extra_spice_args),
     }
 
@@ -460,8 +464,7 @@ def _locate(old: Path, new: Path) -> tuple[dict, str]:
     inside = not ea3 or game.resolve_wine_path(new, prefix, ea3).resolve().is_relative_to(new)
     model = info.model or own if inside else own or info.model
     # Some folders have no config at all, so compare what the game's DLL says too.
-    older = dict.fromkeys(("JDJ", *game.OLD_IIDX), "LDJ") | dict.fromkeys(("K39", "L39"), "M39")
-    known = game.GAMES.get(older.get(entry.model, entry.model))
+    known = game.GAMES.get(game.series(entry.model))
     titles = {title.display_name for title in game.GAMES.values()}
     if known:
         same = detected.title == known.display_name
@@ -491,6 +494,34 @@ def _locate(old: Path, new: Path) -> tuple[dict, str]:
             problems.append(f"Couldn’t update this game in Steam: {err}")
     steam = "\n".join(dict.fromkeys(problems))
     return _register(new, refresh=True), steam
+
+
+def copy_setup(source: Path, target: Path, *, cards: bool = False) -> tuple[dict, str, bool]:
+    """Copy a setup between two installations.
+
+    Returns the game, anything the player should know, and whether spicecfg's settings came along.
+    """
+    entries = {entry.path: entry for entry in config.load_registry()}
+    old, new = entries.get(str(source)), entries.get(str(target))
+    if not old or not new:
+        raise RequestError(404, "Select a game from your library.")
+    if old is new:
+        raise ValueError("Choose two different games.")
+    if config.is_missing(target):
+        raise ValueError(f"Can’t find the game folder at {target}.")
+    if not old.model or game.series(old.model) != game.series(new.model):
+        raise ValueError(f"{old.name} and {new.name} are different games, so their controls and options don’t match.")
+    state_dir = config.game_state_dir(target)
+    _outside_games(config.data_root(), state_dir, state_dir / "prefix", game_dir=target)
+    copied = setups.copy(old, new, cards=cards)
+    notes = []
+    if copied.skipped:
+        notes.append(f"Settings from spicecfg weren’t copied, because {new.name} keeps them in a place you "
+                     "chose yourself.")
+    if copied.missing:
+        notes.append(f"These files are only in the other game’s folder: {', '.join(copied.missing)}. Copy them to "
+                     f"{target}, or remove them from your settings.")
+    return _register(target, refresh=True), "\n\n".join(notes), copied.controls
 
 
 def _open_folder(folder: Path, contents: str = "The logs are") -> dict:
@@ -812,7 +843,8 @@ class LauncherState:
                 config.reorder_games(paths)
             return {"ok": True}
         if route not in ("/api/games/add", "/api/games/config", "/api/games/remove",
-                         "/api/games/check", "/api/games/launch", "/api/games/stop", "/api/games/locate"):
+                         "/api/games/check", "/api/games/launch", "/api/games/stop", "/api/games/locate",
+                         "/api/games/copy-setup"):
             raise RequestError(404, "Unknown endpoint.")
         folder = _path(data.get("path"))
         if route == "/api/games/check":
@@ -835,6 +867,14 @@ class LauncherState:
             if running:
                 raise RequestError(409, "This game is already running.")
             self._require_not_installing(folder)
+            if route == "/api/games/copy-setup":
+                source = _path(data.get("from"))
+                proc = self.processes.get(source)
+                if proc is not None and proc.poll() is None:
+                    raise RequestError(409, "The game you’re copying from is still running.")
+                self._require_not_installing(source)
+                updated, message, _ = copy_setup(source, folder, cards=data.get("cards") is True)
+                return {"game": updated, "message": message}
             if route == "/api/games/locate":
                 updated, message = _locate(folder, _path(data.get("folder"), saved=False))
                 self.processes.pop(folder, None)

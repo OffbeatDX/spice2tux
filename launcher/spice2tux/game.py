@@ -27,6 +27,16 @@ GAMES = {
 
 # Older IIDX model codes. spice2x keeps their settings under the same name as LDJ's.
 OLD_IIDX = ("JDZ", "KDZ")
+_OLDER = {older: newest for newest, codes in {
+    "LDJ": ("JDJ", *OLD_IIDX), "M39": ("K39", "L39"), "L44": ("I44", "J44", "K44"), "MDX": ("JDX", "KDX"),
+    "MBR": ("KBR", "LBR"), "M32": ("J32", "J33", "K32", "K33", "L32", "L33"),
+}.items() for older in codes}
+
+
+def series(model: str) -> str:
+    """One code for every version of a game, because some older versions have their own."""
+    return _OLDER.get(model, model)
+
 
 # Match the order of check_dll calls in spice2x launcher.cpp, including
 # the markers for games that load system.dll. Profiles are a separate concern.
@@ -297,6 +307,8 @@ def resolve_wine_path(game_dir: Path, prefix: Path, value: str) -> Path:
         drive = prefix / "dosdevices" / path.drive.lower()
         if path.drive.lower() == "z:" and not drive.exists():
             drive = Path("/")
+        elif path.drive.lower() == "c:" and not drive.exists():
+            drive = prefix / "drive_c"
         return drive.joinpath(*path.parts[1:])
     return game_dir / value.replace("\\", "/")
 
