@@ -87,7 +87,8 @@ _INSTALL = {
         "xrandr": "xrandr",
         "kscreen-doctor": "libkscreen",
         "gstreamer": ("gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good "
-                      "gstreamer1-plugins-bad-free gstreamer1-plugin-openh264"),
+                      "gstreamer1-plugins-bad-free gstreamer1-plugins-ugly-free "
+                      "gstreamer1-plugin-libav gstreamer1-plugin-openh264"),
         "pcsc": "pcsc-lite pcsc-lite-ccid pcsc-lite-acsccid",
         "acsccid": "pcsc-lite-acsccid",
         "locale": "sudo dnf reinstall glibc-common",
@@ -99,7 +100,8 @@ _INSTALL = {
         "vulkan-intel": "libvulkan_intel",
         "xrandr": "xrandr",
         "gstreamer": ("gstreamer-plugins-base gstreamer-plugins-good "
-                      "gstreamer-plugins-bad gstreamer-plugin-openh264"),
+                      "gstreamer-plugins-bad gstreamer-plugins-ugly "
+                      "gstreamer-plugins-libav gstreamer-plugin-openh264"),
         "pcsc": "pcsc-lite pcsc-ccid pcsc-acsccid",
         "acsccid": "pcsc-acsccid",
         "locale": "sudo zypper install --force glibc-locale-base",
@@ -126,6 +128,13 @@ _GENERIC = {
     "locale": "Install or generate the C.UTF-8 locale.",
     "pcsc": "Install pcscd and the CCID reader driver (plus acsccid for ACS ACR122U/ACR1252U readers).",
     "acsccid": "Install the ACS CCID driver (acsccid) for ACR122U/ACR1252U readers.",
+}
+
+
+# These distros leave WMA Pro out of their own FFmpeg, so their GStreamer packages aren't enough.
+WMA_PRO_SOURCES = {
+    "fedora": "Fedora also needs libavcodec-freeworld from RPM Fusion for this.",
+    "opensuse": "openSUSE also needs the codecs from Packman for this.",
 }
 
 
@@ -221,9 +230,8 @@ for name in sys.argv[1:]:
 """
 
 
-def check_gstreamer_h264() -> tuple[bool, list[str]]:
-    core = ("qtdemux", "h264parse", "uridecodebin")
-    decoders = ("avdec_h264", "openh264dec", "vah264dec", "vaapih264dec", "nvh264dec")
+def _check_gstreamer(core: tuple[str, ...], decoders: tuple[str, ...], decoder_name: str) -> tuple[bool, list[str]]:
+    """Whether every `core` element and at least one of the `decoders` is installed, with what's missing."""
     try:
         result = sp.run([sys.executable, "-I", "-c", _GSTREAMER_PROBE, *core, *decoders],
                         stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.DEVNULL, text=True, timeout=10)
@@ -236,8 +244,19 @@ def check_gstreamer_h264() -> tuple[bool, list[str]]:
     found = set(result.stdout.splitlines())
     missing = [e for e in core if e not in found]
     if not any(e in found for e in decoders):
-        missing.append("H.264 decoder (e.g. avdec_h264)")
+        missing.append(f"{decoder_name} decoder (e.g. {decoders[0]})")
     return not missing, missing
+
+
+def check_gstreamer_h264() -> tuple[bool, list[str]]:
+    return _check_gstreamer(("qtdemux", "h264parse", "uridecodebin"),
+                            ("avdec_h264", "openh264dec", "vah264dec", "vaapih264dec", "nvh264dec"), "H.264")
+
+
+def check_gstreamer_wma(*, pro: bool) -> tuple[bool, list[str]]:
+    """Wine opens WMA with the system's GStreamer. Proton does too, because it's started without its own script."""
+    return _check_gstreamer(("asfdemux",), ("avdec_wmapro",) if pro else ("avdec_wmav2",),
+                            "WMA Pro" if pro else "WMA")
 
 
 def card_reader_fix_commands(sc: pcsc.PcscStatus) -> list[str]:
@@ -317,7 +336,7 @@ class SetupChecklist:
             package: str | None = None, admin: dict | None = None) -> None:
         item = {
             "id": key, "label": label, "status": status, "detail": detail,
-            "shared": key in ("wine", "locale", "vulkan", "dxvk", "directx", "lavfilters", "nvidia_stubs", "gstreamer",
+            "shared": key in ("wine", "locale", "vulkan", "dxvk", "directx", "lavfilters", "nvidia_stubs", "gstreamer", "wma",
                               "card_reader"),
         }
         if action:
