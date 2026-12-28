@@ -1,9 +1,11 @@
+from dataclasses import replace
 import json
 from pathlib import Path
 import struct
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 from spice2tux import audio_health, config
 from spice2tux.audio_health import PIPEWIRE, Monitor, Session
@@ -155,10 +157,10 @@ class AdviceTests(unittest.TestCase):
             thread.start()
             thread.join(0.1)
             self.assertTrue(thread.is_alive())  # Waits for its turn.
-            data["dismissed"] = "mine"
+            data["ignored"] = [1, 1]
         thread.join(5)
         self.assertEqual(audio_health.sessions(self.state)[0].dropouts, 99)
-        self.assertEqual(audio_health._load(self.state)["dismissed"], "mine")
+        self.assertEqual(audio_health._load(self.state)["ignored"], [1, 1])
 
     def test_trials_never_lead_to_a_smaller_buffer(self):
         bad = session(dropouts=12)
@@ -173,16 +175,39 @@ class AdviceTests(unittest.TestCase):
         # A buffer that already failed isn't offered again.
         self.assertEqual(self.advice(bad, bad, failed, bad)["preset"], "balanced")
 
-    def test_dismissed_advice_returns_only_when_it_changes(self):
-        bad = session(dropouts=12)
-        self.advice(bad, bad)
+    def test_ignored_advice_returns_after_a_change_and_new_dropouts(self):
+        size = lambda preset: int(config.AUDIO_PRESETS[preset][0])
+        now = 100.0
+
+        def play(dropouts=12, trial=""):
+            nonlocal now
+            now += 1
+            frames = size(trial or self.saved.audio_preset)
+            audio_health.record(self.state, replace(session((frames, frames), dropouts, trial=trial), ended=now))
+
+        def choose(preset):
+            nonlocal now
+            now += 1
+            self.saved.audio_preset = preset
+            with mock.patch.object(audio_health.time, "time", return_value=now):
+                audio_health.settings_changed(self.state, "LDJ", self.saved)
+
+        advice = lambda: audio_health.advice(self.state, "LDJ", self.saved)
+        play(), play()
+        self.assertEqual(advice()["kind"], "try")
         audio_health.dismiss(self.state, "LDJ", self.saved)
-        audio_health.record(self.state, bad)
-        self.assertIsNone(audio_health.advice(self.state, "LDJ", self.saved))
-        self.saved.audio_preset = "low"
-        for _ in range(2):
-            audio_health.record(self.state, session((32, 32), 12))
-        self.assertEqual(audio_health.advice(self.state, "LDJ", self.saved)["preset"], "balanced")
+        choose("ultra-low")  # Saving something else isn't a change of buffer.
+        play(), play(trial="low"), play()
+        self.assertIsNone(advice())
+        play(0, trial="low")
+        self.assertIsNone(advice())  # Nor is another kind of suggestion shown.
+        choose("low")
+        choose("ultra-low")
+        self.assertIsNone(advice())  # Dropouts from before don't count.
+        play()
+        self.assertIsNone(advice())
+        play()
+        self.assertEqual(advice()["kind"], "try")
 
     def test_history_is_short_and_survives_damage(self):
         self.advice(*(session(dropouts=count) for count in range(audio_health.KEEP + 3)))

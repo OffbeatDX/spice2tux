@@ -398,7 +398,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
         <span id="audio-advice-text" role="status"></span>
         <button id="audio-try">Try Once</button>
         <button id="audio-keep">Use It</button>
-        <button id="audio-dismiss" class="quiet">Not Now</button>
+        <button id="audio-dismiss" class="quiet">Ignore</button>
       </div>
     </header>
     <section class="card" id="setup" aria-label="Setup">
@@ -1126,7 +1126,7 @@ function showAudioAdvice(active, busy) {
   if ($("audio-advice-text").textContent !== text) $("audio-advice-text").textContent = text;
   $("audio-try").hidden = advice.kind !== "try";
   $("audio-keep").hidden = advice.kind === "next";
-  $("audio-dismiss").textContent = advice.kind === "next" ? "Cancel" : "Not Now";
+  $("audio-dismiss").textContent = advice.kind === "next" ? "Cancel" : "Ignore";
   $("audio-dismiss").classList.toggle("quiet", advice.kind !== "next");
   for (const id of ["audio-try", "audio-keep", "audio-dismiss"]) $(id).disabled = busy;
 }

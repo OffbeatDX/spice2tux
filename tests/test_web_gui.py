@@ -1710,10 +1710,10 @@ class ServerTests(IsolatedLibrary):
             self.assertIsNone(shown["audio_advice"])
             self.assertTrue(shown["last_audio"])
             before = web_gui._fingerprint(self.game)
-            audio_health.record(self.state, audio_health.Session(2.0, "PipeWire", "", 64, 64, 600, 9))
+            audio_health.record(self.state, audio_health.Session(4e9, "PipeWire", "", 64, 64, 600, 9))
             self.assertNotEqual(web_gui._fingerprint(self.game), before)
             config.save_game_config(self.state, config.GameConfig(audio_preset="balanced"))
-            audio_health.record(self.state, audio_health.Session(3.0, "PipeWire", "", 64, 64, 600, 9))
+            audio_health.record(self.state, audio_health.Session(4e9, "PipeWire", "", 64, 64, 600, 9))
             self.assertEqual(self.request("/api/state")["games"][0]["audio_advice"]["preset"], "safe")
             info.options["wasapishared"] = ""
             self.assertIsNone(self.request("/api/state")["games"][0]["audio_advice"])

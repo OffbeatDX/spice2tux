@@ -185,10 +185,6 @@ def record(state_dir: Path, session: Session) -> None:
             data["next"] = None
 
 
-def _key(advice: dict, current: Size) -> str:
-    return f"{advice['kind']} {advice['preset']} {current[0]}/{current[1]}"
-
-
 def _at_least(new: Size, old: Size) -> bool:
     return new[0] >= old[0] and new[1] >= old[1]
 
@@ -244,8 +240,12 @@ def advice(state_dir: Path, profile: str | None, saved: config.GameConfig) -> di
         return {"kind": "next", "preset": preset}
     size = _sizes(state_dir, profile)
     current = size(saved.audio_preset)
-    found = _advice(sessions(state_dir), size, current)
-    return found if found and _key(found, current) != _load(state_dir).get("dismissed") else None
+    data = _load(state_dir)
+    if data.get("ignored") == list(current):
+        return None
+    since = data.get("since")
+    since = since if _valid(since, "float") else 0
+    return _advice([session for session in _sessions(data) if session.ended > since], size, current)
 
 
 def try_next(state_dir: Path, profile: str | None, saved: config.GameConfig) -> None:
@@ -259,16 +259,27 @@ def try_next(state_dir: Path, profile: str | None, saved: config.GameConfig) -> 
 
 
 def settings_changed(state_dir: Path, profile: str | None, saved: config.GameConfig) -> None:
-    """Forget a waiting trial for good once the player picks another buffer or backend."""
-    if _load(state_dir).get("next") and (
+    """Forget a waiting trial for good once the player picks another buffer or backend.
+
+    Another buffer also brings back ignored suggestions, but only for what happens from now on.
+    """
+    if profile not in config.ASIO_DEFAULTS:
+        return
+    saved_data = _load(state_dir)
+    changes = {}
+    if saved_data.get("next") and (
             saved.audio not in ("auto", "pipewire") or not next_preset(state_dir, profile, saved)):
+        changes["next"] = None
+    if saved_data.get("ignored") and saved_data["ignored"] != list(_sizes(state_dir, profile)(saved.audio_preset)):
+        changes |= {"ignored": None, "since": time.time()}
+    if changes:
         with _editing(state_dir) as data:
-            data["next"] = None
+            data.update(changes)
 
 
 def dismiss(state_dir: Path, profile: str | None, saved: config.GameConfig) -> None:
-    """Cancel a waiting trial, or don't repeat the current advice while the buffer stays the same."""
+    """Cancel a waiting trial, or stop suggestions until the player changes the buffer."""
     if found := advice(state_dir, profile, saved):
         current = _sizes(state_dir, profile)(saved.audio_preset)
         with _editing(state_dir) as data:
-            data.update({"next": None} if found["kind"] == "next" else {"dismissed": _key(found, current)})
+            data.update({"next": None} if found["kind"] == "next" else {"ignored": list(current)})
