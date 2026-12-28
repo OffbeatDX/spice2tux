@@ -125,6 +125,40 @@ def find_desktop_shortcuts(applications_dir: Path) -> list[Path]:
     return found
 
 
+def _folder_argument(folder: Path, quote) -> str:
+    """A pattern for a folder in a command line, with any quotes and with or without a slash at the end."""
+    text = "(?:" + "|".join(re.escape(form) for form in {str(folder), quote(str(folder)).removeprefix('"').removesuffix('"')}) + ")/?"
+    return rf"""(?:(?P<quote>["'])(?P<option>--game=)?{text}(?P=quote)|{text})(?=\s|$)"""
+
+
+def _follow_move(text: str, old: Path, new: Path, quote) -> str:
+    return re.sub(r"(?<![^\s=])" + _folder_argument(old, quote),
+                  lambda match: (match["option"] or "") + quote(str(new)), text)
+
+
+def move_desktop_shortcuts(old: Path, new: Path, applications_dir: Path | None = None) -> int:
+    """Make a moved game's menu and desktop shortcuts open its new folder."""
+    if applications_dir is None:
+        applications_dir = _desktop_paths(new, "", None)[0].parent
+    # There may be a link in the old place now, so don't follow it.
+    before = hashlib.sha256(os.fsencode(old)).hexdigest()[:16]
+    after = slugify("", new)[-16:]
+    moved = 0
+    if before == after:
+        return moved
+    for path in find_desktop_shortcuts(applications_dir):
+        if not path.stem.endswith(f"-{before}"):
+            continue
+        destination = path.with_name(path.name.replace(f"-{before}.desktop", f"-{after}.desktop"))
+        _check_destination(destination, new)
+        lines = [_follow_move(line, old, new, lambda value: desktop_exec_quote([value]))
+                 if line.startswith("Exec=") else line for line in path.read_text(encoding="utf-8").split("\n")]
+        _atomic_write(destination, "\n".join(lines).encode("utf-8"), path.stat().st_mode & 0o777)
+        path.unlink()
+        moved += 1
+    return moved
+
+
 def parse_binary_vdf(data: bytes) -> dict:
     """Read the binary KeyValues types used by Steam shortcuts, rejecting lossy edits."""
     pos = 0
@@ -265,23 +299,14 @@ def _matches_game(entry: dict, game_dir: Path, exe: str) -> bool:
     options = fields.get("launchoptions", "")
     if not isinstance(options, str):
         return False
-    # Recognize our own quoting verbatim even for paths containing shell metacharacters.
-    prefix = "--game " + _double_quote(str(game_dir))
-    if options == prefix or options.startswith(prefix + " "):
-        return True
-    try:
-        args = shlex.split(options)
-    except ValueError:
-        return False
-    for i, arg in enumerate(args):
-        if arg == "--":
-            break
-        if arg == "--game":
-            return i + 1 < len(args) and args[i + 1] == str(game_dir)
-        if arg.startswith("--game="):
-            return arg == f"--game={game_dir}"
+    # Anything before %command% belongs to a wrapper such as gamescope, and anything after -- to spice2x.
+    options = options.rpartition("%command%")[2]
+    ours = re.split(r"(?:^|\s)--(?=\s|$)", options, maxsplit=1)[0]
+    folder = _folder_argument(game_dir, _double_quote)
+    if found := re.search(r"""(?:^|\s)(?:--game(?:=|\s+)|(?=["']--game=))""", ours):
+        return re.match(folder, ours[found.end():]) is not None
     # Without --game the launcher uses Steam's working directory.
-    return fields.get("startdir") in (str(game_dir), _double_quote(str(game_dir)))
+    return re.fullmatch(folder, str(fields.get("startdir", ""))) is not None
 
 
 def _next_key(values: dict) -> str:
@@ -357,6 +382,46 @@ def remove_from_steam(paths: list[Path]) -> None:
         if not backup.exists():
             _atomic_write(backup, original)
         _atomic_write(path, dump_binary_vdf(root))
+
+
+def move_steam_shortcuts(old: Path, new: Path, launcher_bin: str | Path, *,
+                         userdata_dirs: list[Path] | None = None, check_running: bool = True) -> int:
+    """Make a moved game's Steam entries open its new folder, keeping their name, artwork and play time.
+
+    Steam must be closed, but only if there's something to change.
+    """
+    changes, unreadable = [], []
+    exe = _double_quote(str(launcher_bin))
+    for user in find_steam_userdata_dirs() if userdata_dirs is None else userdata_dirs:
+        path = user / "config/shortcuts.vdf"
+        try:
+            original = path.read_bytes()
+            root = parse_binary_vdf(original)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            unreadable.append(path)
+            continue
+        entries = root.get("shortcuts")
+        found = [entry for entry in entries.values() if isinstance(entry, dict) and _matches_game(entry, old, exe)
+                 ] if isinstance(entries, dict) else []
+        for entry in found:
+            for key, value in entry.items():
+                if key.lower() in ("startdir", "launchoptions") and isinstance(value, str):
+                    entry[key] = _follow_move(value, old, new, _double_quote)
+        if found:
+            changes.append((path, original, dump_binary_vdf(root), len(found)))
+    if changes and check_running and is_steam_running():
+        raise RuntimeError(STEAM_RUNNING_MESSAGE)
+    for path, original, updated, _ in changes:
+        _check_destination(path, new)
+        backup = path.with_suffix(".vdf.bak")
+        if not backup.exists():
+            _atomic_write(backup, original)
+        _atomic_write(path, updated)
+    if unreadable:
+        raise ValueError(f"Cannot read {unreadable[0]}")
+    return sum(count for *_, count in changes)
 
 
 def add_to_steam(

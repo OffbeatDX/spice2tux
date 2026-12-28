@@ -62,7 +62,10 @@ def find_game(query: str | None) -> Path:
         path = Path(query).expanduser()
         if "/" in query or query in (".", ".."):
             if not path.is_dir():
-                raise RuntimeError(f"Can't find the folder {path}")
+                entry = config.find_registered_game(str(path.resolve()))
+                if not entry or not Path(entry.path).is_dir():
+                    raise RuntimeError(f"Can't find the folder {path}")
+                return Path(entry.path)  # The game moved, but this still has its old folder.
             return path.resolve()
         found = match_games(query, entries)
         if not found and path.is_dir():
@@ -631,9 +634,13 @@ def list_games(args: list[str]) -> int:
         print("You haven't added any games yet. Run: spice2tux setup")
         return 0
     width = max(len(e.name) for e in entries)
+    lost = False
     for e in entries:
-        missing = "" if Path(e.path).is_dir() else "  (folder not found)"
+        missing = "" if not config.is_missing(Path(e.path)) else "  (folder not found)"
+        lost |= bool(missing)
         print(f"{e.name:<{width}}  {e.model or '-':<4} {e.path}{missing}")
+    if lost:
+        print("\nIf you moved a game, run: spice2tux locate GAME FOLDER")
     return 0
 
 
@@ -670,17 +677,35 @@ def add(args: list[str]) -> int:
     return 0
 
 
+def _entry_at(query: str) -> config.GameEntry | None:
+    """The saved game with this folder, even if the folder is gone or there's a link in its place."""
+    if "/" not in query:
+        return None
+    path = Path(query).expanduser()
+    entries = {entry.path: entry for entry in config.load_registry()}
+    return entries.get(os.path.abspath(path)) or entries.get(str(path.resolve()))
+
+
 def remove(args: list[str]) -> int:
     _switches(args)
     if not args:
         raise ValueError("Usage: spice2tux remove GAME")
     query = _one_game(args)
-    # The folder may already be gone.
-    path = str(Path(query).expanduser().resolve())
-    entry = next((e for e in config.load_registry() if e.path == path), None) if "/" in query else None
-    entry = entry or _saved_game(query)
+    entry = _entry_at(query) or _saved_game(query)
     config.remove_game(Path(entry.path))
     print(f"Removed {entry.name} from your library. The game folder, settings and Wine prefix are still there.")
+    return 0
+
+
+def locate(args: list[str]) -> int:
+    _switches(args)
+    if len(args) != 2:
+        raise ValueError("Usage: spice2tux locate GAME FOLDER")
+    entry = _entry_at(args[0]) or _saved_game(args[0])
+    updated, steam = web_gui._locate(Path(entry.path), locate_game(args[1]))
+    print(f"{updated['name']} is now in {updated['path']}. Its settings and Wine prefix came with it.")
+    if steam:
+        print(steam)
     return 0
 
 
@@ -752,7 +777,9 @@ def _shortcut(folder: Path, *, menu: bool, steam: bool, desktop: bool = False) -
         copied = desktop and (Path.home() / "Desktop").is_dir()
         print("Added to your applications menu" + (" and desktop." if copied else "."))
     if steam:
-        shortcuts.add_to_steam(folder, entry.name, LAUNCHER_BIN)
+        # Keep the name and options of an entry from before the game moved.
+        if not sum([shortcuts.move_steam_shortcuts(Path(old), folder, LAUNCHER_BIN) for old in entry.moved_from]):
+            shortcuts.add_to_steam(folder, entry.name, LAUNCHER_BIN)
         print("Added to Steam. Open Steam to see it in your library.")
 
 
@@ -860,6 +887,9 @@ The game's log is printed while it runs. `spice2tux log` shows it again later.
   --all   Add every game in FOLDER, one level down. Games already in your library are skipped.
 """),
     "remove": Command(remove, "remove GAME", "Take a game out of your library, and keep its files"),
+    "locate": Command(locate, "locate GAME FOLDER", "Find a game again after moving its folder", """
+Keeps the game's settings, controls and Wine prefix, and updates its shortcuts.
+"""),
     "settings": Command(settings, "settings [GAME] [NAME=VALUE...]", "Show or change a game's settings",
                         _GAME_HELP + "\nSettings:\n" + "".join(
                             f"  {key:<18}{s.help}{' (' + ', '.join(s.choices) + ')' if s.choices else ''}\n"
