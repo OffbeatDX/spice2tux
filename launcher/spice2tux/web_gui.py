@@ -40,7 +40,7 @@ except ImportError:
 
 LAUNCHER_BIN = Path(__file__).resolve().parents[2] / "bin/spice2tux"
 MAX_BODY = 64 * 1024
-HINTS = ("configure", "import")  # The ones a player can close for good.
+HINTS = ("configure", "import", "lights")  # The ones a player can close for good.
 # Long enough for a page reload to reconnect.
 WINDOW_GRACE = 5.0
 BROWSERS = (

@@ -15,7 +15,9 @@ DEV = Path("/dev")
 UDEV_RULE = Path("/etc/udev/rules.d/70-spice2tux-lights.rules")
 REQUEST = "turn-on-lights"
 
-_JOYSTICK, _GAMEPAD, _LED, _ORDINAL = 0x00010004, 0x00010005, 0x08, 0x0A
+_JOYSTICK, _GAMEPAD, _LED, _BUTTON, _ORDINAL = 0x00010004, 0x00010005, 0x08, 0x09, 0x0A
+# Some controller firmware leaves out what the part with the lights is.
+_UNDEFINED = 0x00010000
 # Rumble and force feedback. Vendor pages (0xFF00 and up) are left out too: they're PlayStation-style data.
 _NOT_LIGHTS = (0x0E, 0x0F)
 # Light boards that spice2x knows by ID: Minimaid and PacDrive.
@@ -74,6 +76,8 @@ def parse_descriptor(data: bytes) -> tuple[set[int], bool]:
             # A keyboard's Num Lock and a headset's mute light don't count.
             if current in (_JOYSTICK, _GAMEPAD) or current >> 16 in (_LED, _ORDINAL):
                 lights |= any(u >> 16 not in _NOT_LIGHTS and u >> 16 < 0xFF00 for u in usages)
+            elif current == _UNDEFINED:  # This could be anything, so only take the usual kinds of lights.
+                lights |= any(u >> 16 in (_LED, _BUTTON, _ORDINAL) for u in usages)
         if prefix & 0x0C == 0:  # Main items end the current list of usages.
             usages = []
     return top, lights

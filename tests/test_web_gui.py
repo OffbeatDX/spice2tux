@@ -1838,6 +1838,54 @@ class ServerTests(IsolatedLibrary):
             assert.equal(shown(), "copy-setup");
         """)
 
+    @unittest.skipUnless(NODE, "Node.js is needed to check the lights message")
+    def test_lights_that_are_off_are_offered_next_to_play(self):
+        self.run_gui_script("""
+            const lights = {id: "controller_lights", label: "Controller lights", status: "recommended", action: "fix-lights",
+                            action_label: "Fix Lights", detail: "Your A has lights.",
+                            admin: {summary: "", steps: [], commands: ["one"], manual: "", undo: ""}};
+            const show = (...items) => {
+                reports.set(selected.path, {result: {status: "recommended", items}});
+                updateStatus();
+                return visible("setup-offer", "lights-offer", "audio-advice");
+            };
+            playable();
+            capabilities.can_fix_lights = true;
+            Object.assign(selected, {has_spice_exe: true, audio_advice: {kind: "try", preset: "steady", sessions: 2}});
+            $("settings").elements.audio_preset.options = [{value: "steady", text: "Steady (64 frames, 1.3 ms)"}];
+            assert.equal(show({...lights, status: "ok", action: undefined}), "audio-advice");
+            assert.equal(show(lights), "lights-offer");  // One message at a time.
+            assert.equal($("lights-text").textContent, "Your A has lights.");
+            show(lights, {...lights, detail: "Your B has lights."});
+            assert.equal($("lights-text").textContent, "Your A has lights. Your B has lights.");
+            assert.equal(show(lights, {id: "wine", label: "Wine", status: "blocking"}), "");
+            running.add(selected.path);
+            assert.equal(show(lights), "");
+            running.clear();
+            show(lights);
+
+            const sent = [];
+            refreshHealth = () => {};
+            toast = () => {};
+            api = async (...args) => { sent.push(args); return {ok: true, message: "Ready"}; };
+            const turningOn = $("lights-fix").onclick();
+            assert.ok($("admin").open);  // Nothing runs as root before it's shown.
+            assert.ok($("play").disabled);
+            assert.deepEqual(sent, []);
+            $("admin-continue").onclick();
+            await turningOn;
+            assert.equal(sent[0][0], "actions/fix-lights");
+            assert.deepEqual(sent[0][1].approved, ["one"]);
+
+            show(lights);
+            sent.length = 0;
+            api = async (...args) => { sent.push(args); return {hidden_hints: ["lights"]}; };
+            await $("lights-dismiss").onclick();
+            assert.deepEqual(sent, [["games/hide-hint", {path: selected.path, hint: "lights"}]]);
+            assert.equal(show(lights), "audio-advice");
+            assert.equal($("details-count").textContent, "1 recommended");  // It's still in the checklist.
+        """)
+
     @unittest.skipUnless(NODE, "Node.js is needed to check restoring a setup")
     def test_restoring_a_setup_can_be_undone_from_the_message(self):
         self.run_gui_script("""

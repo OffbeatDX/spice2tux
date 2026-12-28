@@ -17,6 +17,12 @@ KEYBOARD = bytes.fromhex("05010906a101050719e029e7150025017501950881020508190129
 HEADSET = bytes.fromhex("050b0905a1018501050809091500250175019501910295079103c0")
 RUMBLE_PAD = bytes.fromhex("05010905a10105091901290a750195 0a8102050f0997150025647508950191020600ff0921950891 02c0".replace(" ", ""))
 LED_BOARD = bytes.fromhex("0508094ba10175019508050819012908 9102c0".replace(" ", ""))
+# From a real SDVX controller: the lights are in a collection with usage 0, next to a keypad and a mouse.
+UNDEFINED_LIGHTS = bytes.fromhex("05010900a1018502950a7508150026ff00050a890499101901290d9102950175088103c0")
+KEYPAD_MOUSE = bytes.fromhex(
+    "05010907a101850375019508050719e029e7150025018102750195f8150025010507190029f78102c005010902a10185040901a100050919"
+    "012905150025019505750181029501750381010501093009311581257f95027508810609381581257f950175088106050c0a38021581257f"
+    "950175088106c0c0")
 WINEBUS = r"[System\\ControlSet001\\Services\\winebus] 1798130496"
 
 
@@ -71,6 +77,32 @@ class LightsTests(unittest.TestCase):
         self.assertEqual((yuancon.id, yuancon.name, yuancon.needs_hidraw), ("1CCF:1018", "YuanCon", True))
         self.assertEqual((board.name, board.needs_hidraw), ("Maker Light Board", False))
         self.assertEqual((pacdrive.id, pacdrive.name, pacdrive.needs_hidraw), ("D209:1501", "controller", False))
+
+    def test_finds_lights_in_a_part_without_a_type(self):
+        self.plug_in(KEYPAD_MOUSE, vid=1, pid=1)
+        # A vendor's own data in such a part isn't lights.
+        self.plug_in(UNDEFINED_LIGHTS.replace(b"\x05\x0a", b"\x06\x00\xff"), vid=2, pid=2)
+        self.assertEqual(lights.find(), [])
+        self.plug_in(UNDEFINED_LIGHTS + KEYPAD_MOUSE, pid=0x101C, name="Maker Controller", blocked=True)
+        controller, = lights.find()
+        self.assertEqual((controller.id, controller.needs_hidraw, controller.accessible), ("1CCF:101C", False, False))
+        self.assertTrue(lights.access_commands([controller]))
+        # Wine reads game controllers through SDL, wherever the lights are.
+        self.plug_in(BUTTONS + UNDEFINED_LIGHTS, vid=3, pid=3)
+        self.assertTrue(lights.find()[1].needs_hidraw)
+
+    def test_old_prefix_with_controls_still_gets_the_fix(self):
+        (self.prefix / "system.reg").write_text(WINEBUS + "\n#time=1\n")
+        self.plug_in(LIGHTS, BUTTONS, blocked=True)
+        for bound in (False, True):
+            with self.subTest(bound=bound):
+                if bound:
+                    self.bind()
+                checks = diagnostics.SetupChecklist("arch")
+                checks.controller_lights(lights.find(), set(), self.prefix, self.settings)
+                item, = checks.items
+                self.assertEqual((item["status"], item["action"]), ("recommended", "fix-lights"))
+                self.assertEqual("set up its controls again" in item["detail"], bound)
 
     def test_reads_wine_setting(self):
         self.assertEqual(lights.enabled_ids(self.prefix), [])

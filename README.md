@@ -78,7 +78,7 @@ These settings are in the launcher, some of them under **Advanced**.
 | The sound crackles | Set **Audio buffer** to Balanced or Safe. |
 | Notes or sound effects are missing | Try **Use Wine’s sound effects** or **Use Wine’s music decoder**. |
 | An Xbox or PlayStation controller doesn't work | Set **Controller type** to Gamepad. |
-| Your arcade controller's lights don't work | Click **Ready to play**, then **Fix Lights**. |
+| Your arcade controller's lights don't work | Click **Fix Lights** on the game's page. If you closed that message, it's also under **Ready to play**. |
 | Your card reader isn't found | Turn it on in spicecfg, then click **Ready to play** to see what it needs. |
 | The game doesn't start, or looks wrong | Try another **Wine version**. |
 | The game stutters on an AMD card | Set **AMD GPU clock speed** to Standard or Peak. |
