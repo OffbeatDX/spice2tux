@@ -23,6 +23,8 @@ KEYPAD_MOUSE = bytes.fromhex(
     "05010907a101850375019508050719e029e7150025018102750195f8150025010507190029f78102c005010902a10185040901a100050919"
     "012905150025019505750181029501750381010501093009311581257f95027508810609381581257f950175088106050c0a38021581257f"
     "950175088106c0c0")
+# The same controller in its joystick modes.
+JOYSTICK = bytes.fromhex("05010904a1018501050919012909150025019509750181029501750781030501150026ff0009300931950275088102c0")
 WINEBUS = r"[System\\ControlSet001\\Services\\winebus] 1798130496"
 
 
@@ -88,7 +90,7 @@ class LightsTests(unittest.TestCase):
         self.assertEqual((controller.id, controller.needs_hidraw, controller.accessible), ("1CCF:101C", False, False))
         self.assertTrue(lights.access_commands([controller]))
         # Wine reads game controllers through SDL, wherever the lights are.
-        self.plug_in(BUTTONS + UNDEFINED_LIGHTS, vid=3, pid=3)
+        self.plug_in(JOYSTICK + UNDEFINED_LIGHTS, vid=3, pid=3)
         self.assertTrue(lights.find()[1].needs_hidraw)
 
     def test_old_prefix_with_controls_still_gets_the_fix(self):
