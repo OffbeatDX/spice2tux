@@ -48,7 +48,7 @@ cd spice2tux-*/
 ./install.sh
 ```
 
-To update, do the same with the new version.
+To update, do the same with the new version. When one is out, an icon shows up next to the version number in Spice2Tux.
 
 ## Add a game
 

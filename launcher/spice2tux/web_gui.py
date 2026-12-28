@@ -19,7 +19,7 @@ import webbrowser
 import xml.etree.ElementTree as ET
 
 from . import __main__ as cli
-from . import amdgpu, audio, audio_health, config, display, game, hooks, lights, logs, pcsc, privacy, setups
+from . import amdgpu, audio, audio_health, config, display, game, hooks, lights, logs, pcsc, privacy, setups, updates
 from .versions import is_automatic_name, version_name
 
 try:
@@ -552,23 +552,44 @@ def restore_setup(folder: Path, backup: str, *, cards: bool = False) -> tuple[di
     return _register(folder, refresh=True), note, undo
 
 
+def _xdg_open(target: str) -> bool:
+    """Open a folder or page in the desktop's own app for it."""
+    if not (opener := shutil.which("xdg-open")):
+        return False
+    try:
+        proc = sp.Popen([opener, target], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
+                        start_new_session=True)
+    except OSError:
+        return False
+    try:
+        return not proc.wait(timeout=3)
+    except sp.TimeoutExpired:  # Some apps keep it running until their window closes.
+        threading.Thread(target=proc.wait, daemon=True).start()
+        return True
+
+
 def _open_folder(folder: Path, contents: str = "The logs are") -> dict:
     """Show a folder in the desktop's file manager, or say where it is if that doesn't work."""
     if not folder.is_dir():
         return {"ok": False, "message": "No logs yet. Launch this game first."}
-    failed = {"ok": False, "message": f"Couldn’t open a file manager. {contents} in {folder}"}
-    if not (opener := shutil.which("xdg-open")):
-        return failed
-    try:
-        proc = sp.Popen([opener, str(folder)], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL,
-                        start_new_session=True)
-    except OSError:
-        return failed
-    try:
-        return failed if proc.wait(timeout=3) else {"ok": True, "message": ""}
-    except sp.TimeoutExpired:  # Some file managers keep it running until their window closes.
-        threading.Thread(target=proc.wait, daemon=True).start()
+    if _xdg_open(str(folder)):
         return {"ok": True, "message": ""}
+    return {"ok": False, "message": f"Couldn’t open a file manager. {contents} in {folder}"}
+
+
+def _newer_release() -> dict:
+    """The newest release and how to get it, or nothing if this is it."""
+    version = updates.newer_release(cli.app_version())
+    return {"version": version, "how": updates.how_to_update()} if version else {}
+
+
+def _open_release_notes() -> dict:
+    if not (version := updates.newer_release(cli.app_version())):
+        raise ValueError("You already have the newest version.")
+    url = updates.release_url(version)
+    if _xdg_open(url):
+        return {"ok": True, "message": ""}
+    return {"ok": False, "message": f"Couldn’t open your browser. The release notes are at {url}"}
 
 
 def _action(action: str, data: dict) -> dict:
@@ -880,6 +901,8 @@ class LauncherState:
         if route == "/api/games/pick-script":
             start = data.get("start")
             return _pick_file(start if isinstance(start, str) else "")
+        if route == "/api/release/notes":
+            return _open_release_notes()
         if route == "/api/sidebar":
             width = data.get("width")
             if type(width) is not int or not 0 <= width < 10000:
@@ -1057,6 +1080,8 @@ class LauncherHandler(BaseHTTPRequestHandler):
             return {"fingerprint": _fingerprint(_path(path)), "folder_missing": config.is_missing(_path(path))}
         if self.route == "/api/wine/versions":
             return _wine_versions(_path(path))
+        if self.route == "/api/release":
+            return _newer_release()
         if self.route == "/api/spice2x/versions":
             return _spice2x_versions()
         raise RequestError(404, "Unknown endpoint.")

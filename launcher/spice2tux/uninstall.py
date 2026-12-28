@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess as sp
 import sys
 from typing import Callable, NamedTuple
 
@@ -47,11 +46,8 @@ def program_root() -> tuple[Path | None, str]:
 
 
 def _package_command(root: Path) -> str:
-    if pacman := shutil.which("pacman"):
-        with suppress(OSError, sp.SubprocessError):
-            owner = sp.run([pacman, "-Qqo", str(root / "bin/spice2tux")], capture_output=True, text=True, timeout=10)
-            if owner.returncode == 0 and owner.stdout.strip():
-                return f"To remove the program too, run: sudo pacman -R {owner.stdout.split()[0]}"
+    if package := config.package_owner(root):
+        return f"To remove the program too, run: sudo pacman -R {package}"
     return "To remove the program too, use your package manager."
 
 
@@ -169,7 +165,7 @@ def plan(purge: bool, root: Path | None, bin_dir: Path | None) -> tuple[list[Ste
             lambda links=links: _restore_dlls(links))
 
     if purge:
-        saved = _present([data / "games.json", config.window_file(), *state_dirs(), data / "runtime"])
+        saved = _present([data / "games.json", config.window_file(), config.release_check_file(), *state_dirs(), data / "runtime"])
         _check_purge(saved)
 
         def delete_saved() -> None:
