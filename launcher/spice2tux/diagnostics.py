@@ -131,6 +131,13 @@ _GENERIC = {
 }
 
 
+# These distros leave WMA Pro out of their own FFmpeg, so their GStreamer packages aren't enough.
+WMA_PRO_SOURCES = {
+    "fedora": "Fedora also needs libavcodec-freeworld from RPM Fusion for this.",
+    "opensuse": "openSUSE also needs the codecs from Packman for this.",
+}
+
+
 def install_hint(family: str, topic: str) -> str:
     packages = _INSTALL.get(family)
     if not packages or (topic not in packages and topic not in _SAME_NAME):

@@ -487,10 +487,21 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                 self.wma.assert_called_once_with(pro=True)
         self.assertEqual(check("KFC", exe="spice.exe")[2]["status"], "recommended")
         self.assertIn("(GStreamer check failed.)", check("KFC", wma=(False, ["GStreamer check failed"]))[2]["detail"])
+        # Their packages can't decode WMA Pro, so the command isn't enough and Play can't wait for it.
+        for family, source in (("fedora", "RPM Fusion"), ("opensuse", "Packman")):
+            self.distro = diagnostics.DistroInfo(family, family)
+            _, ok, item = check("KFC")
+            self.assertTrue(ok)
+            self.assertEqual(item["status"], "recommended")
+            self.assertIn(source, item["detail"])
+            self.assertNotIn(source, check("LDJ", opts={"wine-keysounds": True})[2]["detail"])
+        self.distro = diagnostics.DistroInfo("debian", "Debian")
         # Spice2Tux decodes these itself, unless that's turned off or missing.
         self.assertIsNone(check("LDJ")[2])
         self.assertEqual(check("LDJ", opts={"wine-keysounds": True})[2]["status"], "recommended")
         self.wma.assert_called_once_with(pro=False)
+        self.assertEqual(check("LDJ", {"audiohookdisable": ""})[2]["status"], "recommended")
+        self.assertIsNone(check("LDJ", opts={"wine-keysounds": True}, exe="spice.exe")[2])
         plugin.unlink()
         self.assertEqual(check("LDJ")[2]["status"], "recommended")
         self.assertIsNone(check("KFC", {"cfg": ""})[2])

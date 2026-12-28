@@ -1337,6 +1337,7 @@ class ServerTests(IsolatedLibrary):
             mock.patch.object(diagnostics, "check_vulkan_driver", return_value="ok"),
             mock.patch.object(cli.audio, "pipewire_available", return_value=True),
             mock.patch.object(diagnostics, "check_gstreamer_h264", return_value=(True, [])) as video,
+            mock.patch.object(diagnostics, "check_gstreamer_wma", return_value=(True, [])),
             mock.patch.object(pcsc, "inspect", return_value=reader),
             mock.patch("shutil.which", side_effect=lambda exe: exe if exe in ("wine", "bsdtar") else None),
         ):

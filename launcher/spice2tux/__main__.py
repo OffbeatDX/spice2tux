@@ -733,14 +733,26 @@ def requires_gstreamer(info: game.GameInfo, arch: str) -> bool:
     return arch == "x64" and info.model in VIDEO_MODELS and "cfg" not in info.options
 
 
+def uses_wma_hook(info: game.GameInfo, arch: str, runtime: Path, opts: dict) -> bool:
+    """Whether SpiceWMA.dll decodes the game's notes, without Wine or GStreamer."""
+    return (
+        "cfg" not in info.options
+        and info.model == "LDJ"
+        and arch == "x64"
+        and not opts.get("wine-keysounds")
+        and "audiohookdisable" not in info.options
+        and config.runtime_file(runtime, "plugins", "SpiceWMA.dll") is not None
+    )
+
+
 def wma_sound(info: game.GameInfo, arch: str, runtime: Path, opts: dict) -> str:
     """Whether the game's songs or notes are WMA files that Wine has to decode, as a checklist status."""
     if "cfg" in info.options:
         return ""
     if info.model in ("KFC", "REC"):
         return "blocking" if arch == "x64" else "recommended"
-    # SpiceWMA.dll decodes these without GStreamer.
-    if info.model == "LDJ" and (opts.get("wine-keysounds") or not config.runtime_file(runtime, "plugins", "SpiceWMA.dll")):
+    # The 32-bit versions have no WMA files.
+    if info.model == "LDJ" and arch == "x64" and not uses_wma_hook(info, arch, runtime, opts):
         return "recommended"
     return ""
 
@@ -984,6 +996,9 @@ def inspect_setup(
         if not wma_ok:
             detail = _missing_gstreamer_detail(
                 "Install GStreamer’s plugins for WMA sound; without them, songs and other sounds can be silent.", missing_wma)
+            if source := diagnostics.WMA_PRO_SOURCES.get(distro.family) if info.model != "LDJ" else None:
+                detail += " " + source
+                needs_wma = "recommended"  # The command alone can't fix it, so don't keep anyone from playing.
             (errors if needs_wma == "blocking" else notes).append(detail + hint("gstreamer"))
             checks.add("wma", "Game sound", needs_wma, detail, package="gstreamer")
         else:
@@ -1692,14 +1707,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             else:
                 inject_camera = False
 
-        inject_wma = (
-            "cfg" not in info.options
-            and info.model == "LDJ"
-            and arch == "x64"
-            and not opts.get("wine-keysounds")
-            and "audiohookdisable" not in info.options
-            and config.runtime_file(runtime, "plugins", "SpiceWMA.dll") is not None
-        )
+        inject_wma = uses_wma_hook(info, arch, runtime, opts)
 
         # At desktop size TDJ can sync the main display and present the touchscreen independently.
         fullscreen_resolution = tdj_fullscreen_resolution(info, monitors) if synced_refresh else None
