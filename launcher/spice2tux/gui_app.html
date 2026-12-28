@@ -61,7 +61,7 @@ aside { position: fixed; z-index: 1; inset: 0 auto 0 0; width: var(--sidebar-siz
 .brand small { display: block; margin-top: 4px }
 .brand > div { min-width: 0; overflow-wrap: anywhere }
 #release { margin-left: auto; color: var(--accent) }
-#release-info { display: none; position: absolute; top: calc(100% - 14px); left: 8px; white-space: nowrap; padding: 12px 14px;
+#release-info { display: none; pointer-events: none; z-index: 2; position: absolute; top: calc(100% - 14px); left: 8px; white-space: nowrap; padding: 12px 14px;
                 border: 1px solid #46353a; border-radius: 10px; background: var(--card); box-shadow: 0 12px 40px #000a;
                 font-size: 13px; line-height: 1.45; color: var(--muted) }
 #release-info strong { font-size: 14px; letter-spacing: 0; margin-bottom: 2px; color: #f7f2f3 }
@@ -846,7 +846,8 @@ async function perform(button, task) {
     else {
       const title = {
         play: "Couldn’t start the game", cfg: "Couldn’t open spicecfg",
-        check: "Couldn’t check your setup", refresh: "Couldn’t load the log"
+        check: "Couldn’t check your setup", refresh: "Couldn’t load the log",
+        release: "Couldn’t open the release notes"
       }[button.id];
       const action = button.textContent.trim() || button.title;
       notice(title || (/^Install/.test(action) ? "Installation failed" : action), error.message);

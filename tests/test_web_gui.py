@@ -1873,6 +1873,10 @@ class ServerTests(IsolatedLibrary):
             api = async () => ({ok: false, message: "They’re at example.test"});
             await $("release").onclick();
             assert.equal($("message").textContent, "They’re at example.test");
+            $("notice-title").textContent = "";
+            api = async () => { throw new Error("Gone"); };
+            await $("release").onclick();
+            assert.equal($("notice-title").textContent, "Couldn’t open the release notes");
         """)
 
     @unittest.skipUnless(NODE, "Node.js is needed to check the lights message")
