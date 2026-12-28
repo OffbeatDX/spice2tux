@@ -733,9 +733,25 @@ def requires_gstreamer(info: game.GameInfo, arch: str) -> bool:
     return arch == "x64" and info.model in VIDEO_MODELS and "cfg" not in info.options
 
 
+def wma_sound(info: game.GameInfo, arch: str, runtime: Path, opts: dict) -> str:
+    """Whether the game's songs or notes are WMA files that Wine has to decode, as a checklist status."""
+    if "cfg" in info.options:
+        return ""
+    if info.model in ("KFC", "REC"):
+        return "blocking" if arch == "x64" else "recommended"
+    # SpiceWMA.dll decodes these without GStreamer.
+    if info.model == "LDJ" and (opts.get("wine-keysounds") or not config.runtime_file(runtime, "plugins", "SpiceWMA.dll")):
+        return "recommended"
+    return ""
+
+
 def _missing_video_detail(missing: list[str], *, required: bool) -> str:
-    lead = ("Install GStreamer for in-game video playback; without it, videos can fail or crash the game."
-            if required else "Install GStreamer for in-game H.264 video playback.")
+    return _missing_gstreamer_detail(
+        "Install GStreamer for in-game video playback; without it, videos can fail or crash the game."
+        if required else "Install GStreamer for in-game H.264 video playback.", missing)
+
+
+def _missing_gstreamer_detail(lead: str, missing: list[str]) -> str:
     if len(missing) == 1 and ("failed" in missing[0] or "timed out" in missing[0]):
         return f"{lead} ({missing[0]}.)"
     return f"{lead} Missing {', '.join(missing)}."
@@ -961,6 +977,17 @@ def inspect_setup(
                    detail, package="gstreamer")
     else:
         checks.add("gstreamer", "In-game video", "ok", "H.264 playback via GStreamer")
+
+    if needs_wma := wma_sound(info, arch, runtime, opts):
+        wma_ok, missing_wma = diagnostics.check_gstreamer_wma(pro=info.model != "LDJ")  # LDJ has WMA 2.
+        lines.append("Sound (WMA)       " + ("available" if wma_ok else "missing " + ", ".join(missing_wma)))
+        if not wma_ok:
+            detail = _missing_gstreamer_detail(
+                "Install GStreamer’s plugins for WMA sound; without them, songs and other sounds can be silent.", missing_wma)
+            (errors if needs_wma == "blocking" else notes).append(detail + hint("gstreamer"))
+            checks.add("wma", "Game sound", needs_wma, detail, package="gstreamer")
+        else:
+            checks.add("wma", "Game sound", "ok", "WMA playback via GStreamer")
 
     if monitors:
         desc = ", ".join(

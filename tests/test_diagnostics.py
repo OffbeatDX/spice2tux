@@ -72,7 +72,9 @@ class DistroTests(unittest.TestCase):
                 self.assertTrue(gst.startswith(cmd + " "))
                 for plugin in ("base", "good", "bad", decoder):
                     self.assertIn(plugin, gst)
-                self.assertEqual("ugly" in gst, family in ("arch", "debian", "void"))
+                # WMA sound needs both of these.
+                self.assertIn("ugly", gst)
+                self.assertIn("libav", gst)
         for topic in ("wine", "vulkan", "gstreamer", "cabextract", "pcsc", "acsccid", "locale"):
             self.assertIn(topic, diagnostics.install_hint("unknown", topic).lower())
         # Its package is always there, so installing it again needs a different command.
@@ -126,7 +128,7 @@ class ProbeTests(unittest.TestCase):
         with mock.patch("subprocess.run", return_value=sp.CompletedProcess([], 3, "")):
             self.assertEqual(diagnostics.check_gstreamer_h264(), (False, ["GStreamer check failed"]))
 
-    def probe(self, elements):
+    def probe(self, elements, check=diagnostics.check_gstreamer_h264):
         def inspect(cmd, **kwargs):
             self.assertEqual(cmd[:3], [diagnostics.sys.executable, "-I", "-c"])
             self.assertGreater(kwargs["timeout"], 0)
@@ -134,7 +136,7 @@ class ProbeTests(unittest.TestCase):
             return sp.CompletedProcess(cmd, 0, "\n".join(present) + ("\n" if present else ""))
 
         with mock.patch("subprocess.run", side_effect=inspect):
-            return diagnostics.check_gstreamer_h264()
+            return check()
 
     def test_each_decoder_is_sufficient(self):
         for decoder in ("avdec_h264", "openh264dec", "vah264dec", "vaapih264dec", "nvh264dec"):
@@ -146,6 +148,17 @@ class ProbeTests(unittest.TestCase):
         ok, missing = self.probe({"qtdemux", "h264parse", "uridecodebin"})
         self.assertFalse(ok)
         self.assertIn("H.264 decoder", missing[0])
+
+    def test_wma_needs_a_demuxer_and_a_decoder(self):
+        for pro, decoder, other, name in ((True, "avdec_wmapro", "avdec_wmav2", "WMA Pro"),
+                                          (False, "avdec_wmav2", "avdec_wmapro", "WMA")):
+            def probe(*elements):
+                return self.probe(set(elements), lambda: diagnostics.check_gstreamer_wma(pro=pro))
+
+            with self.subTest(name):
+                self.assertEqual(probe("asfdemux", decoder), (True, []))
+                self.assertEqual(probe(decoder), (False, ["asfdemux"]))
+                self.assertEqual(probe("asfdemux", other), (False, [f"{name} decoder (e.g. {decoder})"]))
 
     def test_hung_gstreamer_probe_is_nonfatal(self):
         with mock.patch("subprocess.run", side_effect=sp.TimeoutExpired("python", 10)):
@@ -389,10 +402,11 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.addCleanup(find_dxvk.stop)
 
     def check_setup(self, found, tools=(), video=None, vulkan=True, *, gui=False, opts=None,
-                    driver="ok", monitors=None, pipewire=True, exe="spice64.exe", locale=True):
+                    driver="ok", monitors=None, pipewire=True, exe="spice64.exe", locale=True, wma=None):
         with (
             mock.patch.object(diagnostics, "detect_distro", return_value=self.distro),
             mock.patch.object(diagnostics, "check_gstreamer_h264", return_value=video or (True, [])),
+            mock.patch.object(diagnostics, "check_gstreamer_wma", return_value=wma or (True, [])) as self.wma,
             mock.patch.object(directx, "available", return_value=found),
             mock.patch.object(pcsc, "inspect", return_value=self.reader),
             mock.patch.object(cli, "_has_lib", return_value=vulkan),
@@ -446,6 +460,41 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                 self.info = self.info._replace(model=model, profile=None, options=options)
                 _, _, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True, video=missing, exe=exe)
                 self.assertEqual(next(i for i in checks.items if i["id"] == "gstreamer")["status"], "recommended")
+
+    def test_games_with_wma_sound_need_its_plugins(self):
+        missing = (False, ["asfdemux"])
+        plugin = self.root / "runtime/plugins/SpiceWMA.dll"
+        plugin.parent.mkdir(parents=True)
+        plugin.touch()
+        (self.folder / "spice.exe").touch()
+
+        def check(model, options=None, opts=None, exe="spice64.exe", wma=missing):
+            self.info = self.info._replace(model=model, profile=None, options=options or {})
+            report, ok, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True, wma=wma, opts=opts, exe=exe)
+            return report, ok, next((item for item in checks.items if item["id"] == "wma"), None)
+
+        for model in ("KFC", "REC"):
+            with self.subTest(model=model):
+                report, ok, item = check(model)
+                self.assertFalse(ok)
+                self.assertEqual(item["status"], "blocking")
+                self.assertTrue(item["shared"])
+                self.assertIn("silent", item["detail"])
+                self.assertIn("Missing asfdemux.", item["detail"])
+                self.assertEqual(item["command"], diagnostics.install_hint("debian", "gstreamer"))
+                self.assertIn("Sound (WMA)       missing asfdemux", report)
+                self.assertEqual(check(model, wma=(True, []))[2]["status"], "ok")
+                self.wma.assert_called_once_with(pro=True)
+        self.assertEqual(check("KFC", exe="spice.exe")[2]["status"], "recommended")
+        self.assertIn("(GStreamer check failed.)", check("KFC", wma=(False, ["GStreamer check failed"]))[2]["detail"])
+        # Spice2Tux decodes these itself, unless that's turned off or missing.
+        self.assertIsNone(check("LDJ")[2])
+        self.assertEqual(check("LDJ", opts={"wine-keysounds": True})[2]["status"], "recommended")
+        self.wma.assert_called_once_with(pro=False)
+        plugin.unlink()
+        self.assertEqual(check("LDJ")[2]["status"], "recommended")
+        self.assertIsNone(check("KFC", {"cfg": ""})[2])
+        self.assertIsNone(check("M39")[2])
 
     def test_launch_scripts_are_only_listed_when_set(self):
         report, _, checks = self.check_setup({}, gui=True)
