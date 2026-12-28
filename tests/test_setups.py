@@ -60,7 +60,7 @@ class CopySetupTests(unittest.TestCase):
 
     def back_up(self, folder, reason="spicecfg"):
         made = setups.back_up(folder, config.game_state_dir(folder), reason)
-        setups.prune(config.game_state_dir(folder))
+        setups.prune(config.game_state_dir(folder), made)
         return made
 
     def test_settings_and_controls_are_copied(self):
@@ -448,6 +448,33 @@ class CopySetupTests(unittest.TestCase):
             self.back_up(self.new)
         web_gui.restore_setup(self.new, undo)
         self.assertIn("good", (self.roaming(self.new) / "spicetools.xml").read_text())
+
+    def test_another_prefix_or_a_failure_costs_no_backup(self):
+        self.save(self.new, fps=True)
+        controls = self.controls(self.new, "good")
+        self.back_up(self.new)
+        self.save(self.new, fps=True, wine_prefix=str(self.root / "own"))
+        self.back_up(self.new)
+        self.save(self.new)
+        self.controls(self.new, "bad")
+        web_gui.restore_setup(self.new, self.backups(self.new)[0].id)
+        self.assertIn("good", controls.read_text())
+        visit = self.back_up(self.new)
+        with mock.patch.object(config, "save_game_config", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                web_gui.restore_setup(self.new, self.backups(self.new)[-1].id)
+        self.assertIn(visit, [backup.id for backup in self.backups(self.new)])
+
+    def test_a_clock_set_back_costs_no_backup(self):
+        for number in range(5):
+            self.controls(self.new, f"copy {number}")
+            self.back_up(self.new, "copy")
+        self.controls(self.new, "now")
+        now = time.time_ns()
+        with mock.patch.object(setups.time, "time_ns", return_value=now - 10**13):
+            chosen = self.backups(self.new)[-1].id
+            undo = web_gui.restore_setup(self.new, chosen)[2]
+        self.assertLessEqual({chosen, undo}, {backup.id for backup in self.backups(self.new)})
 
     def test_files_that_were_absent_make_a_setup_different(self):
         self.controls(self.new)

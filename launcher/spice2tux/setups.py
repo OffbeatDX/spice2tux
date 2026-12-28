@@ -193,7 +193,10 @@ def backups(state_dir: Path) -> list[Backup]:
 def _used(state_dir: Path, backup_id: str) -> None:
     """Mark a backup as the last one used, so it's also the last to go."""
     with contextlib.suppress(OSError):
-        os.utime(state_dir / BACKUPS / f"{backup_id}.zip", ns=(time.time_ns(),) * 2)
+        folder = state_dir / BACKUPS
+        # The clock can be set back, such as by another system on this PC.
+        last = max((path.stat().st_mtime_ns for path in folder.glob("*.zip") if path.stem != backup_id), default=0)
+        os.utime(folder / f"{backup_id}.zip", ns=(max(time.time_ns(), last + 1_000_000),) * 2)
 
 
 def back_up(folder: Path, state_dir: Path, reason: str, *, source: str = "", also: Iterable[Path] = ()) -> str:
@@ -208,13 +211,16 @@ def back_up(folder: Path, state_dir: Path, reason: str, *, source: str = "", als
     files = {path.relative_to(root).as_posix(): read(path)
              for path in dict.fromkeys((*_setup_files(folder, state_dir, saved), *also))} | {"config.json": settings}
     kept = backups(state_dir)
-    same = next((backup for backup in kept if backup.folder == str(folder) and files.keys() <= backup.files.keys()
+    same = next((backup for backup in sorted(kept, key=lambda backup: backup.reason == "spicecfg")
+                 if backup.folder == str(folder) and files.keys() <= backup.files.keys()
                  and all(data == (files[name] if name in files else read(root / name))
                          for name, data in backup.files.items())), None)
     # Opening spicecfg must never turn the way back from a copy or restore into one of its own backups.
     if same and same.reason != "spicecfg":
         _used(state_dir, same.id)
         return same.id
+    if same:  # It replaces that one, so it also has to keep files from a prefix that isn't in use now.
+        files = same.files | files
     newest = int(kept[0].id) if kept else 0
     new_id = f"{max(int(time.time() * 1000), newest + 1):013}"
     about = {"reason": reason, "source": source, "folder": str(folder),
@@ -227,22 +233,24 @@ def back_up(folder: Path, state_dir: Path, reason: str, *, source: str = "", als
                 archive.writestr(f"files/{name}", content)
     _write(state_dir / BACKUPS / f"{new_id}.zip", data.getvalue())
     _used(state_dir, new_id)
-    if same:
-        with contextlib.suppress(OSError):
-            (state_dir / BACKUPS / f"{same.id}.zip").unlink()
     return new_id
 
 
-def prune(state_dir: Path) -> None:
-    """Remove the backups that weren't used for the longest time, once whatever a new one was made for has worked."""
+def prune(state_dir: Path, *keep: str) -> None:
+    """Remove repeated backups and the ones used longest ago, once whatever a new one was made for has worked."""
     def path(backup: Backup) -> Path:
         return state_dir / BACKUPS / f"{backup.id}.zip"
 
     with contextlib.suppress(OSError):
         found = sorted(backups(state_dir), key=lambda backup: path(backup).stat().st_mtime_ns, reverse=True)
         for often in (True, False):
-            for old in [backup for backup in found if (backup.reason == "spicecfg") == often][_KEEP:]:
-                path(old).unlink()
+            # A newer backup with the same files replaces one from opening spicecfg.
+            group = [backup for backup in found if (backup.reason == "spicecfg") == often]
+            repeated = [old for old in group if often and any(
+                other.id > old.id and (other.folder, other.files) == (old.folder, old.files) for other in found)]
+            for old in (*repeated, *[backup for backup in group if backup not in repeated][_KEEP:]):
+                if old.id not in keep:
+                    path(old).unlink()
 
 
 def compare(entry: config.GameEntry, backup: Backup, *, cards: bool = False) -> Change:
@@ -305,7 +313,7 @@ def restore(entry: config.GameEntry, backup_id: str, *, cards: bool = False) -> 
         undo = back_up(folder, state_dir, "restore", also=change.files)
         _apply(state_dir, change.saved, change.files)
         _used(state_dir, backup_id)
-        prune(state_dir)
+        prune(state_dir, undo)
         with contextlib.suppress(OSError):
             audio_health.settings_changed(state_dir, entry.profile, change.saved)
         return change, undo
@@ -410,9 +418,9 @@ def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path
                 add(found, new_roaming / "spice2x" / name)
     result.missing = _missing(values, target_prefix, old, new)
 
-    back_up(new, target_state, "copy", source=source.name, also=files)
+    undo = back_up(new, target_state, "copy", source=source.name, also=files)
     _apply(target_state, saved, files)
-    prune(target_state)
+    prune(target_state, undo)
     # The copy itself worked, so don't fail over the rest.
     with contextlib.suppress(OSError):
         audio_health.settings_changed(target_state, target.profile, saved)
