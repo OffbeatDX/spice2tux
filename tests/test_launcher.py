@@ -1196,6 +1196,20 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertEqual(self.launch(), 0)
         self.assertEqual(self.steps(), ["game"])
 
+    def test_opening_spicecfg_backs_up_the_setup_first(self):
+        state = config.game_state_dir(self.game)
+        config.save_game_config(state, config.GameConfig(fps=True))
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual(cli.setups.backups(state), [])
+        self.info.options["cfg"] = ""
+        self.script("wine", "echo '{}' > " + str(state / "config.json") + "\n")  # Changed while it was open.
+        self.assertEqual(self.launch(), 0)
+        backup, = cli.setups.backups(state)
+        self.assertIn(b'"fps": true', backup.files["config.json"])
+        with mock.patch.object(cli.setups, "back_up", side_effect=OSError("disk full")):
+            self.assertEqual(self.launch(), 0)  # It still opens.
+        self.assertIn("disk full", (state / "logs/configure.log").read_text())
+
     def test_options_save_override_and_clear(self):
         self.addCleanup(os.chdir, Path.cwd())
         os.chdir(self.root)

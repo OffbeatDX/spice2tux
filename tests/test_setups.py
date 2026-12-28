@@ -1,5 +1,6 @@
 """Copying a setup between installations. Every game date, server and card here is invented."""
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -54,6 +55,12 @@ class CopySetupTests(unittest.TestCase):
     def data(self, folder):
         return web_gui._game_data(config.find_registered_game(str(folder)))
 
+    def backups(self, folder):
+        return setups.backups(config.game_state_dir(folder))
+
+    def back_up(self, folder, reason="spicecfg"):
+        return setups.back_up(folder, config.game_state_dir(folder), reason)
+
     def test_settings_and_controls_are_copied(self):
         (self.old / "hook.dll").write_bytes(b"")
         (self.old / "Shared.dll").write_bytes(b"")
@@ -90,9 +97,10 @@ class CopySetupTests(unittest.TestCase):
         web_gui.copy_setup(self.old, self.new, cards=True)
         self.assertTrue((copied / "spice2x/spicetools_card_manager.json").is_file())
         self.assertIn("mine", (copied / "spicetools.xml").read_text())
-        backup = config.game_state_dir(self.new) / setups.BACKUP
-        self.assertIn("edited", next(backup.rglob("spicetools.xml")).read_text())
-        self.assertEqual(json.loads((backup / "config.json").read_text())["name"], "New cab")
+        backup = self.backups(self.new)[0]
+        self.assertEqual(backup.label, "Before copying from beatmania IIDX")
+        self.assertIn(b"edited", next(data for name, data in backup.files.items() if name.endswith("spicetools.xml")))
+        self.assertEqual(json.loads(backup.files["config.json"])["name"], "New cab")
 
     def test_paths_in_spicecfg_options_follow_the_new_folder(self):
         windows = lambda path: "Z:" + str(path).replace("/", "\\")
@@ -141,20 +149,20 @@ class CopySetupTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 web_gui.copy_setup(self.old, self.new)
         state = config.game_state_dir(self.new)
-        self.assertEqual(list(state.glob("before-copy*")), [])
+        self.assertEqual(web_gui.list_backups(self.new)[0]["changes"], [])
         # If the old files can't be put back either, the backup stays.
         write = setups._write
 
         def full(path, data):
-            if "before-copy" not in str(path):
+            if setups.BACKUPS not in str(path):
                 path.write_bytes(b"")
                 raise OSError("disk full")
             write(path, data)
 
         with mock.patch.object(setups, "_write", full), self.assertRaises(OSError):
             web_gui.copy_setup(self.old, self.new)
-        kept, = (path for path in state.glob("before-copy.*/**/spicetools.xml"))
-        self.assertEqual(kept.read_bytes(), before)
+        kept, = (data for name, data in self.backups(self.new)[0].files.items() if name.endswith("spicetools.xml"))
+        self.assertEqual(kept, before)
         write(self.roaming(self.new) / "spicetools.xml", before)
         self.assertEqual((self.roaming(self.new) / "spicetools.xml").read_bytes(), before)
         self.assertTrue(self.load(self.new).guest)
@@ -221,6 +229,125 @@ class CopySetupTests(unittest.TestCase):
     def test_older_codes_belong_to_the_same_game(self):
         for older, newest in (("JDX", "MDX"), ("K44", "L44"), ("LBR", "MBR"), ("LDJ", "LDJ"), ("", "")):
             self.assertEqual(game.series(older), newest)
+
+    def test_restoring_and_undoing(self):
+        self.save(self.new, name="Cab", fps=True)
+        controls = self.controls(self.new, "first")
+        extras = controls.parent / "spice2x"
+        extras.mkdir()
+        cards, patches = extras / "spicetools_card_manager.json", extras / "spicetools_patch_manager.json"
+        cards.write_text("old cards")
+        first = self.back_up(self.new)
+        self.assertEqual(web_gui.list_backups(self.new)[0]["changes"], [])
+        self.save(self.new, name="Renamed", guest=True)
+        self.controls(self.new, "second")
+        cards.write_text("new cards")
+        patches.write_text("patches")
+        shown, = web_gui.list_backups(self.new)
+        self.assertEqual((shown["changes"], shown["cards"]),
+                         (["launch settings", "controls", "options", "patches"], True))
+
+        game_data, note, undo = web_gui.restore_setup(self.new, first)
+        self.assertEqual((note, game_data["has_backups"]), ("", True))
+        saved = self.load(self.new)
+        self.assertEqual((saved.name, saved.fps, saved.guest), ("Renamed", True, False))
+        self.assertIn("first", controls.read_text())
+        self.assertFalse(patches.exists())
+        self.assertEqual(cards.read_text(), "new cards")
+        self.assertEqual([backup.label for backup in self.backups(self.new)],
+                         ["Before restoring a setup", "Before opening spicecfg"])
+
+        web_gui.restore_setup(self.new, undo)
+        self.assertTrue(self.load(self.new).guest)
+        self.assertIn("second", controls.read_text())
+        self.assertEqual(patches.read_text(), "patches")
+        web_gui.restore_setup(self.new, first, cards=True)
+        self.assertEqual(cards.read_text(), "old cards")
+        with self.assertRaisesRegex(ValueError, "no longer there"):
+            web_gui.restore_setup(self.new, "../config")
+
+    def test_a_copy_onto_a_new_game_can_be_undone(self):
+        self.save(self.old, fps=True)
+        controls = self.controls(self.old)
+        (controls.parent / "spicetools_card_manager.json").write_text("cards")
+        web_gui.copy_setup(self.old, self.new, cards=True)
+        backup, = self.backups(self.new)
+        web_gui.restore_setup(self.new, backup.id, cards=True)
+        self.assertFalse(self.data(self.new)["has_setup"])
+        self.assertFalse(self.data(self.new)["has_cards"])
+
+    def test_only_a_few_different_backups_are_kept(self):
+        self.controls(self.new, "copied over")
+        copied = self.back_up(self.new, "copy")
+        self.assertEqual(self.back_up(self.new), copied)  # The same setup isn't kept twice.
+        for number in range(8):
+            self.controls(self.new, f"visit {number}")
+            self.back_up(self.new)
+            self.back_up(self.new)
+        kept = self.backups(self.new)
+        self.assertEqual([backup.reason for backup in kept], ["spicecfg"] * 5 + ["copy"])
+        self.assertIn(b"visit 7", b"".join(kept[0].files.values()))
+        self.assertEqual(len({backup.id for backup in kept}), 6)
+        path = config.game_state_dir(self.new) / setups.BACKUPS / f"{copied}.zip"
+        self.assertEqual(path.stat().st_mode & 0o77, 0)  # It can have cards.
+        path.write_bytes(b"damaged")
+        self.assertEqual(len(self.backups(self.new)), 5)
+
+    def test_a_failed_restore_changes_nothing(self):
+        self.save(self.new, fps=True)
+        controls = self.controls(self.new, "first")
+        first = self.back_up(self.new)
+        self.save(self.new, guest=True)
+        self.controls(self.new, "second")
+        with mock.patch.object(config, "save_game_config", side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                web_gui.restore_setup(self.new, first)
+        self.assertIn("second", controls.read_text())
+        self.assertTrue(self.load(self.new).guest)
+        with (config.game_state_dir(self.new) / "launch.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(ValueError, "still running"):
+                web_gui.restore_setup(self.new, first)
+
+    def test_restoring_leaves_own_prefixes_alone(self):
+        own = self.root / "Own Prefix"
+        path = game.spicecfg_path(self.new, own, None)
+        path.parent.mkdir(parents=True)
+        path.write_text("first")
+        self.save(self.new, wine_prefix=str(own), fps=True)
+        first = self.back_up(self.new)
+        self.save(self.new, wine_prefix=str(own))
+        path.write_text("second")
+        self.assertIn("Only the launch settings", web_gui.restore_setup(self.new, first)[1])
+        self.assertTrue(self.load(self.new).fps)
+        self.assertEqual(path.read_text(), "second")
+
+    def test_backups_follow_a_moved_game(self):
+        self.save(self.new, extra_spice_args=["-k", f"{self.new}/hook.dll"])
+        self.controls(self.new, options=f'<option name="x" value="{self.new}/x.dll"/>')
+        self.back_up(self.new)
+        self.save(self.new, fps=True)
+        moved = self.new.with_name("moved")
+        self.new.rename(moved)
+        web_gui._locate(self.new, moved)
+        web_gui.restore_setup(moved, self.backups(moved)[0].id)
+        self.assertEqual(self.load(moved).extra_spice_args, ["-k", f"{moved}/hook.dll"])
+        self.assertIn(f"{moved}/x.dll", (self.roaming(moved) / "spicetools.xml").read_text())
+
+    def test_restore_command(self):
+        run = commands.COMMANDS["restore"].run
+        with mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            run([str(self.new)])
+            self.assertIn("No backups", out.getvalue())
+            self.save(self.new, fps=True)
+            self.back_up(self.new)
+            self.save(self.new)
+            run([str(self.new)])
+            self.assertIn("Before opening spicecfg. Changes launch settings", out.getvalue())
+            self.assertEqual(run([str(self.new), "1"]), 0)
+        self.assertTrue(self.load(self.new).fps)
+        with self.assertRaisesRegex(ValueError, "number from the list"):
+            run([str(self.new), "9"])
 
     def test_command(self):
         self.save(self.old, fps=True)
