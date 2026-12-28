@@ -331,7 +331,7 @@ def saved_options(xml_path: Path, model: str) -> dict[str, str]:
     return {}
 
 
-_EA3_NAMES = ("ea3-config.xml", "ea3-cfg.xml", "eamuse-config.xml")
+EA3_NAMES = ("ea3-config.xml", "ea3-cfg.xml", "eamuse-config.xml")
 
 
 def ea3_files(game_dir: Path, prefix: Path, override: str | None) -> list[Path]:
@@ -340,7 +340,7 @@ def ea3_files(game_dir: Path, prefix: Path, override: str | None) -> list[Path]:
     if override:
         candidates = [resolve_wine_path(game_dir, prefix, override)]
     else:
-        candidates = [prop / name for name in _EA3_NAMES if (prop / name).is_file()][:1]
+        candidates = [prop / name for name in EA3_NAMES if (prop / name).is_file()][:1]
     ident = prop / "ea3-ident.xml"
     if ident.is_file():
         candidates.append(ident)
@@ -350,9 +350,9 @@ def ea3_files(game_dir: Path, prefix: Path, override: str | None) -> list[Path]:
 def unused_ea3_default(game_dir: Path, options: dict[str, str]) -> str | None:
     """The EA3 config that is only in prop/defaults, when the game has none to use."""
     prop = game_dir / "prop"
-    if options.get("e") or any((prop / name).is_file() for name in _EA3_NAMES):
+    if options.get("e") or any((prop / name).is_file() for name in EA3_NAMES):
         return None
-    return next((name for name in _EA3_NAMES if (prop / "defaults" / name).is_file()), None)
+    return next((name for name in EA3_NAMES if (prop / "defaults" / name).is_file()), None)
 
 
 def _read_prop(path: Path) -> ET.Element | None:
@@ -491,6 +491,9 @@ def resolve_game(game_dir: Path, prefix: Path, spice_args: list[str], *, use_pro
     cli = parse_spice_args(spice_args)
     model, spec, service_url = read_identity(game_dir, prefix, cli.get("e"))
     options = saved_options(spicecfg_path(game_dir, prefix, cli.get("cfgpath")), model) | cli
+    if options.get("e") != cli.get("e"):
+        # spicecfg points to another EA3 config.
+        model, spec, service_url = read_identity(game_dir, prefix, options.get("e"))
     base = resolve_wine_path(game_dir, prefix, options["modules"]) if "modules" in options else game_dir
     title = GAMES.get(model)
     modules_dir = base if "modules" in options else base / "modules"

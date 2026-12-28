@@ -299,31 +299,34 @@ def _file_version(path: Path) -> tuple[int, ...] | None:
 
 @lru_cache(maxsize=32)
 def _watch_targets(folder: Path, state_dir: Path, _registry_version,
-                   _config_version) -> tuple[config.GameConfig, str | None]:
+                   _config_version) -> tuple[config.GameConfig, dict[str, str]]:
     # Resolve membership and overrides only when the launcher's JSON files change.
     # Atomic replacement changes the inode even if two writes have the same timestamp.
     _require_registered_game(folder, status=404)
     saved = config.load_game_config(state_dir)
-    return saved, game.parse_spice_args(saved.extra_spice_args).get("cfgpath")
+    return saved, game.parse_spice_args(saved.extra_spice_args)
 
 
 def _fingerprint(folder: Path) -> str:
     """Sample setup metadata without reading game files or running setup probes."""
     state_dir = config.game_state_dir(folder)
-    saved, cfgpath = _watch_targets(folder, state_dir, _file_version(config.data_root() / "games.json"),
+    saved, options = _watch_targets(folder, state_dir, _file_version(config.data_root() / "games.json"),
                                     _file_version(state_dir / "config.json"))
     prefix = _prefix(state_dir, saved)
     runtime = config.runtime_dir()
     directories = (folder, folder / "modules", folder / "prop", runtime / "directx", runtime / "lavfilters",
                    runtime / "stubs64")
     files = [
-        folder / "spice64.exe", folder / "spice.exe", folder / "d3d9.dll", folder / "prop/bootstrap.xml",
-        prefix / "user.reg", prefix / "system.reg", game.spicecfg_path(folder, prefix, cfgpath),
+        folder / "spice64.exe", folder / "spice.exe", folder / "d3d9.dll",
+        prefix / "user.reg", prefix / "system.reg", game.spicecfg_path(folder, prefix, options.get("cfgpath")),
         state_dir / lights.REQUEST,
         runtime / "dxvk/d3d9.dll", runtime / "dxvk/d3d11.dll",
     ]
     if saved.exe:
         files.append(folder / saved.exe)
+    # Updates can change the model and date code without touching the folder itself.
+    files += [folder / "prop" / name for name in (*game.EA3_NAMES, "ea3-ident.xml", "bootstrap.xml")]
+    files += [game.resolve_wine_path(folder, prefix, options[key]) for key in ("e", "b") if options.get(key)]
 
     def stamp(path: Path, *, directory: bool = False) -> int | tuple[int, int] | None:
         try:

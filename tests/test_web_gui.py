@@ -66,6 +66,12 @@ class GameDataTests(IsolatedLibrary):
         bootstrap.write_text("<config><release_code>2016000000</release_code> </config>")
         self.assertNotEqual(web_gui._fingerprint(self.game), before)
         self.assertEqual(web_gui._game_data(config.GameEntry(self.path, "Cabinet"))["date_code"], "2016000000")
+        config.save_game_config(self.state, config.GameConfig(extra_spice_args=["-e", "other.xml"]))
+        for path in (self.game / "prop/ea3-config.xml", self.game / "other.xml"):
+            path.write_text("<ea3/>")
+            before = web_gui._fingerprint(self.game)
+            path.write_text("<ea3> </ea3>")
+            self.assertNotEqual(web_gui._fingerprint(self.game), before, path.name)
 
     def test_generic_title_needs_a_nonempty_file_and_wine_registry(self):
         entry = config.GameEntry(self.path, "Cabinet")

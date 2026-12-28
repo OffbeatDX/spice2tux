@@ -252,6 +252,23 @@ class RegistryTests(GameTestCase):
                          "</options></game></games>")
         self.assertEqual(name(), "beatmania IIDX 31 EPOLIS")
 
+    def test_ea3_config_chosen_in_spicecfg_sets_the_whole_identity(self):
+        def identity(spec, url):
+            return (f"<ea3><soft><model>LDJ</model><spec>{spec}</spec></soft>"
+                    f"<network><services>{url}</services></network></ea3>")
+        prefix = self.state / "prefix"
+        (self.game / "prop").mkdir(exist_ok=True)
+        (self.game / "prop/ea3-config.xml").write_text(identity("A", "http://old.invalid"))
+        (self.game / "other.xml").write_text(identity("B", "http://new.invalid"))
+        saved = game.spicecfg_path(self.game, prefix, None)
+        saved.parent.mkdir(parents=True)
+        saved.write_text('<games><game name="Beatmania IIDX"><options><option name="e" value="other.xml"/>'
+                         "</options></game></games>")
+        info = game.resolve_game(self.game, prefix, [])
+        self.assertEqual((info.spec, info.ea3_service_url), ("B", "http://new.invalid"))
+        info = game.resolve_game(self.game, prefix, ["-e", "prop/ea3-config.xml"])
+        self.assertEqual((info.spec, info.ea3_service_url), ("A", "http://old.invalid"))
+
     def test_version_dates_are_valid_and_in_order(self):
         for series, listed in versions.VERSIONS.items():
             dates = [date for date, _ in listed]
