@@ -70,7 +70,9 @@ def create_desktop_shortcut(
     extra_args: list[str] | None = None,
     applications_dir: Path | None = None,
     desktop_copy: bool = False,
+    menu: bool = True,
 ) -> Path:
+    """Add a game to the applications menu, the desktop, or both. Returns the menu's file, even without `menu`."""
     game_dir = game_dir.resolve()
     path, copy = _desktop_paths(game_dir, display_name, applications_dir)
     base = [str(launcher_bin), "--game", str(game_dir)]
@@ -89,15 +91,18 @@ Name=Configure
 Exec={desktop_exec_quote(base + ["--", "-cfg"])}
 """.encode("utf-8")
     desktop_copy = desktop_copy and copy.parent.is_dir()
-    for destination in (path, copy) if desktop_copy else (path,):
-        _check_destination(destination, game_dir)
-    _atomic_write(path, entry, 0o644)
+    destinations = {path: 0o644} if menu else {}
     if desktop_copy:
-        _atomic_write(copy, entry, 0o755)
+        destinations[copy] = 0o755
+    for destination in destinations:
+        _check_destination(destination, game_dir)
+    for destination, mode in destinations.items():
+        _atomic_write(destination, entry, mode)
     # The file is named after the game, so this replaces the one from before the game was renamed.
     digest = path.stem[-16:]
     for old in find_desktop_shortcuts(path.parent):
-        if old.stem.endswith(f"-{digest}") and old.name != path.name and (old.parent == path.parent or desktop_copy):
+        if old.stem.endswith(f"-{digest}") and old.name != path.name and any(
+                old.parent == destination.parent for destination in destinations):
             old.unlink(missing_ok=True)
     return path
 

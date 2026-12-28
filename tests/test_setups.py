@@ -78,11 +78,10 @@ class CopySetupTests(unittest.TestCase):
         (controls.parent / "spicetools_presets.xml").write_text("older place")
         self.assertFalse(self.data(self.new)["has_setup"])
         self.assertTrue(self.data(self.old)["has_setup"])
-        self.assertTrue(self.data(self.old)["has_cards"])
         self.assertEqual(self.data(self.old)["series"], self.data(self.new)["series"])
 
         updated, notes, copied = web_gui.copy_setup(self.old, self.new)
-        self.assertTrue(copied)
+        self.assertTrue(copied.controls)
         saved = self.load(self.new)
         self.assertEqual((saved.name, saved.audio_preset, saved.exe), ("New cab", "safe", ""))
         self.assertEqual(saved.extra_spice_args[-1], f"{self.new}/prop/ea3-config.xml")
@@ -118,9 +117,9 @@ class CopySetupTests(unittest.TestCase):
         self.controls(self.old)
         self.save(self.old, fps=True)
         self.save(self.new, wine_prefix=str(own))
-        _, notes, controls = web_gui.copy_setup(self.old, self.new)
+        _, notes, copied = web_gui.copy_setup(self.old, self.new)
         self.assertIn("weren’t copied", notes)
-        self.assertFalse(controls)
+        self.assertFalse(copied.controls)
         self.assertFalse(own.exists())
         self.assertEqual((self.load(self.new).fps, self.load(self.new).wine_prefix), (True, str(own)))
         # The other way round, only the settings move. The game keeps its own prefix.
@@ -187,6 +186,61 @@ class CopySetupTests(unittest.TestCase):
         damaged = b'<game name="X">' * 20000
         started = time.monotonic()
         self.assertEqual(setups._follow_options(damaged, self.old, self.new, "LDJ"), (damaged, []))
+        self.assertLess(time.monotonic() - started, 2)
+
+    def account(self, name, **more):
+        return "".join(f'<option name="{key}" value="{name}"/>' for key in ("url", "p", "card0", "pinmacro1", *more))
+
+    def test_a_game_can_keep_its_own_server_and_cards(self):
+        flags = lambda name: ["-url", name, "-w", "-p", name, "-card0", name, "-urlslash", "1"]
+        path = self.controls(self.old, options=self.account("theirs") + '<option name="w" value="/ENABLED"/>')
+        path.write_text(path.read_text().replace("<options>", '<keypads devid1="pad" cardpath1="theirs.txt"/><options>'))
+        (path.parent / "spicetools_card_manager.json").write_text("theirs")
+        self.save(self.old, extra_spice_args=flags("theirs"), fps=True)
+        path = self.controls(self.new, "replaced", self.account("ours"))
+        path.write_text(path.read_text().replace("<options>", '<keypads cardpath2="ours.txt"/><options>'))
+        (path.parent / "spicetools_card_manager.json").write_text("ours")
+        self.save(self.new, extra_spice_args=["-ea", *flags("ours")])
+        undo = web_gui.copy_setup(self.old, self.new, account=False)[2].undo
+        text = path.read_text()
+        self.assertNotIn("theirs", text)
+        self.assertNotIn("replaced", text)
+        self.assertEqual(game.saved_options(path, "LDJ"),
+                         {"w": "/ENABLED", "url": "ours", "p": "ours", "card0": "ours", "pinmacro1": "ours"})
+        self.assertIn('<keypads cardpath2="ours.txt" devid1="pad"/>', text)
+        self.assertEqual((path.parent / "spicetools_card_manager.json").read_text(), "ours")
+        self.assertEqual(self.load(self.new).extra_spice_args,
+                         ["-w", "-url", "ours", "-p", "ours", "-card0", "ours", "-urlslash", "1"])
+        web_gui.restore_setup(self.new, undo)
+        self.assertIn("replaced", path.read_text())
+        # With them, everything comes from the other game.
+        web_gui.copy_setup(self.old, self.new, cards=True)
+        self.assertNotIn("ours", path.read_text())
+        self.assertIn("theirs.txt", path.read_text())
+        self.assertNotIn("ours", self.load(self.new).extra_spice_args)
+
+    def test_keeping_a_server_works_with_any_layout(self):
+        name = '<game name="Beatmania IIDX"'
+        option = '<option name="url" value="mine"/>'
+        own = f"<games>{name}><options>{option}</options></game></games>".encode()
+        kept = f"<games>{name}><options>{option}</options></game></games>"
+        for data, expected in (
+            (f"<games>{name}/></games>", kept),
+            (f"<games>{name}></game></games>", kept),
+            (f"<games>{name}><options/></game></games>", kept),
+            (f"<games>{name}><options><option name='url' value='a>b'></option></options></game></games>", kept),
+            ("<games/>", kept),
+            ("<games></games>", kept),
+            ("damaged", "damaged"),
+        ):
+            with self.subTest(data=data):
+                self.assertEqual(setups._keep_account(data.encode(), own).decode(), expected)
+        # A game without a server of its own doesn't get the other one's.
+        self.assertEqual(setups._keep_account(own, b"").decode(), f"<games>{name}><options></options></game></games>")
+        shift_jis = b'<games><game name="X"><buttons><button devid="\x83R"/></buttons></game></games>'
+        self.assertEqual(setups._keep_account(shift_jis, b""), shift_jis)
+        started = time.monotonic()
+        setups._keep_account(b'<game name="X"><option ' * 20000, own)
         self.assertLess(time.monotonic() - started, 2)
 
     def test_wine_drives_and_links(self):
@@ -277,7 +331,7 @@ class CopySetupTests(unittest.TestCase):
         self.assertEqual(backup["cards"], "remove")
         web_gui.restore_setup(self.new, backup["id"], cards=True)
         self.assertFalse(self.data(self.new)["has_setup"])
-        self.assertFalse(self.data(self.new)["has_cards"])
+        self.assertFalse(list(self.roaming(self.new).rglob("*card_manager.json")))
 
     def test_only_a_few_different_backups_are_kept(self):
         self.controls(self.new, "copied over")

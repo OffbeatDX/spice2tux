@@ -347,7 +347,7 @@ class SetupChecklist:
             self.add("card_reader", label, "recommended", detail, action="fix-card-reader",
                      admin=card_reader_admin(sc))
         elif not sc.readers:
-            self.add("card_reader", label, "recommended", "Plug in your reader, then click Check again.")
+            self.add("card_reader", label, "recommended", "Plug in your reader, then click Check Again.")
         else:
             self.add("card_reader", label, "ok", "Your reader is connected.")
 
