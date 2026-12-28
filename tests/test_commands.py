@@ -97,6 +97,12 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(len(listed), 1)
         self.assertIn("launcher.failed.log", listed[0])
 
+    def test_report_can_leave_the_logs_out(self):
+        checked = {"support_report": "Setup", "support_logs": "Recent log"}
+        with mock.patch.object(web_gui, "_check", return_value=checked):
+            self.assertEqual(self.invoke("report", str(self.iidx)), "Setup\n\nRecent log\n")
+            self.assertEqual(self.invoke("report", str(self.iidx), "--no-log"), "Setup\n")
+
     def test_only_launches_open_an_error_window(self):
         with mock.patch.object(cli.diagnostics, "show_error_dialog") as dialog:
             self.invoke("check", "nope", status=1)

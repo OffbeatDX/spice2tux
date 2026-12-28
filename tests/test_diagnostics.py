@@ -267,7 +267,15 @@ class ReportingTests(unittest.TestCase):
             self.assertNotIn(tmp, report)
             self.assertNotIn("old line", report)
             self.assertNotIn("latest line", diagnostics.build_support_report("check", path, max_log_lines=0))
-            self.assertEqual(diagnostics.sanitize_text("/home/user/test", Path("/home/user")), "~/test")
+
+    def test_server_found_early_in_the_log_is_hidden_everywhere(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "launcher.log"
+            path.write_text("services : http://play.example.test:8083/x\n" + "line\n" * 99 + "connect(play.example.test:80)\n")
+            setup, saved = diagnostics.support_sections("Server play.example.test", path)
+            self.assertNotIn("example", setup + saved)
+            self.assertIn("connect([hidden]:80)", saved)
+            self.assertEqual(diagnostics.support_sections("check", path, max_log_lines=0)[1], "")
 
     def test_missing_log_and_default_tail(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1171,8 +1179,12 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             opts = {"game": str(self.folder), "wine": "/usr/bin/wine", "runtime": str(self.root / "runtime")}
             with mock.patch("sys.stdout") as out:
                 out.fileno.return_value = 7
-                self.assertEqual(cli.run(opts, []), 0)
+                self.assertEqual(cli.run(opts, ["-url", "play.example.test", "-p", "MACHINE99"]), 0)
                 self.assertEqual(copying, [])
+                launching = (state / "logs/launcher.log").read_text()
+                self.assertIn("-url ***** -p *****", launching)
+                self.assertNotRegex(launching, "example|MACHINE")
+                self.assertIn("play.example.test", popen.call_args.args[0])
                 self.assertEqual(cli.run(opts, [], show_log=True), 0)
                 self.assertEqual(copying, [7, "done"])
             with mock.patch("sys.stdout", None):

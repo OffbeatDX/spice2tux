@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 
-from . import amdgpu, audio, audio_health, camera, config, diagnostics, directx, display, fonts, game, hooks, inhibit, lavfilters, lights, logs, pcsc, recorder, runtime_setup, shortcuts
+from . import amdgpu, audio, audio_health, camera, config, diagnostics, directx, display, fonts, game, hooks, inhibit, lavfilters, lights, logs, pcsc, privacy, recorder, runtime_setup, shortcuts
 
 LAUNCH_OPTIONS = """
 Launch options:
@@ -72,7 +72,7 @@ Options:
   --install-lavfilters    Download LAV Filters, which 32-bit IIDX needs for its videos, into the runtime and exit
   --check                 Print detected setup and diagnostics without launching
   --gui                   Open the desktop launcher (default with no arguments on a desktop)
-  --diagnostics           Print setup, desktop details and recent logs with home paths shortened
+  --diagnostics           Print setup, desktop details and recent logs with private details hidden
   --fix-card-reader       Fix ACR122U driver conflicts and enable pcscd.socket (requires root)
   --create-shortcut       Add this game to the desktop applications menu
   --add-to-steam          Add this game to each local Steam library (exit Steam first)
@@ -1697,7 +1697,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         )
         env["SPICE_TOUCH_MONITORS"] = "" if windowed else touch_monitors(monitors)
         cmd = [wine, exe_name, *final_args]
-        print("Launching:", " ".join(cmd), file=log, flush=True)
+        print("Launching:", " ".join(privacy.mask_args(cmd)), file=log, flush=True)
 
         if info.model == "LDJ" and "cfg" not in info.options:
             stack.enter_context(watch_iidx_mode(log_path))

@@ -22,7 +22,7 @@ from urllib.parse import urlencode
 import zipfile
 
 from spice2tux import __main__ as cli
-from spice2tux import amdgpu, audio, audio_health, commands, config, diagnostics, directx, display, game, pcsc, runtime_setup, shortcuts, web_gui
+from spice2tux import amdgpu, audio, audio_health, commands, config, diagnostics, directx, display, game, pcsc, privacy, runtime_setup, shortcuts, web_gui
 
 def setUpModule():
     # Don't depend on what's plugged into this computer, or keep its screen on.
@@ -1293,7 +1293,7 @@ class ServerTests(IsolatedLibrary):
         with mock.patch.object(cli, "inspect_setup", return_value=("Fix   Install Wine.", False, checks)) as check:
             result = self.post_game("check")
             self.assertEqual(result, {"report": "Fix   Install Wine.", "summary": checks.summary,
-                                      "support_report": "", "ok": False, "status": "blocking", "items": checks.items})
+                                      "support_report": "", "support_logs": "", "ok": False, "status": "blocking", "items": checks.items})
             args = check.call_args.args
             self.assertEqual(args[:4], (self.game, "spice64.exe", config.runtime_dir(), self.state))
             self.assertIn("scard", args[4].options)
@@ -1301,11 +1301,12 @@ class ServerTests(IsolatedLibrary):
             self.assertEqual(args[-1]["pw-quantum"].requested, "128")
             with mock.patch.object(web_gui, "diagnostics", mock.Mock()) as module:
                 check.return_value = ("Passed", True, diagnostics.SetupChecklist("debian"))
-                module.build_support_report.return_value = "Support details"
+                module.support_sections.return_value = ("Support details", "Recent log")
                 result = self.post_game("check")
                 self.assertTrue(result["ok"])
                 self.assertEqual(result["support_report"], "Support details")
-                module.build_support_report.assert_called_once_with(
+                self.assertEqual(result["support_logs"], "Recent log")
+                module.support_sections.assert_called_once_with(
                     "Passed", self.state / "logs/launcher.log", failed_log=None)
         self.assertEqual(list(self.game.iterdir()), [])
 
@@ -1350,7 +1351,7 @@ class ServerTests(IsolatedLibrary):
             video.assert_called_once_with()
             self.assertFalse(result["ok"])
             self.assertEqual(result["status"], "blocking")
-            self.assertIn(result["report"].replace(str(self.root), "~"), result["support_report"])
+            self.assertIn(privacy.hide(result["report"]), result["support_report"])
             items = {item["id"]: item for item in result["items"]}
             self.assertNotIn("card_reader", items)
             self.assertNotIn("nvidia_stubs", items)
@@ -1634,6 +1635,57 @@ class ServerTests(IsolatedLibrary):
         for name, text in (("launcher.1.log", "launcher.1.log"), ("secret.log", ""), ("../config.json", "")):
             query = urlencode({"path": self.path, "log": name})
             self.assertEqual(self.request("/api/games/log?" + query)["log"], text)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to check sharing diagnostics")
+    def test_diagnostics_are_shown_before_copying(self):
+        self.run_gui_script("""
+            const share = $("share");
+            share.showModal = () => share.open = true;
+            share.close = () => share.open = false;
+            toast = updateStatus = () => {};
+            for (const id of ["diagnostics", "share-copy"]) Object.assign($(id), {setAttribute() {}, removeAttribute() {}});
+            let results = [null, {support_report: "Setup", support_logs: "Log"}], works = false, copied = "", chosen;
+            checkSetup = async () => results.shift();
+            window.getSelection = () => ({selectAllChildren: node => chosen = node});
+            Object.defineProperty(globalThis, "navigator", {configurable: true, value: {clipboard: {
+                writeText: async text => { if (!works) throw new Error("no"); copied = text; }
+            }}});
+            await $("diagnostics").onclick();
+            assert.ok(share.open);  // The first check was replaced by a newer one.
+            assert.equal($("share-text").textContent, "Setup\\n\\nLog");
+            $("share-logs").checked = false;
+            $("share-logs").onchange();
+            assert.equal($("share-text").textContent, "Setup");
+
+            $("diagnostics").disabled = true;  // Another check started in the meantime.
+            await $("share-copy").onclick();
+            assert.ok(share.open);
+            assert.equal(chosen, $("share-text"));
+            assert.match($("share-error").textContent, /Ctrl/);
+            works = true;
+            await $("share-copy").onclick();
+            assert.equal(copied, "Setup");
+            assert.ok(!share.open);
+
+            $("diagnostics").disabled = false;
+            results = [{support_report: "Setup", support_logs: ""}];
+            await $("diagnostics").onclick();
+            assert.ok($("share-logs-row").hidden);
+            assert.equal($("share-error").textContent, "");
+        """)
+
+    def test_copied_log_hides_private_details(self):
+        folder = self.state / "logs"
+        folder.mkdir(parents=True)
+        start = "services : http://play.example.test/core\n" + "line\n" * 150
+        (folder / "launcher.log").write_text(start + "connect(play.example.test:80)\n")
+        (folder / "launcher.1.log").write_text("card E004010012345678\n")
+        os.utime(folder / "launcher.1.log", (1, 1))
+        copy = lambda **query: self.request("/api/games/log-to-copy?" + urlencode({"path": self.path, **query}))["log"]
+        self.assertEqual(copy().splitlines(), ["line"] * 99 + ["connect([hidden]:80)"])
+        self.assertEqual(copy(log="launcher.1.log").strip(), "card [hidden]")
+        self.assertEqual(copy(log="missing.log"), "")
+        self.assertIn("play.example.test", self.log()["log"])
 
     def test_log_folder_opens_or_says_where_it_is(self):
         route = "/api/actions/open-logs"

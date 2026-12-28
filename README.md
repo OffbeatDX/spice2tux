@@ -82,7 +82,7 @@ These settings are in the launcher, some of them under **Advanced & Troubleshoot
 | The game doesn't start, or looks wrong | Try another **Wine version**. |
 | The game stutters on an AMD card | Set **AMD GPU clock speed** to Standard or Peak. |
 
-Still stuck? Open **Details**, click **Copy Diagnostics**, and [open an issue](https://github.com/OffbeatDX/spice2tux/issues) with the result. Check it before you post it, because it includes part of the game's log.
+Still stuck? Open **Details**, click **Share Diagnostics**, and [open an issue](https://github.com/OffbeatDX/spice2tux/issues) with the result. Server addresses, card numbers and passwords are hidden, but check it before you post it.
 
 ## Terminal commands
 

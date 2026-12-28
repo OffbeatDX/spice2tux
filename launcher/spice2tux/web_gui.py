@@ -19,7 +19,7 @@ import webbrowser
 import xml.etree.ElementTree as ET
 
 from . import __main__ as cli
-from . import amdgpu, audio, audio_health, config, display, game, hooks, lights, logs, pcsc
+from . import amdgpu, audio, audio_health, config, display, game, hooks, lights, logs, pcsc, privacy
 from .versions import version_name
 
 try:
@@ -414,10 +414,11 @@ def _check(folder: Path) -> dict:
         os.path.expanduser(wine or "wine"), prefix, source, display.list_monitors(),
         opts, config.buffer_prefs(state_dir, info.profile, opts),
     )
-    support = diagnostics.build_support_report(
-        report, logs.log_path(state_dir), failed_log=logs.last_failed(state_dir)) if diagnostics else ""
+    support, support_logs = diagnostics.support_sections(
+        report, logs.log_path(state_dir), failed_log=logs.last_failed(state_dir)) if diagnostics else ("", "")
     return {
-        "ok": ok, "report": report, "support_report": support, "summary": checks.summary,
+        "ok": ok, "report": report, "support_report": support, "support_logs": support_logs,
+        "summary": checks.summary,
         "status": checks.status, "items": checks.items,
     }
 
@@ -510,7 +511,8 @@ def _action(action: str, data: dict) -> dict:
     raise RequestError(404, "Unknown action.")
 
 
-def _log_tail(path: Path | None) -> str:
+def _log_tail(path: Path | None, *, hide: bool = False) -> str:
+    """The end of a log, with private details hidden if it's going to be shared."""
     try:
         log = path.open("rb") if path else None
     except FileNotFoundError:  # A new launch just moved it.
@@ -519,6 +521,7 @@ def _log_tail(path: Path | None) -> str:
         return ""
     # Seek from the end so polling doesn't read a multi-megabyte log on each refresh.
     with log:
+        private = privacy.find_private(log.read(1024 * 1024).decode("utf-8", "replace")) if hide else ()
         pos = log.seek(0, os.SEEK_END)
         chunks = []
         lines = 0
@@ -529,7 +532,8 @@ def _log_tail(path: Path | None) -> str:
             chunk = log.read(size)
             lines += chunk.count(b"\n")
             chunks.append(chunk)
-    return b"\n".join(b"".join(reversed(chunks)).splitlines()[-100:]).decode("utf-8", "replace")
+    text = b"\n".join(b"".join(reversed(chunks)).splitlines()[-100:]).decode("utf-8", "replace")
+    return privacy.hide(text, private) if hide else text
 
 
 def _spice2x_versions() -> dict:
@@ -602,6 +606,12 @@ class LauncherState:
             prefix = _prefix(state_dir, config.load_game_config(state_dir))
             result["has_prefix"] = _state_file(prefix / "user.reg", folder, prefix)
         return result
+
+    def log_to_copy(self, folder: Path, name: str | None = None) -> dict:
+        """The same lines as `log`, with private details hidden because people paste them in public."""
+        shown = next((log.path for log in logs.saved_logs(config.game_state_dir(folder))
+                      if not name or log.path.name == name), None)
+        return {"log": _log_tail(shown, hide=True)}
 
     def info(self, folder: Path) -> dict:
         with self.lock:
@@ -816,6 +826,8 @@ class LauncherHandler(BaseHTTPRequestHandler):
                 raise ValueError("You don’t have permission to open this folder.") from err
         if self.route == "/api/games/log":
             return self.server.state.log(_path(path), query.get("log", [None])[0])
+        if self.route == "/api/games/log-to-copy":
+            return self.server.state.log_to_copy(_path(path), query.get("log", [None])[0])
         if self.route == "/api/games/info":
             return self.server.state.info(_path(path))
         if self.route == "/api/games/fingerprint":
