@@ -111,6 +111,7 @@ class UninstallTests(unittest.TestCase):
             with self.subTest(installer=installer):
                 self.install()
                 config.save_game_config(self.state, config.GameConfig())
+                config.save_sidebar_width(300)
                 self.script("--purge", "--yes", installer=installer)
                 self.assertFalse(self.data.exists())
                 self.assert_integrations_gone()
@@ -155,7 +156,8 @@ class UninstallTests(unittest.TestCase):
     def test_refusals_remove_nothing(self):
         self.play()
         before = self.snapshot()
-        self.assertIn("--yes", self.invoke(status=1))
+        with mock.patch("sys.stdin", io.StringIO()):  # Tests can run in a terminal, where this would ask.
+            self.assertIn("--yes", self.invoke(status=1))
         self.steam_running.return_value = True
         self.assertIn("Exit Steam", self.invoke("--yes", status=1))
         self.steam_running.return_value = False

@@ -174,6 +174,30 @@ class ShortcutTests(unittest.TestCase):
         self.assertFalse(shortcuts.remove_desktop_shortcut(self.game, "Beat Mix"))
         self.assertEqual(list(self.game.iterdir()), [])
 
+    def test_shortcut_replaces_the_one_from_before_a_rename(self):
+        desktop = self.home / "Desktop"
+        desktop.mkdir()
+        other = self.root / "Game 2"
+        other.mkdir()
+        kept = shortcuts.create_desktop_shortcut(other, "Mix", self.launcher)
+        for name in ("Mix", "Mix 2"):
+            path = shortcuts.create_desktop_shortcut(self.game, name, self.launcher, desktop_copy=True)
+        self.assertEqual({p.name for p in kept.parent.iterdir()}, {kept.name, path.name})
+        self.assertEqual([p.name for p in desktop.iterdir()], [path.name])
+        # The applications folder can be the desktop itself.
+        moved = shortcuts.create_desktop_shortcut(self.game, "Mix 3", self.launcher, applications_dir=desktop)
+        self.assertEqual(list(desktop.iterdir()), [moved])
+
+    def test_old_shortcut_survives_when_the_new_one_is_refused(self):
+        path = shortcuts.create_desktop_shortcut(self.game, "Mix", self.launcher)
+        inside = self.game / path.name
+        inside.touch()
+        (self.home / "Desktop").symlink_to(self.game)
+        with self.assertRaises(ValueError):
+            shortcuts.create_desktop_shortcut(self.game, "Mix 2", self.launcher, desktop_copy=True)
+        self.assertTrue(path.is_file())
+        self.assertTrue(inside.is_file())
+
     def test_custom_applications_dir_and_missing_desktop(self):
         apps = self.root / "other"
         name = "Mix\nExec=wrong"

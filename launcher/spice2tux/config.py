@@ -6,7 +6,8 @@ import os
 from pathlib import Path
 import tempfile
 
-from .game import default_name
+from . import game
+from .versions import VERSION_NAMES, is_automatic_name
 
 BUFFER_SIZES = ("16", "32", "64", "128", "256", "512", "1024")
 SIZES = {
@@ -194,6 +195,16 @@ def _save_registry(entries: list[GameEntry], path: Path | None) -> None:
     _atomic_write(path or data_root() / "games.json", json.dumps(data, indent=2) + "\n")
 
 
+def automatic_name(folder: Path, model: str) -> str:
+    """The game's title and version, following any config files its spice2x options point to."""
+    state_dir = game_state_dir(folder)
+    saved = load_game_config(state_dir)
+    prefix = Path(saved.wine_prefix or os.getenv("WINEPREFIX") or state_dir / "prefix").expanduser()
+    cli = game.parse_spice_args(saved.extra_spice_args)
+    options = game.saved_options(game.spicecfg_path(folder, prefix, cli.get("cfgpath")), model) | cli
+    return game.default_name(folder, model, game.date_code(folder, prefix, options))
+
+
 def register_game(game_dir: Path, name: str, model: str = "", profile: str | None = None,
                   *, path: Path | None = None) -> list[GameEntry]:
     """Upsert by resolved path. An empty name keeps the user's existing label."""
@@ -207,24 +218,30 @@ def register_game(game_dir: Path, name: str, model: str = "", profile: str | Non
             entries[i] = updated
             break
     else:
-        entries.append(GameEntry(str(resolved), name or default_name(resolved, model), model, profile or ""))
+        entries.append(GameEntry(str(resolved), name or automatic_name(resolved, model), model, profile or ""))
     _save_registry(entries, path)
     return entries
 
 
-def name_games(*, path: Path | None = None) -> list[GameEntry]:
-    """The library, with games that were named after their folder renamed to their title.
+def name_games(*, only: Path | None = None, path: Path | None = None) -> list[GameEntry]:
+    """The library, with games renamed to their title and version, including after an update.
 
-    A name the player chose is saved in the game's settings, and stays.
+    A name the player chose is saved in the game's settings, and stays. `only` limits the check to one game.
     """
     entries = load_registry(path)
     changed = False
     for entry in entries:
         folder = Path(entry.path)
-        if entry.name == folder.name and not load_game_config(game_state_dir(folder)).name:
-            name = default_name(folder, entry.model)
-            changed |= name != entry.name
+        automatic = is_automatic_name(entry.name)
+        if (only and folder != only) or not (automatic or entry.name == folder.name):
+            continue
+        if load_game_config(game_state_dir(folder)).name:
+            continue
+        name = automatic_name(folder, entry.model)
+        # Keep the last known version while the game's drive isn't connected.
+        if name != entry.name and (not automatic or name in VERSION_NAMES):
             entry.name = name
+            changed = True
     if changed:
         _save_registry(entries, path)
     return entries
@@ -238,6 +255,30 @@ def remove_game(game_dir: Path, *, path: Path | None = None) -> bool:
         return False
     _save_registry(remaining, path)
     return True
+
+
+def reorder_games(order: list[str], *, path: Path | None = None) -> None:
+    """Sort the library like the given paths. Games that aren't listed go last."""
+    position = {game_path: i for i, game_path in enumerate(order)}
+    entries = load_registry(path)
+    ordered = sorted(entries, key=lambda entry: position.get(entry.path, len(position)))
+    if ordered != entries:
+        _save_registry(ordered, path)
+
+
+def window_file() -> Path:
+    return data_root() / "window.json"
+
+
+def sidebar_width() -> int:
+    """The width the player gave the sidebar in pixels, or 0 for the default."""
+    data = _read_json(window_file())
+    width = data.get("sidebar_width") if isinstance(data, dict) else 0
+    return width if type(width) is int and 0 < width < 10000 else 0
+
+
+def save_sidebar_width(width: int) -> None:
+    _atomic_write(window_file(), json.dumps({"sidebar_width": width}) + "\n")
 
 
 def find_registered_game(query: str, *, path: Path | None = None) -> GameEntry | None:

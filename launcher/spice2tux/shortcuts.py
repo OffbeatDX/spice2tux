@@ -88,11 +88,17 @@ Actions=Configure;
 Name=Configure
 Exec={desktop_exec_quote(base + ["--", "-cfg"])}
 """.encode("utf-8")
-    _check_destination(path, game_dir)
+    desktop_copy = desktop_copy and copy.parent.is_dir()
+    for destination in (path, copy) if desktop_copy else (path,):
+        _check_destination(destination, game_dir)
     _atomic_write(path, entry, 0o644)
-    if desktop_copy and copy.parent.is_dir():
-        _check_destination(copy, game_dir)
+    if desktop_copy:
         _atomic_write(copy, entry, 0o755)
+    # The file is named after the game, so this replaces the one from before the game was renamed.
+    digest = path.stem[-16:]
+    for old in find_desktop_shortcuts(path.parent):
+        if old.stem.endswith(f"-{digest}") and old.name != path.name and (old.parent == path.parent or desktop_copy):
+            old.unlink(missing_ok=True)
     return path
 
 

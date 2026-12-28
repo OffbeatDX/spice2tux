@@ -56,12 +56,24 @@ class IsolatedLibrary(unittest.TestCase):
 
 
 class GameDataTests(IsolatedLibrary):
+    def test_date_code_updates_when_the_game_does(self):
+        config.register_game(self.game, "Cabinet")
+        (self.game / "prop").mkdir()
+        bootstrap = self.game / "prop/bootstrap.xml"
+        bootstrap.write_text("<config><release_code>2015000000</release_code></config>")
+        before = web_gui._fingerprint(self.game)
+        self.assertEqual(web_gui._game_data(config.GameEntry(self.path, "Cabinet"))["date_code"], "2015000000")
+        bootstrap.write_text("<config><release_code>2016000000</release_code> </config>")
+        self.assertNotEqual(web_gui._fingerprint(self.game), before)
+        self.assertEqual(web_gui._game_data(config.GameEntry(self.path, "Cabinet"))["date_code"], "2016000000")
+
     def test_generic_title_needs_a_nonempty_file_and_wine_registry(self):
         entry = config.GameEntry(self.path, "Cabinet")
         initial = web_gui._game_data(entry)
         self.assertFalse(initial["has_game_data"])
         for key in ("detected_title", "detected_arch", "detected_spice_exe"):
             self.assertEqual(initial[key], "")
+        self.assertEqual(initial["date_code"], "")
         self.assertIs(initial["has_prefix"], False)
         self.assertIs(initial["has_spicecfg"], False)
         self.assertFalse(self.state.exists())
@@ -254,8 +266,9 @@ class ServerTests(IsolatedLibrary):
             const name = {type: "text", name: "name", value: "Cabinet"};
             const flags = {type: "text", name: "extra_spice_args", value: ""};
             const audio = {type: "select-one", name: "audio", value: "auto"};
+            const aside = {};
             const document = {
-                addEventListener, visibilityState: "visible", querySelector: () => null,
+                addEventListener, visibilityState: "visible", querySelector: tag => tag === "aside" ? aside : null,
                 querySelectorAll: selector => selector === "#settings [name]" ? [name, flags, audio] : [],
                 getElementById: id => nodes[id] ??= {id, addEventListener, closest: () => ({}), classList: {toggle() {}}}
             };
@@ -274,7 +287,7 @@ class ServerTests(IsolatedLibrary):
     @unittest.skipUnless(NODE, "Node.js is needed to draw the library")
     def test_every_game_looks_the_same_in_the_library(self):
         _, page = self.request("/")
-        draw = page[page.index("function icon(name)"):page.index("function canFix(")]
+        draw = page[page.index("function icon(name)"):page.index("function showInLibrary(")]
         result = sp.run([NODE, "--input-type=module"], input="""
             import assert from "node:assert/strict";
             const element = tag => ({tag, items: [], append(...items) { this.items.push(...items); }, setAttribute() {},
@@ -283,17 +296,140 @@ class ServerTests(IsolatedLibrary):
             const library = element("nav");
             Object.assign(library, {querySelector: () => null, children: library.items});
             const $ = id => id === "library" ? library : {}, running = new Set();
-            const selected = null;
+            const selected = null, marked = new Set(), drag = null;
             const games = [["SOUND VOLTEX", "KFC", "/a/sdvx"], ["Polaris Chord", "XIF", "/a/pchord"], ["Mine", "", "/a/x"],
-                           ["jubeat", "L44", "/a/one"], ["jubeat", "L44", "/b/two"]].map(([name, model, path]) => ({name, model, path}));
+                           ["jubeat", "L44", "/a/one"], ["jubeat", "L44", "/b/two", "2015000000"]].map(([name, model, path, date_code]) => ({name, model, path, date_code}));
         """ + draw + """
             renderLibrary();
             const rows = library.items.map(({items: [tile, text]}) => [tile.className, tile.items[0].tag, ...text.items.map(i => i.textContent)]);
             assert.deepEqual(rows, [["tile", "svg", "SOUND VOLTEX", "KFC"], ["tile", "svg", "Polaris Chord", "XIF"],
                                     ["tile", "svg", "Mine", "No game code"],
-                                    ["tile", "svg", "jubeat", "L44 · a/one"], ["tile", "svg", "jubeat", "L44 · b/two"]]);
+                                    ["tile", "svg", "jubeat", "L44 · a/one"], ["tile", "svg", "jubeat", "L44 - 2015000000 · b/two"]]);
         """, capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the library")
+    def test_games_are_selected_and_moved_like_files(self):
+        _, page = self.request("/")
+        code = page[page.index("function setMarked("):page.index('$("library").onkeydown')]
+        result = sp.run([NODE, "--input-type=module"], input="""
+            import assert from "node:assert/strict";
+            let games = [..."abcde"].map(path => ({path})), selected = games[0], anchor = "a", toast = () => {};
+            const marked = new Set("a"), saved = [], renderLibrary = () => {}, flushSettings = async () => true;
+            const selectGame = game => { selected = game; };
+            const api = async (route, data) => { saved.push([route, data.paths.join("")]); };
+        """ + code + """
+            const click = async (path, keys, marks, open) => {
+                await markGame(games.find(game => game.path === path), keys);
+                assert.equal([...marked].sort().join(""), marks);
+                assert.equal(selected.path, open);
+            };
+            const ctrlKey = true, shiftKey = true;
+            await click("b", {}, "b", "b");
+            await click("d", {ctrlKey}, "bd", "b");
+            await click("e", {shiftKey}, "de", "e");
+            await click("b", {shiftKey}, "bcd", "b");
+            await click("e", {ctrlKey}, "bcde", "b");
+            await click("b", {ctrlKey}, "cde", "c");
+            await click("a", {shiftKey, ctrlKey}, "abcde", "c");
+            await click("d", {}, "d", "d");
+            await click("d", {ctrlKey}, "d", "d");  // One game always stays open.
+
+            const move = (paths, index, order) => {
+                moveGames(new Set(paths), index);
+                assert.equal(games.map(game => game.path).join(""), order);
+            };
+            move("a", 5, "bcdea");
+            move("a", 0, "abcde");
+            move("bd", 5, "acebd");
+            move("ae", 2, "caebd");
+            move("ae", 1, "caebd");  // Dropped where it already is, so there's nothing to save.
+            await orderSave;
+            assert.deepEqual(saved, ["bcdea", "abcde", "acebd", "caebd"].map(order => ["games/reorder", order]));
+        """, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the library")
+    def test_adding_a_game_again_keeps_its_place_and_the_open_game(self):
+        self.run_gui_script("""
+            nodes.picker = {close() {}};
+            nodes.library = {children: [], addEventListener};
+            toast = () => {};
+            selectGame = game => { selected = game; };
+            flushSettings = async () => true;
+            games = ["/a", "/b"].map(path => ({path}));
+            api = async (route, {path}) => ({path: path.replace("/link", "")});
+            await addGames(["/a"]);
+            assert.equal(games.map(game => game.path).join(), "/a,/b");
+            // A folder and a link to it are one game.
+            await addGames(["/c", "/link/c"]);
+            assert.equal(games.map(game => game.path).join(), "/a,/b,/c");
+            assert.ok(games.includes(selected));
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the library")
+    def test_new_automatic_name_is_not_saved_as_the_players_choice(self):
+        self.run_gui_script("""
+            const field = $("settings").elements.name;
+            api = async () => ({name: "Newer version", config: {}});
+            assert.ok(await refreshGame(selected));
+            assert.equal(field.value, "Newer version");
+            assert.ok(!("name" in pendingConfig(selected)));
+            // A name that's still being typed stays.
+            field.value = "Mine";
+            api = async () => ({name: "Newest version", config: {}});
+            assert.ok(await refreshGame(selected));
+            assert.equal(pendingConfig(selected).name, "Mine");
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the library")
+    def test_removing_several_games_keeps_the_ones_that_failed(self):
+        self.run_gui_script("""
+            const confirm = () => true, notices = [];
+            nodes.library = {children: [], contains: () => false, addEventListener};
+            toast = () => {};
+            notice = (title, message) => notices.push(message);
+            selectGame = game => { selected = game; };
+            flushSettings = async () => true;
+            games = [..."abcd"].map(path => ({path, name: path.toUpperCase()}));
+            selected = games[1];
+            api = async (route, {path}) => { if (path === "c") throw new Error("Running."); };
+            await removeGames(games.slice(1, 3));
+            assert.equal(games.map(game => game.path).join(""), "acd");
+            assert.equal(selected.path, "c");
+            assert.deepEqual(notices, ["C\\nRunning."]);
+            api = async () => {};
+            await removeGames([...games]);
+            assert.equal(selected, undefined);
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the sidebar")
+    def test_sidebar_resize_and_reset(self):
+        self.run_gui_script("""
+            let width = 250;
+            const saved = [], style = {
+                setProperty: (_, value) => { width = Math.max(212, parseInt(value)); },
+                removeProperty: () => { width = 250; }
+            };
+            document.documentElement = {style};
+            Object.defineProperty(sidebar, "offsetWidth", {get: () => width});
+            const splitter = $("splitter");
+            Object.assign(splitter, {setAttribute(name, value) { this[name] = value; }, setPointerCapture() {}});
+            api = async (route, data) => { saved.push(data.width); };
+            const event = {button: 0, clientX: 250, preventDefault() {}};
+            splitter.onpointerdown(event);
+            splitter.onpointermove({clientX: 0});  // All the way to the left stays narrow.
+            splitter.onlostpointercapture();
+            await tick();
+            assert.equal(splitter["aria-valuenow"], 212);
+            // A reset wins over a key press that hasn't been saved yet.
+            splitter.onkeydown({...event, key: "ArrowRight"});
+            splitter.ondblclick();
+            await tick();
+            assert.deepEqual(saved, [212, 0]);
+            assert.equal(timers.size, 0);
+            assert.equal(splitter["aria-valuenow"], 250);
+        """)
 
     @unittest.skipUnless(NODE, "Node.js is needed to exercise auto-save")
     def test_auto_save_debounce_flags_and_serialized_flush(self):
@@ -1071,11 +1207,11 @@ class ServerTests(IsolatedLibrary):
         self.assertEqual(listing["detected_title"], "")
         self.assertEqual(listing["dirs"], [
             {"name": "contents", "path": str(contents), "has_spice": False,
-             "has_game_data": True, "detected_title": "SOUND VOLTEX"},
+             "has_game_data": True, "detected_title": "SOUND VOLTEX", "in_library": False},
             {"name": "empty", "path": str(self.game.parent / "empty"), "has_spice": False,
-             "has_game_data": False, "detected_title": ""},
+             "has_game_data": False, "detected_title": "", "in_library": False},
             {"name": self.game.name, "path": self.path, "has_spice": True,
-             "has_game_data": False, "detected_title": ""},
+             "has_game_data": False, "detected_title": "", "in_library": False},
         ])
         route = "/api/fs/list?" + urlencode({"path": self.path})
         current = self.request(route)
@@ -1090,6 +1226,38 @@ class ServerTests(IsolatedLibrary):
         self.assertTrue(current["has_game_data"])
         self.assertEqual(current["detected_title"], "pop'n music")
         self.assertFalse(config.data_root().exists())
+
+    def test_order_and_sidebar_width_are_remembered(self):
+        paths = []
+        for name in ("one", "two", "three"):
+            (self.root / name).mkdir()
+            paths.append(str(self.root / name))
+            config.register_game(self.root / name, name)
+        library = lambda: [entry.path for entry in config.load_registry()]
+        # Unknown paths are ignored, and a game this window doesn't know about yet goes last.
+        self.request("/api/games/reorder", {"paths": [paths[2], "/gone", paths[0]]})
+        self.assertEqual(library(), [paths[2], paths[0], paths[1]])
+        config.register_game(self.root / "one", "renamed")
+        self.assertEqual(library(), [paths[2], paths[0], paths[1]])
+        self.request("/api/games/reorder", {"paths": "one"}, status=400)
+
+        self.assertEqual(config.sidebar_width(), 0)
+        self.request("/api/sidebar", {"width": 321})
+        self.assertEqual(config.sidebar_width(), 321)
+        for width in (-1, 1.5, True, "300", None, 10 ** 6):
+            self.request("/api/sidebar", {"width": width}, status=400)
+        self.request("/api/sidebar", {"width": 0})
+        self.assertEqual(config.sidebar_width(), 0)
+        config.window_file().write_text('{"sidebar_width": "1px; color: red"}')
+        self.assertEqual(config.sidebar_width(), 0)
+
+    def test_folder_browser_marks_games_already_in_the_library(self):
+        self.post_game("add")
+        (self.game.parent / "link").symlink_to(self.game)
+        (self.game.parent / "other").mkdir()
+        listing = self.request("/api/fs/list?" + urlencode({"path": self.game.parent}))
+        self.assertEqual({item["name"]: item["in_library"] for item in listing["dirs"]},
+                         {self.game.name: True, "link": True, "other": False})
 
     def test_folder_browser_reports_bad_paths_and_permissions(self):
         file = self.game / "notes.txt"
@@ -1715,12 +1883,14 @@ class EntryPointTests(IsolatedLibrary):
             cli.main(["--"])
             run.assert_called_once_with({}, [])
 
-    def test_initial_game_registered_and_selected_first(self):
+    def test_initial_game_registered_and_selected(self):
         config.register_game(self.root / "other", "Other")
         with mock.patch.object(display, "list_monitors", return_value={}):
-            games = web_gui.LauncherState(self.game).state()["games"]
-        self.assertEqual(games[0]["path"], self.path)
-        self.assertFalse(games[0]["has_spice_exe"])
+            state = web_gui.LauncherState(self.game).state()
+        self.assertEqual(state["selected"], self.path)
+        # The saved order stays as it is.
+        self.assertEqual([item["name"] for item in state["games"]][0], "Other")
+        self.assertFalse(state["games"][1]["has_spice_exe"])
         self.assertEqual(config.load_registry()[0].name, "Other")
 
     def test_app_window_and_fallbacks(self):

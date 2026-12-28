@@ -1408,7 +1408,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
     def run_script(phase: str) -> int:
         script, args = scripts[phase]
         return hooks.run_script(script, args=args, phase=phase, game_dir=game_dir, model=info.model, log=log,
-                                game_name=saved.name or game.default_name(game_dir, info.model), exit_code=game_rc)
+                                game_name=saved.name or config.automatic_name(game_dir, info.model), exit_code=game_rc)
 
     def run_post_exit() -> None:
         nonlocal post_rc, post_error

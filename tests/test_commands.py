@@ -225,6 +225,20 @@ class CommandTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no game"):
             commands.locate_game(str(self.root))
 
+    def test_add_all_skips_games_already_added(self):
+        arcade = self.iidx.parent
+        sdvx = self.add_game("Arcade/sdvx", "KFC", "soundvoltex.dll")
+        (arcade / "empty").mkdir()
+        (arcade / "link").symlink_to(sdvx)
+        self.assertIn("--all", self.invoke("add", str(arcade), status=1))
+        self.invoke("add", str(self.iidx), "My IIDX")
+        out = self.invoke("add", str(arcade), "--all")
+        self.assertIn(f"Already in your library: {self.iidx}", out)
+        self.assertEqual([(entry.path, entry.name) for entry in config.load_registry()],
+                         [(str(self.iidx), "My IIDX"), (str(sdvx), "SOUND VOLTEX")])
+        self.invoke("add", str(self.root), "--all", status=1)
+        self.invoke("add", str(arcade), "Name", "--all", status=1)
+
     def checks(self, *rounds):
         """Setup check results, one per call, each a list of (id, status, action)."""
         results = []

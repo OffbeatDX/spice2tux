@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" style="__SPICE2TUX_STYLE__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -41,7 +41,9 @@ svg { display: block; width: 18px; height: 18px; flex: none; fill: none; stroke:
 .spread { justify-content: space-between }
 .muted, small { color: var(--muted) }
 .eyebrow { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase }
-aside { position: fixed; inset: 0 auto 0 0; width: 250px; display: flex; flex-direction: column;
+/* Leave room for the game's own settings, however wide the player made the sidebar. */
+body { --sidebar-size: clamp(212px, var(--sidebar-width, 250px), min(560px, 100vw - 500px)) }
+aside { position: fixed; inset: 0 auto 0 0; width: var(--sidebar-size); display: flex; flex-direction: column;
         padding: 26px 16px 16px; background: var(--sidebar); border-right: 1px solid var(--line) }
 .brand { display: flex; align-items: center; gap: 12px; padding: 0 8px 27px; line-height: 1.2 }
 .brand strong { display: block; font-size: 18px; letter-spacing: -.03em }
@@ -50,14 +52,27 @@ aside { position: fixed; inset: 0 auto 0 0; width: 250px; display: flex; flex-di
 #add { background: #2f171b; border-color: #662b32; color: #ffb5b0; padding: 10px }
 #add:hover { background: #411e24 }
 .library-label { margin: 28px 8px 10px }
-nav { overflow-y: auto; flex: 1; scrollbar-width: thin }
+nav { overflow-y: auto; flex: 1; scrollbar-width: thin; user-select: none }
+#splitter { position: absolute; inset: 0 -5px 0 auto; width: 9px; cursor: col-resize; touch-action: none; z-index: 1 }
+#splitter::after { content: ""; position: absolute; inset: 0 3px; transition: background .14s }
+#splitter:hover::after, #splitter:active::after, #splitter:focus-visible::after { background: var(--accent) }
+#splitter:focus-visible { outline: none }
+#selection { padding: 10px 0 0 8px; font-size: 13px; flex-wrap: nowrap }
+#selection button { font-size: 13px; padding: 6px 11px }
 nav button:focus-visible, #folders button:focus-visible { outline-offset: -2px }
 nav button { width: 100%; text-align: left; background: none; border-color: transparent;
              justify-content: start; padding: 11px 9px; gap: 10px; margin-bottom: 5px }
+nav button[aria-pressed=true] { background: #2e1b1f; border-color: #55303a }
 nav button[aria-current=true] { background: #371a1f; border-color: #703038 }
+nav.dragging, nav.dragging button { cursor: grabbing }
+nav button.moving { opacity: .45 }
+nav button.drop-before { box-shadow: 0 -3px var(--accent) }
+nav button.drop-after { box-shadow: 0 3px var(--accent) }
 nav span { min-width: 0; flex: 1 }
-nav b, nav small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-nav b { font-weight: 610 }
+nav small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+/* The version comes last, so give long names a second line. */
+nav b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+        overflow-wrap: anywhere; font-weight: 610; line-height: 1.3 }
 nav small { font-size: 12px; font-weight: 450; margin-top: 2px }
 nav svg, h2 svg { color: var(--accent) }
 nav svg { width: 23px; height: 23px }
@@ -65,7 +80,7 @@ nav svg { width: 23px; height: 23px }
         border: 1px solid #ffffff1c; background: #2b2024 }
 .tile svg { width: 21px; height: 21px }
 #quit { justify-content: start; margin-top: 12px }
-main { margin-left: 250px; padding: clamp(20px, 2.8vw, 40px) clamp(20px, 3.5vw, 48px) }
+main { margin-left: var(--sidebar-size); padding: clamp(20px, 2.8vw, 40px) clamp(20px, 3.5vw, 48px) }
 #game { max-width: 1100px; margin: auto }
 h1 { font-size: clamp(26px, 3vw, 38px); line-height: 1.2; letter-spacing: -.035em; overflow-wrap: anywhere }
 h2 { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 640; letter-spacing: -.015em }
@@ -212,11 +227,12 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
 #folders .row + .row, #script-files .row + .row { border-top: 1px solid #ffffff0b }
 #folders .browse-folder, #script-files .browse-folder { flex: 1; display: grid; grid-template-columns: auto 1fr auto; text-align: left;
                   overflow-wrap: anywhere; background: none; border: none; font-weight: 450; padding: 10px 8px }
-#folders .add-folder { flex: none; font-size: 13px; padding: 5px 12px; color: #ffb5b0 }
+#folders input { margin: 0 6px 0 8px }
 #folders button:hover, #script-files button:hover { background: #332227 }
 #folders svg, #script-files svg { color: var(--accent) }
 #folders small, #script-files small { font-size: 12px; text-align: right }
 #folders small:not(.warning), #script-files small:not(.warning) { color: var(--green) }
+#folders small.owned { color: var(--muted) }
 #folders p, #script-files p { text-align: center; margin: 32px 0; color: var(--muted) }
 #folder-status, #script-status { font-size: 13px; margin: 14px 0; min-height: 2.9em; overflow-wrap: anywhere }
 #folder-status:empty, #folder-error:empty, #script-status:empty, #script-error:empty { display: none }
@@ -233,8 +249,9 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
          background: #352126; border: 1px solid #6b3b44; border-radius: 10px; padding: 14px 18px; box-shadow: 0 6px 28px #0007 }
 #closed { text-align: center; margin: 35vh auto }
 @media (max-width: 960px) {
-  aside { width: 212px; padding-inline: 10px }
-  main { margin-left: 212px; padding: 20px }
+  body { --sidebar-size: clamp(212px, var(--sidebar-width, 212px), 100vw - 500px) }
+  aside { padding-inline: 10px }
+  main { padding: 20px }
   .brand { gap: 8px }
   .brand strong { font-size: 16px }
   .card { padding: 16px }
@@ -248,10 +265,13 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
   .brand { padding: 0 }
   .brand svg { width: 30px }
   #quit { margin: 0 }
-  .library-label { display: none }
+  .library-label, #splitter { display: none }
+  #selection { grid-row: 3; grid-column: 1 / -1; padding-top: 0 }
   nav { grid-row: 2; grid-column: 1 / -1; display: flex; gap: 8px; overflow-x: auto }
   nav:empty { display: none }
   nav button { width: auto; max-width: 200px; flex: none; margin: 3px 0; padding: 8px 10px }
+  nav button.drop-before { box-shadow: -3px 0 var(--accent) }
+  nav button.drop-after { box-shadow: 3px 0 var(--accent) }
   main { margin: 0; padding: 16px }
   #welcome { min-height: 65vh }
 }
@@ -326,7 +346,14 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
   <button id="add"><svg><use href="#plus"/></svg>Add Game</button>
   <div class="spread library-label eyebrow">Library<span id="count"></span></div>
   <nav id="library" aria-label="Saved games"></nav>
+  <div class="spread" id="selection" hidden>
+    <span id="selection-count" role="status"></span>
+    <button class="danger" id="remove-marked">Remove</button>
+  </div>
   <button class="quiet" id="quit"><svg viewBox="0 0 24 24"><path d="M12 3v9M6 6a9 9 0 1 0 12 0"/></svg>Quit</button>
+  <div id="splitter" role="separator" aria-orientation="vertical" aria-label="Sidebar width" tabindex="0"
+       aria-valuemin="212" aria-valuemax="560" aria-valuenow="250"
+       title="Drag to resize. Double-click to reset."></div>
 </aside>
 <main>
   <section id="welcome" hidden>
@@ -605,6 +632,9 @@ const fixes = {
 const installActions = ["install-spice2x", "install-nvidia-stubs", "install-dxvk", "install-directx",
   "install-lavfilters"];
 const launchModes = new Map();
+// Paths highlighted in the library. The open game is always one of them.
+const marked = new Set();
+let anchor = "";
 const flagsUnsaved = "Not saved. Check Advanced.";
 
 async function api(route, body, options) {
@@ -683,17 +713,23 @@ function icon(name) {
 
 function renderLibrary() {
   $("count").textContent = games.length;
+  for (const path of marked) if (!games.some(game => game.path === path)) marked.delete(path);
+  $("selection").hidden = marked.size < 2;
+  $("selection-count").textContent = marked.size < 2 ? "" : marked.size + " selected";
+  $("remove").hidden = marked.size > 1;
   const library = $("library");
   // A blur-triggered save can finish between pointerdown and click on a library button.
   for (const [index, game] of games.entries()) {
     const button = library.children[index] || document.createElement("button");
     const text = document.createElement("span");
     const title = document.createElement("b");
-    title.textContent = game.name;
+    // Let names like DanceDanceRevolution wrap between their words.
+    title.textContent = game.name.replace(/([a-z])(?=[A-Z])/g, "$1\u200b");
     text.append(title);
     const duplicate = games.some(other => other !== game && other.name === game.name);
     const subtitle = document.createElement("small");
-    subtitle.textContent = [game.model || "No game code", ...(duplicate ? [game.path.split("/").slice(-2).join("/")] : [])].join(" · ");
+    const code = [game.model || "No game code", ...(game.date_code ? [game.date_code] : [])].join(" - ");
+    subtitle.textContent = [code, ...(duplicate ? [game.path.split("/").slice(-2).join("/")] : [])].join(" · ");
     text.append(subtitle);
     const tile = document.createElement("div");
     tile.className = "tile";
@@ -703,14 +739,204 @@ function renderLibrary() {
     button.title = game.path;
     button.classList.toggle("running", running.has(game.path));
     button.setAttribute("aria-current", String(game === selected));
-    button.onclick = async () => {
-      if (game !== selected && await flushSettings({leaving: true})) selectGame(game);
-    };
+    button.setAttribute("aria-pressed", String(marked.has(game.path)));
+    button.classList.toggle("moving", Boolean(drag?.moving?.has(game.path)));
+    button.onclick = event => markGame(game, event);
     if (!button.parentNode) library.append(button);
   }
   while (library.children.length > games.length) library.lastChild.remove();
-  library.querySelector('[aria-current=true]')?.scrollIntoView({block: "nearest", inline: "nearest", container: "nearest"});
 }
+
+function showInLibrary(game) {
+  $("library").children[games.indexOf(game)]?.scrollIntoView({block: "nearest", inline: "nearest", container: "nearest"});
+}
+
+function setMarked(paths) {
+  marked.clear();
+  for (const path of paths) marked.add(path);
+}
+
+// Click, Ctrl+click and Shift+click work like in a file manager.
+let markRequest = 0;
+async function markGame(game, {shiftKey = false, ctrlKey = false, metaKey = false} = {}) {
+  const request = ++markRequest;
+  const adding = ctrlKey || metaKey;
+  let next = new Set([game.path]);
+  if (shiftKey) {
+    const ends = [Math.max(0, games.findIndex(item => item.path === anchor)), games.indexOf(game)];
+    const range = games.slice(Math.min(...ends), Math.max(...ends) + 1).map(item => item.path);
+    next = new Set(adding ? [...marked, ...range] : range);
+  } else if (adding) {
+    next = new Set(marked);
+    if (!next.delete(game.path)) next.add(game.path);
+    if (!next.size) return;
+  }
+  const open = next.has(selected?.path) ? selected : next.has(game.path) ? game
+    : games.find(item => next.has(item.path));
+  if (open !== selected && !await flushSettings({leaving: true})) return;
+  if (request !== markRequest) return;  // Something else was clicked during the save.
+  if (!shiftKey) anchor = game.path;
+  setMarked(next);
+  if (open !== selected) selectGame(open, {keepMarks: true});
+  else renderLibrary();
+}
+
+let orderSave = Promise.resolve();
+// Put games in front of the one at this position, keeping their own order.
+function moveGames(paths, index) {
+  const moving = games.filter(game => paths.has(game.path));
+  const next = games.slice(index).find(game => !paths.has(game.path));
+  const order = games.filter(game => !paths.has(game.path));
+  order.splice(next ? order.indexOf(next) : order.length, 0, ...moving);
+  if (order.every((game, i) => game === games[i])) return;
+  games = order;
+  renderLibrary();
+  const saved = order.map(game => game.path);
+  orderSave = orderSave.then(() => api("games/reorder", {paths: saved}, {keepalive: true}))
+    .catch(() => toast("Couldn’t save the order of your games."));
+}
+
+$("library").onkeydown = event => {
+  const buttons = [...$("library").children];
+  const index = buttons.indexOf(document.activeElement);
+  const game = games[index];
+  if (!game || drag?.moving) return;
+  const ctrl = event.ctrlKey || event.metaKey;
+  const steps = {ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1, Home: -games.length, End: games.length};
+  if (event.altKey) {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const paths = marked.has(game.path) ? marked : new Set([game.path]);
+    const places = games.flatMap((item, i) => paths.has(item.path) ? [i] : []);
+    moveGames(paths, event.key === "ArrowUp" ? Math.max(0, places[0] - 1) : places.at(-1) + 2);
+    $("library").children[games.indexOf(game)].focus();
+  } else if (event.key === "Delete") {
+    if (marked.has(game.path)) removeMarked();
+    else perform($("remove-marked"), () => removeGames([game]));
+  } else if (ctrl && event.key.toLowerCase() === "a") {
+    setMarked(games.map(item => item.path));
+    renderLibrary();
+  } else if (ctrl && event.key === " ") {
+    markGame(game, event);
+  } else if (event.key === "Escape" && marked.size > 1) {
+    markGame(selected);
+  } else if (event.key in steps) {
+    const target = Math.min(games.length - 1, Math.max(0, index + steps[event.key]));
+    buttons[target].focus();
+    if (event.shiftKey || !ctrl) markGame(games[target], {shiftKey: event.shiftKey, ctrlKey: ctrl});
+  } else {
+    return;
+  }
+  event.preventDefault();
+};
+
+// Dragging a game moves it, along with any others highlighted with it. Touch still scrolls the list.
+let drag = null, dragged = false;
+function placeDrop() {
+  const across = matchMedia("(max-width: 770px)").matches;
+  const buttons = [...$("library").children];
+  const index = buttons.findIndex(button => {
+    const box = button.getBoundingClientRect();
+    return across ? drag.x < box.left + box.width / 2 : drag.y < box.top + box.height / 2;
+  });
+  drag.index = index < 0 ? buttons.length : index;
+  for (const [i, button] of buttons.entries()) {
+    button.classList.toggle("drop-before", i === drag.index);
+    button.classList.toggle("drop-after", i === buttons.length - 1 && drag.index === buttons.length);
+  }
+}
+function scrollWhileDragging() {
+  if (!drag?.moving) return;
+  const list = $("library"), box = list.getBoundingClientRect();
+  const speed = (position, start, end) => position < start + 28 ? -7 : position > end - 28 ? 7 : 0;
+  list.scrollBy(speed(drag.x, box.left, box.right), speed(drag.y, box.top, box.bottom));
+  placeDrop();
+  requestAnimationFrame(scrollWhileDragging);
+}
+function endDrag(drop) {
+  const {moving, index} = drag || {};
+  drag = null;
+  if (!moving) return;
+  // The browser still sends a click for this release.
+  dragged = true;
+  setTimeout(() => dragged = false);
+  $("library").classList.remove("dragging");
+  for (const button of $("library").children) button.classList.remove("moving", "drop-before", "drop-after");
+  if (drop) moveGames(moving, index);
+}
+$("library").addEventListener("click", event => {
+  if (dragged) event.stopPropagation();
+}, true);
+$("library").onpointerdown = event => {
+  const game = games[[...$("library").children].indexOf(event.target.closest("#library > button"))];
+  if (game && event.button === 0 && event.pointerType !== "touch") drag = {path: game.path, x: event.clientX, y: event.clientY};
+};
+document.addEventListener("pointermove", event => {
+  if (!drag) return;
+  if (!event.buttons) return endDrag(false);
+  if (!drag.moving) {
+    if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
+    drag.moving = marked.has(drag.path) ? new Set(marked) : new Set([drag.path]);
+    $("library").setPointerCapture(event.pointerId);
+    $("library").classList.add("dragging");
+    renderLibrary();
+    requestAnimationFrame(scrollWhileDragging);
+  }
+  drag.x = event.clientX;
+  drag.y = event.clientY;
+  placeDrop();
+});
+document.addEventListener("pointerup", () => endDrag(true));
+document.addEventListener("pointercancel", () => endDrag(false));
+$("library").addEventListener("lostpointercapture", () => endDrag(false));
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !drag?.moving) return;
+  event.stopPropagation();
+  endDrag(false);
+}, true);
+
+// The page limits how wide this ends up, so read the size back.
+const sidebar = document.querySelector("aside");
+let sidebarSave = Promise.resolve(), sidebarTimer;
+function describeSidebar() {
+  $("splitter").setAttribute("aria-valuenow", sidebar.offsetWidth);
+}
+// Leave out the width to go back to the default.
+function resizeSidebar(width) {
+  if (width !== undefined) document.documentElement.style.setProperty("--sidebar-width", Math.max(1, Math.round(width)) + "px");
+  else document.documentElement.style.removeProperty("--sidebar-width");
+  describeSidebar();
+}
+function saveSidebar(width = sidebar.offsetWidth) {
+  clearTimeout(sidebarTimer);
+  resizeSidebar(width || undefined);
+  sidebarSave = sidebarSave.then(() => api("sidebar", {width}, {keepalive: true}))
+    .catch(() => toast("Couldn’t save the sidebar’s width."));
+}
+$("splitter").onpointerdown = event => {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  const offset = sidebar.offsetWidth - event.clientX;
+  let moved = false;
+  $("splitter").setPointerCapture(event.pointerId);
+  $("splitter").onpointermove = ({clientX}) => {
+    moved ||= clientX !== event.clientX;
+    if (moved) resizeSidebar(clientX + offset);
+  };
+  $("splitter").onlostpointercapture = () => {
+    $("splitter").onpointermove = $("splitter").onlostpointercapture = null;
+    if (moved) saveSidebar();
+  };
+};
+$("splitter").ondblclick = () => saveSidebar(0);
+$("splitter").onkeydown = event => {
+  const step = {ArrowLeft: -16, ArrowRight: 16}[event.key];
+  if (event.altKey || !step && event.key !== "Home") return;
+  event.preventDefault();
+  if (!step) return saveSidebar(0);
+  resizeSidebar(sidebar.offsetWidth + step);
+  clearTimeout(sidebarTimer);
+  sidebarTimer = setTimeout(() => saveSidebar(), 300);
+};
 
 function canFix(item) {
   return item.action && capabilities[fixes[item.action]?.cap];
@@ -1035,12 +1261,17 @@ function updateSettings(game) {
   updateAdvancedBadge();
 }
 
-function selectGame(game) {
+function selectGame(game, {keepMarks = false} = {}) {
   clearTimeout(saveTimer);
   dirty = false;
   saveStatus("");
   selected = game;
+  if (!keepMarks) {
+    setMarked(game ? [game.path] : []);
+    anchor = game?.path || "";
+  }
   renderLibrary();
+  showInLibrary(game);
   $("game").hidden = !game;
   $("welcome").hidden = Boolean(game);
   if (!game) return;
@@ -1072,19 +1303,36 @@ async function start() {
   for (const element of document.querySelectorAll("[data-cap]")) {
     element.hidden = !state.capabilities[element.dataset.cap];
   }
-  selectGame(games[0]);
+  describeSidebar();
+  selectGame(games.find(game => game.path === state.selected) || games[0]);
 }
 
-async function addGame(path) {
+async function addGames(paths) {
   if (!await flushSettings({leaving: true})) return;
-  const game = await api("games/add", {path});
-  games = games.filter(item => item.path !== game.path);
-  games.push(game);
-  reports.delete(game.path);
-  fingerprints.delete(game.path);
-  $("picker").close();
-  selectGame(game);
-  toast("Added " + game.name + " to your library.");
+  const added = [];
+  const failed = [];
+  for (const path of paths) {
+    try {
+      const game = await api("games/add", {path});
+      // Keep the place of a game that was already there, like the saved library does.
+      const index = games.findIndex(item => item.path === game.path);
+      games.splice(index < 0 ? games.length : index, 1, game);
+      reports.delete(game.path);
+      fingerprints.delete(game.path);
+      // Two links can lead to the same folder.
+      const same = added.findIndex(item => item.path === game.path);
+      added.splice(same < 0 ? added.length : same, 1, game);
+    } catch (error) {
+      if (paths.length === 1) throw error;
+      failed.push(path + "\n" + error.message);
+    }
+  }
+  if (added.length) {
+    $("picker").close();
+    selectGame(added[0]);
+    toast("Added " + (added.length > 1 ? added.length + " games" : added[0].name) + " to your library.");
+  }
+  if (failed.length) notice("Some games weren’t added", failed.join("\n\n"));
 }
 
 let browseRequest = 0;
@@ -1115,7 +1363,7 @@ async function browse(path, fromNativePicker = false) {
     if (request !== browseRequest) return;
     const modules = folder.has_game_data && !folder.has_spice && /\/modules$/i.test(folder.path);
     if (fromNativePicker && !modules && (folder.has_game_data || folder.has_spice)) {
-      await addGame(folder.path);
+      await addGames([folder.path]);
       return;
     }
     if (!$("picker").open) $("picker").showModal();
@@ -1123,9 +1371,22 @@ async function browse(path, fromNativePicker = false) {
     showFolderName();
     const status = $("folder-status");
     const recognized = folder.has_spice || (folder.has_game_data && !modules);
-    $("select").classList.toggle("primary", recognized);
-    $("select").textContent = recognized ? "Add This Folder" : "Add Anyway";
     const gamesInside = !modules && folder.dirs.some(dir => dir.has_game_data || dir.has_spice);
+    const newGames = folder.dirs.filter(dir => dir.has_game_data && !dir.in_library);
+    const boxes = [];
+    // Ticked games come first, then this folder if it's a game, then every new game inside it.
+    const updateSelect = () => {
+      const ticked = boxes.filter(box => box.checked).map(box => box.value);
+      const inside = gamesInside && !recognized;
+      const paths = ticked.length ? ticked : inside ? newGames.map(dir => dir.path) : [folder.path];
+      const count = paths.length === 1 ? "Game" : paths.length + " Games";
+      $("select").textContent = ticked.length ? "Add " + count : !inside ? recognized ? "Add This Folder" : "Add Anyway"
+        : paths.length > 1 ? "Add All " + count : "Add Game";
+      $("select").classList.toggle("primary", recognized || inside || ticked.length > 0);
+      // Don't offer a game's own modules folder as a game.
+      $("select").disabled = !paths.length || (modules && !recognized);
+      $("select").onclick = () => perform($("select"), () => addGames(paths));
+    };
     if (modules) {
       status.className = "warning";
       status.textContent = "Go up one level to add the game folder that contains modules.";
@@ -1137,7 +1398,10 @@ async function browse(path, fromNativePicker = false) {
       status.className = "warning";
       status.textContent = "spice2x is here, but we couldn’t identify the game.";
     } else if (gamesInside) {
-      status.textContent = "Choose a game above or open a folder to keep looking.";
+      status.textContent = newGames.length > 1 ? "Add them all, or tick the ones you want."
+        : newGames.length || folder.dirs.some(dir => dir.has_spice && !dir.has_game_data && !dir.in_library)
+          ? "Choose a game above or open a folder to keep looking."
+          : "The games here are already in your library.";
     } else {
       status.textContent = "No game found here. Look for a folder with modules or the game’s DLL files.";
     }
@@ -1158,12 +1422,18 @@ async function browse(path, fromNativePicker = false) {
         label.textContent = dir.has_game_data ? title + (dir.has_spice ? " + spice2x" : "") : "spice2x only";
         if (!dir.has_game_data) label.className = "warning";
         button.append(label);
-        const add = document.createElement("button");
-        add.className = "add-folder";
-        add.textContent = "Add";
-        add.setAttribute("aria-label", "Add " + dir.name);
-        add.onclick = () => perform(add, () => addGame(dir.path));
-        row.append(add);
+        if (dir.in_library) {
+          label.className = "owned";
+          label.textContent = "In your library";
+        } else {
+          const box = document.createElement("input");
+          box.type = "checkbox";
+          box.value = dir.path;
+          box.setAttribute("aria-label", "Add " + dir.name);
+          box.onchange = updateSelect;
+          boxes.push(box);
+          row.prepend(box);
+        }
       }
       $("folders").append(row);
     }
@@ -1173,8 +1443,7 @@ async function browse(path, fromNativePicker = false) {
       $("folders").append(empty);
     }
     $("folders").scrollTop = 0;
-    // Don't offer the parent of a game, or a game's own modules folder, as a game.
-    $("select").disabled = !recognized && (modules || gamesInside);
+    updateSelect();
   } catch (error) {
     if (request !== browseRequest) return;
     if (!$("picker").open) throw error;
@@ -1200,7 +1469,6 @@ $("browse").onsubmit = event => {
 };
 $("picker").onclose = () => { browseRequest++; };
 $("cancel").onclick = () => $("picker").close();
-onClick("select", () => addGame($("location").value));
 
 let scriptBrowseRequest = 0, scriptTarget = null;
 async function applyPickedScript(input, path) {
@@ -1293,21 +1561,38 @@ $("script-browse").onsubmit = event => {
 };
 $("script-picker").onclose = () => { scriptBrowseRequest++; };
 $("script-cancel").onclick = () => $("script-picker").close();
-onClick("remove", async () => {
-  const game = selected;
-  if (!confirm("Remove " + game.name + " from your library? Your files and saved settings will stay where they are.")) return;
+async function removeGames(list) {
+  const several = list.length > 1;
+  const names = list.slice(0, 12).map(game => game.name);
+  if (list.length > names.length) names.push("and " + (list.length - names.length) + " more");
+  if (!confirm("Remove " + (several ? list.length + " games" : names[0]) + " from your library? " +
+               "Your files and saved settings will stay where they are." + (several ? "\n\n" + names.join("\n") : ""))) return;
   if (!await flushSettings({leaving: true})) return;
-  await api("games/remove", {path: game.path});
-  games = games.filter(item => item !== game);
-  reports.delete(game.path);
-  fingerprints.delete(game.path);
-  stopping.delete(game.path);
-  exits.delete(game.path);
-  launchModes.delete(game.path);
-  if (game === selected) selectGame(games[0]);
+  const focused = $("library").contains(document.activeElement);
+  const index = games.indexOf(list[0]);
+  const removed = [], failed = [];
+  for (const game of list) {
+    try {
+      await api("games/remove", {path: game.path});
+      removed.push(game);
+    } catch (error) {
+      if (!several) throw error;
+      failed.push(game.name + "\n" + error.message);
+    }
+  }
+  games = games.filter(game => !removed.includes(game));
+  for (const {path} of removed) {
+    for (const saved of [reports, fingerprints, stopping, exits, launchModes]) saved.delete(path);
+  }
+  if (removed.includes(selected)) selectGame(games[Math.min(index, games.length - 1)]);
   else renderLibrary();
-  toast("Removed " + game.name + " from your library.");
-});
+  if (focused) $("library").children[games.indexOf(selected)]?.focus();
+  if (removed.length) toast("Removed " + (removed.length > 1 ? removed.length + " games" : removed[0].name) + " from your library.");
+  if (failed.length) notice("Some games weren’t removed", failed.join("\n\n"));
+}
+const removeMarked = () => perform($("remove-marked"), () => removeGames(games.filter(game => marked.has(game.path))));
+$("remove-marked").onclick = removeMarked;
+onClick("remove", () => removeGames([selected]));
 
 function saveStatus(message, warning = false) {
   clearTimeout(statusTimer);
@@ -1350,12 +1635,20 @@ function pendingConfig(game) {
   return config;
 }
 
+// A new automatic name must reach the name field too, or the next save would store the old one as the player's choice.
+function updateGame(game, updated) {
+  const field = $("settings").elements.name;
+  const unedited = game === selected && field.value === game.name;
+  Object.assign(game, updated);
+  if (unedited && field.value !== game.name) field.value = game.name;
+}
+
 async function saveSettings(game) {
   const config = pendingConfig(game);
   dirty = false;
   saveStatus("Saving…");
   try {
-    Object.assign(game, await api("games/config", {path: game.path, config}));
+    updateGame(game, await api("games/config", {path: game.path, config}));
   } catch (error) {
     if (game !== selected) return false;
     dirty = true;
@@ -1444,7 +1737,7 @@ async function refreshGame(game) {
   const updated = await api("games/info?path=" + encodeURIComponent(game.path));
   // A concurrent save or install supersedes this snapshot.
   if (game.saving || game.config !== config || !games.includes(game)) return false;
-  Object.assign(game, updated);
+  updateGame(game, updated);
   renderLibrary();
   if (game === selected) {
     showTitle(game);
@@ -1632,7 +1925,7 @@ async function runFixes(actions) {
       const result = await api("actions/" + action, {path: game.path, channel, approved});
       if (!result.ok) throw new Error(result.message);
       if (result.game) {
-        Object.assign(game, result.game);
+        updateGame(game, result.game);
         invalidateHealth(game.path);
         if (result.stubs_installed || action === "fix-lights") sharedChanged = true;
         if (game === selected) {

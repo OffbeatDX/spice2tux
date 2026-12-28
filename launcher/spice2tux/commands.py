@@ -242,7 +242,7 @@ def save_settings(folder: Path, changes: dict[str, str]) -> None:
     for key, value in sizes.items():
         buffers[key].save(buffers[key].default if value in ("", "default") else value)
     if "name" in parsed:
-        name = saved.name or game.default_name(folder, entry["model"])
+        name = saved.name or config.automatic_name(folder, entry["model"])
         config.register_game(folder, name, entry["model"], entry["profile"])
 
 
@@ -380,28 +380,39 @@ def run_fix(action: str, folder: Path, yes: bool, approved: list[str] | None = N
 
 # --- Guided setup ---------------------------------------------------------------------------------
 
-def locate_game(text: str) -> Path:
-    """Accept a dragged or quoted path, and the folder just above or below the game."""
+def _find_folder(text: str) -> Path:
+    """Accept a dragged or quoted path."""
     path = Path(text).expanduser()
     if not path.is_dir():
         with_quotes_removed = "".join(shlex.split(text)) if text[:1] in "'\"" or "\\" in text else text
         path = Path(with_quotes_removed).expanduser()
     if not path.is_dir():
         raise ValueError(f"Can't find the folder {text}")
-    path = path.resolve()
+    return path.resolve()
+
+
+def _games_inside(path: Path) -> list[Path]:
+    """The games one level down, each once even if there are links to it."""
+    try:
+        return list(dict.fromkeys(child.resolve() for child in sorted(path.iterdir()) if game.detect_game_data(child)))
+    except OSError as err:
+        raise ValueError(f"Can't open {path}: {err.strerror}") from None
+
+
+def locate_game(text: str) -> Path:
+    """Accept the game's folder, or the one just above or below it."""
+    path = _find_folder(text)
     if path.name.casefold() == "modules" and game.detect_game_data(path.parent):
         return path.parent
     if game.detect_game_data(path):
         return path
-    try:
-        inside = [child for child in sorted(path.iterdir()) if game.detect_game_data(child)]
-    except OSError as err:
-        raise ValueError(f"Can't open {path}: {err.strerror}") from None
+    inside = _games_inside(path)
     if len(inside) == 1:
         return inside[0]
     if inside:
         raise ValueError("There's more than one game in there. Choose one of these folders:\n"
-                         + "\n".join(f"  {child}" for child in inside))
+                         + "\n".join(f"  {child}" for child in inside)
+                         + f"\nTo add them all: spice2tux add {shlex.quote(str(path))} --all")
     raise ValueError(f"There's no game spice2x supports in {path}. Choose the folder with the game's DLL files "
                      "or a modules folder.")
 
@@ -625,10 +636,30 @@ def list_games(args: list[str]) -> int:
     return 0
 
 
+def _add_all(path: Path) -> int:
+    inside = [] if game.detect_game_data(path) else _games_inside(path)
+    folders = inside or [locate_game(str(path))]
+    library = {entry.path for entry in config.load_registry()}
+    status = 0
+    for folder in folders:
+        if str(folder) in library:
+            print(f"Already in your library: {folder}")
+            continue
+        try:
+            print(f"Added {web_gui._register(folder)['name']} from {folder}")
+        except (OSError, ValueError) as err:
+            print(f"Couldn't add {folder}: {err}", file=sys.stderr)
+            status = 1
+    print("Finish each new game with: spice2tux setup GAME")
+    return status
+
+
 def add(args: list[str]) -> int:
-    _switches(args)
-    if not 1 <= len(args) <= 2:
-        raise ValueError("Usage: spice2tux add FOLDER [NAME]")
+    which, args = _switches(args, "--all")
+    if not 1 <= len(args) <= 2 or (which and len(args) == 2):
+        raise ValueError("Usage: spice2tux add FOLDER [NAME], or spice2tux add FOLDER --all")
+    if which:
+        return _add_all(_find_folder(args[0]))
     folder = locate_game(args[0])
     entry = web_gui._register(folder)
     if len(args) == 2:
@@ -824,7 +855,9 @@ The game's log is printed while it runs. `spice2tux log` shows it again later.
     "configure": Command(configure, "configure [GAME] [options]", "Open spicecfg for controls, patches and options",
                          _GAME_HELP + cli.LAUNCH_OPTIONS),
     "list": Command(list_games, "list", "Show your games"),
-    "add": Command(add, "add FOLDER [NAME]", "Add a game without the guided setup"),
+    "add": Command(add, "add FOLDER [NAME] | --all", "Add a game without the guided setup", """
+  --all   Add every game in FOLDER, one level down. Games already in your library are skipped.
+"""),
     "remove": Command(remove, "remove GAME", "Take a game out of your library, and keep its files"),
     "settings": Command(settings, "settings [GAME] [NAME=VALUE...]", "Show or change a game's settings",
                         _GAME_HELP + "\nSettings:\n" + "".join(
