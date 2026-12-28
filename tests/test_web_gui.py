@@ -1083,7 +1083,7 @@ class ServerTests(IsolatedLibrary):
             before = snapshot()
             result = self.request(route)
             self.assertEqual(snapshot(), before)
-            self.assertEqual(set(result), {"fingerprint"})
+            self.assertEqual(set(result), {"fingerprint", "folder_missing"})
             self.assertRegex(result["fingerprint"], "^[0-9a-f]+$")
             return result["fingerprint"]
 
@@ -1634,6 +1634,61 @@ class ServerTests(IsolatedLibrary):
         for name, text in (("launcher.1.log", "launcher.1.log"), ("secret.log", ""), ("../config.json", "")):
             query = urlencode({"path": self.path, "log": name})
             self.assertEqual(self.request("/api/games/log?" + query)["log"], text)
+
+    def test_locate_moves_a_game_that_went_missing(self):
+        self.make_iidx()
+        (self.game / "bm2dx.dll").write_bytes(PE64)
+        self.post_game("add")
+        self.post_game("config", config={"fps": True})
+        self.assertFalse(self.request("/api/state")["games"][0]["folder_missing"])
+        new = self.root / "Games/moved"
+        self.post_game("locate", folder=str(new), status=400)
+        self.game.rename(new)
+        self.assertTrue(self.request("/api/state")["games"][0]["folder_missing"])
+        self.assertTrue(self.request("/api/games/fingerprint?" + urlencode({"path": self.path}))["folder_missing"])
+        self.assertIn("no game", self.post_game("locate", folder=str(self.root), status=400)["error"])
+        with mock.patch.object(web_gui, "shortcuts", shortcuts), \
+                mock.patch.object(shortcuts, "move_steam_shortcuts", side_effect=RuntimeError("open")):
+            result = self.post_game("locate", folder=str(new / "modules/.."))
+        self.assertIn("Exit Steam", result["message"])
+        self.assertEqual(result["game"]["path"], str(new))
+        self.assertTrue(result["game"]["config"]["fps"])
+        self.assertFalse(result["game"]["folder_missing"])
+        self.post_game("locate", folder=str(new), status=404)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to check missing folders")
+    def test_missing_folder_offers_to_locate_it(self):
+        self.run_gui_script("""
+            for (const id of ["locate", "select", "details-toggle", "check", "diagnostics", "install-all", "stop", "remove"]) {
+                Object.assign($(id), {hasAttribute: () => false, setAttribute() {}, removeAttribute() {}});
+            }
+            for (const id of ["required", "folders"]) Object.assign($(id), {replaceChildren() {}});
+            $("picker").close = () => {};
+            toast = () => {};
+            const old = selected;
+            const requests = [];
+            const moved = {...old, path: "/new"};
+            api = async (url, data) => {
+                requests.push([url, data]);
+                if (url.startsWith("games/fingerprint")) return {fingerprint: "a", folder_missing: true};
+                if (url === "games/pick-folder") return {path: "/new"};
+                if (url === "games/locate") return {game: moved, message: ""};
+                throw new Error("Unexpected " + url);
+            };
+            await syncSetup();
+            assert.ok(!$("locate").hidden);
+            assert.ok($("settings").hidden);  // They can't be saved without the folder.
+            assert.match(showReadiness(), /Locate/);  // This keeps Play disabled.
+            assert.match($("health-title").textContent, /folder/);
+            assert.equal(requests.length, 1);  // There's nothing to check without the folder.
+
+            let shown;
+            selectGame = game => shown = game;
+            await $("locate").onclick();
+            assert.deepEqual(requests.at(-1), ["games/locate", {path: old.path, folder: "/new"}]);
+            assert.equal(shown, moved);
+            assert.ok(games.includes(moved) && !games.includes(old));
+        """)
 
     def test_log_folder_opens_or_says_where_it_is(self):
         route = "/api/actions/open-logs"

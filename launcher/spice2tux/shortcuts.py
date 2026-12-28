@@ -1,4 +1,5 @@
 """Desktop menu entries and Steam non-Steam shortcuts for individual games."""
+import contextlib
 import hashlib
 import os
 from pathlib import Path
@@ -123,6 +124,32 @@ def find_desktop_shortcuts(applications_dir: Path) -> list[Path]:
             if re.fullmatch(r"spice2tux-.+-[0-9a-f]{16}\.desktop", path.name):
                 found.append(path)
     return found
+
+
+def _follow_move(text: str, old: Path, new: Path, quote) -> str:
+    """Replace a folder in a command line, whether or not it was written with quotes."""
+    text = text.replace(quote(str(old)), quote(str(new)))
+    replacement = str(new) if re.fullmatch(r"[\w./:@+,-]+", str(new)) else quote(str(new))
+    return re.sub(r"(?<![^\s=])" + re.escape(str(old)) + r"(?=\s|$)", lambda _: replacement, text)
+
+
+def move_desktop_shortcuts(old: Path, new: Path, applications_dir: Path | None = None) -> int:
+    """Make a moved game's menu and desktop shortcuts open its new folder."""
+    if applications_dir is None:
+        applications_dir = _desktop_paths(new, "", None)[0].parent
+    before, after = (slugify("", folder)[-16:] for folder in (old, new))
+    moved = 0
+    for path in find_desktop_shortcuts(applications_dir):
+        if not path.stem.endswith(f"-{before}"):
+            continue
+        destination = path.with_name(path.name.replace(f"-{before}.desktop", f"-{after}.desktop"))
+        _check_destination(destination, new)
+        lines = [_follow_move(line, old, new, lambda value: desktop_exec_quote([value]))
+                 if line.startswith("Exec=") else line for line in path.read_text(encoding="utf-8").split("\n")]
+        _atomic_write(destination, "\n".join(lines).encode("utf-8"), path.stat().st_mode & 0o777)
+        path.unlink()
+        moved += 1
+    return moved
 
 
 def parse_binary_vdf(data: bytes) -> dict:
@@ -357,6 +384,48 @@ def remove_from_steam(paths: list[Path]) -> None:
         if not backup.exists():
             _atomic_write(backup, original)
         _atomic_write(path, dump_binary_vdf(root))
+
+
+def move_steam_shortcuts(old: Path, new: Path, launcher_bin: str | Path, *,
+                         userdata_dirs: list[Path] | None = None, check_running: bool = True) -> int:
+    """Make a moved game's Steam entries open its new folder, keeping their name, artwork and play time.
+
+    Steam must be closed, but only if there's something to change.
+    """
+    changes = []
+    exe = _double_quote(str(launcher_bin))
+    for user in find_steam_userdata_dirs() if userdata_dirs is None else userdata_dirs:
+        path = user / "config/shortcuts.vdf"
+        try:
+            original = path.read_bytes()
+            root = parse_binary_vdf(original)
+        except (OSError, ValueError):
+            continue  # Without a readable library there's no entry to fix.
+        entries = root.get("shortcuts")
+        found = [entry for entry in entries.values() if isinstance(entry, dict) and _matches_game(entry, old, exe)
+                 ] if isinstance(entries, dict) else []
+        for entry in found:
+            for key, value in entry.items():
+                if key.lower() in ("startdir", "launchoptions") and isinstance(value, str):
+                    moved = _follow_move(value, old, new, _double_quote)
+                    if str(old) in moved and key.lower() == "launchoptions":
+                        # Written with other quotes, so take it apart and put it back together.
+                        with contextlib.suppress(ValueError):
+                            moved = shlex.join(
+                                re.sub(rf"^(--game=)?{re.escape(str(old))}$", lambda m: (m[1] or "") + str(new), arg)
+                                for arg in shlex.split(value))
+                    entry[key] = moved
+        if found:
+            changes.append((path, original, dump_binary_vdf(root), len(found)))
+    if changes and check_running and is_steam_running():
+        raise RuntimeError(STEAM_RUNNING_MESSAGE)
+    for path, original, updated, _ in changes:
+        _check_destination(path, new)
+        backup = path.with_suffix(".vdf.bak")
+        if not backup.exists():
+            _atomic_write(backup, original)
+        _atomic_write(path, updated)
+    return sum(count for *_, count in changes)
 
 
 def add_to_steam(

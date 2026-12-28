@@ -271,6 +271,7 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
     buffers = config.buffer_prefs(state_dir, info.profile, {})
     return {
         **asdict(entry), "config": asdict(saved),
+        "folder_missing": not folder.is_dir(),
         "has_spice_exe": (folder / (saved.exe or (detected.spice_exe if detected else "spice64.exe"))).is_file(),
         "has_game_data": detected is not None,
         "detected_title": version_name(detected.title, date) if detected else "",
@@ -422,6 +423,41 @@ def _check(folder: Path) -> dict:
     }
 
 
+def _locate(old: Path, new: Path) -> tuple[dict, str]:
+    """Point a missing game at its folder's new place. Returns the game, and what's left to do for Steam."""
+    entry = next((entry for entry in config.load_registry() if entry.path == str(old)), None)
+    if entry is None:
+        raise RequestError(404, "Select a game from your library.")
+    if old.is_dir():
+        raise ValueError(f"{entry.name} is still in {old}. To add another copy, use Add Game.")
+    if new.name.casefold() == "modules" and game.detect_game_data(new.parent):
+        new = new.parent
+    if any(other.path == str(new) for other in config.load_registry()):
+        raise ValueError("That folder is already in your library. Remove it from the library first, then try again.")
+    if not new.is_dir() or not (detected := game.detect_game_data(new)):
+        raise ValueError(f"There’s no game in {new}. Choose the folder that contains modules or the game’s DLL files.")
+    state_dir = config.game_state_dir(old)
+    saved = config.load_game_config(state_dir)
+    prefix = _prefix(state_dir, saved)
+    # The game's own flags can point to another config file, which may not be there anymore.
+    models = {game.resolve_game(new, prefix, args).model
+              for args in (config.follow_move(saved, old, new).extra_spice_args, [])} - {""}
+    if entry.model and models and entry.model not in models:
+        raise ValueError(f"That folder has {detected.title}, not {entry.name}.")
+    _outside_games(config.data_root(), config.game_state_dir(new), game_dir=new)
+    config.move_game(old, new)
+    steam = ""
+    if shortcuts is not None:
+        try:
+            shortcuts.move_desktop_shortcuts(old, new)
+            shortcuts.move_steam_shortcuts(old, new, LAUNCHER_BIN)
+        except RuntimeError:  # Steam is open.
+            steam = "This game is also in Steam. Exit Steam, then add the game to Steam again to update it."
+        except (OSError, ValueError) as err:
+            steam = f"Couldn’t update this game’s shortcuts: {err}"
+    return _register(new, refresh=True), steam
+
+
 def _open_folder(folder: Path) -> dict:
     """Show a folder in the desktop's file manager, or say where it is if that doesn't work."""
     if not folder.is_dir():
@@ -505,6 +541,8 @@ def _action(action: str, data: dict) -> dict:
             return {"ok": True, "message": "Shortcut added to your Applications menu."}
         if shortcuts.is_steam_running():
             return {"ok": False, "message": shortcuts.STEAM_RUNNING_MESSAGE}
+        for old in entry.moved_from:
+            shortcuts.move_steam_shortcuts(Path(old), folder, LAUNCHER_BIN, check_running=False)
         shortcuts.add_to_steam(folder, entry.name, LAUNCHER_BIN, check_running=False)
         return {"ok": True, "message": "Open Steam to see the game in your library."}
     raise RequestError(404, "Unknown action.")
@@ -696,7 +734,7 @@ class LauncherState:
                 config.reorder_games(paths)
             return {"ok": True}
         if route not in ("/api/games/add", "/api/games/config", "/api/games/remove",
-                         "/api/games/check", "/api/games/launch", "/api/games/stop"):
+                         "/api/games/check", "/api/games/launch", "/api/games/stop", "/api/games/locate"):
             raise RequestError(404, "Unknown endpoint.")
         folder = _path(data.get("path"))
         if route == "/api/games/check":
@@ -719,6 +757,11 @@ class LauncherState:
             if running:
                 raise RequestError(409, "This game is already running.")
             self._require_not_installing(folder)
+            if route == "/api/games/locate":
+                updated, message = _locate(folder, _path(data.get("folder")))
+                self.processes.pop(folder, None)
+                self.launched.pop(folder, None)
+                return {"game": updated, "message": message}
             if route == "/api/games/remove":
                 _outside_games(config.data_root(), game_dir=folder)
                 self.processes.pop(folder, None)
@@ -819,7 +862,7 @@ class LauncherHandler(BaseHTTPRequestHandler):
         if self.route == "/api/games/info":
             return self.server.state.info(_path(path))
         if self.route == "/api/games/fingerprint":
-            return {"fingerprint": _fingerprint(_path(path))}
+            return {"fingerprint": _fingerprint(_path(path)), "folder_missing": not _path(path).is_dir()}
         if self.route == "/api/wine/versions":
             return _wine_versions(_path(path))
         if self.route == "/api/spice2x/versions":

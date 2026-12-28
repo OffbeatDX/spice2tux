@@ -1,9 +1,13 @@
 """Linux-only per-game state, preferences, and saved game library."""
-from dataclasses import asdict, dataclass, field
+import contextlib
+from dataclasses import asdict, dataclass, field, replace
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import tempfile
 
 from . import game
@@ -170,6 +174,7 @@ class GameEntry:
     name: str
     model: str = ""
     profile: str = ""
+    moved_from: list[str] = field(default_factory=list)  # Shortcuts can still use these folders.
 
 
 def load_registry(path: Path | None = None) -> list[GameEntry]:
@@ -186,6 +191,8 @@ def load_registry(path: Path | None = None) -> list[GameEntry]:
         for key in ("model", "profile"):
             if _valid_string(item.get(key)):
                 setattr(entry, key, item[key])
+        if isinstance(moved_from := item.get("moved_from"), list):
+            entry.moved_from = [old for old in moved_from if _valid_string(old) and old]
         entries.append(entry)
     return entries
 
@@ -212,7 +219,7 @@ def register_game(game_dir: Path, name: str, model: str = "", profile: str | Non
     entries = load_registry(path)
     for i, entry in enumerate(entries):
         if entry.path == str(resolved):
-            updated = GameEntry(entry.path, name or entry.name, model, profile or "")
+            updated = replace(entry, name=name or entry.name, model=model, profile=profile or "")
             if updated == entry:
                 return entries
             entries[i] = updated
@@ -257,6 +264,65 @@ def remove_game(game_dir: Path, *, path: Path | None = None) -> bool:
     return True
 
 
+def follow_move(cfg: GameConfig, old: Path, new: Path) -> GameConfig:
+    """The same settings, with any that point inside the game's folder updated."""
+    # Flags can also use Wine's name for a Linux path, such as Z:\\games\\LDJ.
+    pairs = [(str(old), str(new))]
+    pairs += [(before.replace("/", "\\"), after.replace("/", "\\")) for before, after in pairs]
+
+    def follow(arg: str) -> str:
+        for before, after in pairs:
+            arg = re.sub(r"(?<![^\s=:;,])" + re.escape(before) + r"(?=[\\/]|$)", lambda _: after, arg)
+        return arg
+
+    cfg = replace(cfg, extra_spice_args=[follow(arg) for arg in cfg.extra_spice_args])
+    for key in ("pre_launch", "post_exit"):
+        with contextlib.suppress(ValueError):  # Leave a command with unfinished quotes alone.
+            args = shlex.split(getattr(cfg, key))
+            if (followed := [follow(arg) for arg in args]) != args:
+                setattr(cfg, key, shlex.join(followed))
+    return cfg
+
+
+def move_game(old: Path, new: Path, *, path: Path | None = None) -> GameEntry:
+    """Point a saved game at the folder it's in now. Its settings, Wine prefix and logs come along.
+
+    If the new folder already has some from an earlier time, they swap places, so nothing is lost.
+    """
+    entries = load_registry(path)
+    index = next(i for i, entry in enumerate(entries) if entry.path == str(old))
+    source, target = game_state_dir(old), game_state_dir(new)
+    spare = source.with_name(source.name + ".moving")
+
+    def swap() -> None:
+        for before, after in ((target, spare), (source, target), (spare, source)):
+            if before.is_dir():
+                before.rename(after)
+
+    with contextlib.ExitStack() as stack:
+        for folder in (source, target):
+            if folder.is_dir():
+                lock = stack.enter_context((folder / "launch.lock").open("a"))
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise ValueError("This game is still running. Close it, then try again.") from None
+        swap()
+        try:
+            if (target / "config.json").is_file():
+                cfg = load_game_config(target)
+                if (followed := follow_move(cfg, old, new)) != cfg:
+                    save_game_config(target, followed)
+            entry = entries[index]
+            moved_from = [folder for folder in [*entry.moved_from, str(old)] if folder != str(new)]
+            entries[index] = entry = replace(entry, path=str(new), moved_from=list(dict.fromkeys(moved_from)))
+            _save_registry(entries, path)
+        except BaseException:
+            swap()
+            raise
+    return entry
+
+
 def reorder_games(order: list[str], *, path: Path | None = None) -> None:
     """Sort the library like the given paths. Games that aren't listed go last."""
     position = {game_path: i for i, game_path in enumerate(order)}
@@ -289,6 +355,9 @@ def find_registered_game(query: str, *, path: Path | None = None) -> GameEntry |
             return entry
     for entry in entries:
         if query in (Path(entry.path).name.casefold(), entry.name.casefold()):
+            return entry
+    for entry in entries:
+        if query in map(str.casefold, entry.moved_from):
             return entry
     return None
 
