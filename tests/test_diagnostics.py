@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from spice2tux import __main__ as cli
-from spice2tux import config, diagnostics, directx, display, game, pcsc
+from spice2tux import config, diagnostics, directx, display, game, logs, pcsc
 
 def setUpModule():
     # Don't depend on what's plugged into this computer, or keep its screen on.
@@ -254,30 +254,54 @@ class CardReaderTests(unittest.TestCase):
 
 
 class ReportingTests(unittest.TestCase):
-    def test_support_report_sanitizes_check_and_log_tail(self):
+    def test_support_report_sanitizes_check_and_log(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {
             "HOME": tmp, "XDG_CURRENT_DESKTOP": "KDE", "XDG_SESSION_TYPE": "wayland",
         }):
             path = Path(tmp) / "launcher.log"
             path.write_text(f"old line\n{tmp}/prefix\nlatest line\n")
             report = diagnostics.build_support_report(f"Game {tmp}/game", path,
-                                                      diagnostics.DistroInfo("arch", "Arch Linux"), max_log_lines=2)
+                                                      diagnostics.DistroInfo("arch", "Arch Linux"))
             for text in ("Arch Linux", "KDE", "wayland", "Game ~/game", "~/launcher.log", "~/prefix\nlatest line"):
                 self.assertIn(text, report)
             self.assertNotIn(tmp, report)
-            self.assertNotIn("old line", report)
-            self.assertNotIn("latest line", diagnostics.build_support_report("check", path, max_log_lines=0))
-            self.assertEqual(diagnostics.sanitize_text("/home/user/test", Path("/home/user")), "~/test")
+            self.assertIn("old line", report)
 
-    def test_missing_log_and_default_tail(self):
+    def test_server_found_early_in_the_log_is_hidden_everywhere(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "launcher.log"
+            path.write_text("services : http://play.example.test:8083/x\n" + "line\n" * 99 + "connect(play.example.test:80)\n")
+            setup, saved = diagnostics.support_sections("Server play.example.test", path)
+            self.assertNotIn("example", setup + saved)
+            self.assertIn("connect([hidden]:80)", saved)
+
+    def test_missing_and_huge_logs(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "launcher.log"
             self.assertIn("check report", diagnostics.build_support_report("check report", path))
-            path.write_bytes(b"discarded\n" + b"kept\n" * 59 + b"last \xff")
-            report = diagnostics.build_support_report("check report", path)
-            self.assertNotIn("discarded", report)
-            self.assertEqual(report.count("kept"), 59)
-            self.assertIn("last", report)
+            path.write_bytes(b"options\n" + b"early\n" * 40 + b"halfway\n" + b"late\n" * 40 + b"last \xff")
+            self.assertIn("halfway", diagnostics.build_support_report("check report", path))
+            with mock.patch.object(logs, "FULL_SIZE", 200):
+                report = diagnostics.build_support_report("check report", path)
+            self.assertNotIn("halfway", report)
+            self.assertIn("options\nearly\n", report)
+            self.assertIn("early\n\n[The middle", report)
+            self.assertIn("late\nlast", report)
+            # The address is only complete in the part that's left out.
+            path.write_bytes(b"early\n" * 40 + b"http://play.example.test/x\n" + b"late\n" * 40 + b"no play.example.test\n")
+            with mock.patch.object(logs, "FULL_SIZE", 200):
+                self.assertIn("no [hidden]", diagnostics.build_support_report("check report", path))
+                path.write_bytes(b"x" * 300)
+                self.assertEqual(logs.read_full(path).count("x"), 200)
+
+    def test_advice_against_dxvk_is_left_out(self):
+        start, end = "  game version: LDJ\n\n", "  unsure what to do next?\n    * update to the latest version\n"
+        advice = "  dxvk detected\n      Vulkan-based renderer may cause issues\n      only use it if necessary\n"
+        self.assertEqual(logs.without_dxvk_advice(start + advice + "\n" + end), start + end)
+        self.assertEqual(logs.without_dxvk_advice(advice + "  another problem\n      try this\n"),
+                         "  another problem\n      try this\n")
+        other = "I:graphics::d3d9: DXVK detected\n" + start + end
+        self.assertEqual(logs.without_dxvk_advice(other), other)
 
     def test_dialog_suppressed_on_tty_or_without_display(self):
         for env, tty in (({"DISPLAY": ":0"}, True), ({"WAYLAND_DISPLAY": "wayland-0"}, True), ({}, False)):
@@ -1171,8 +1195,12 @@ class LauncherDiagnosticsTests(unittest.TestCase):
             opts = {"game": str(self.folder), "wine": "/usr/bin/wine", "runtime": str(self.root / "runtime")}
             with mock.patch("sys.stdout") as out:
                 out.fileno.return_value = 7
-                self.assertEqual(cli.run(opts, []), 0)
+                self.assertEqual(cli.run(opts, ["-url", "play.example.test", "-p", "MACHINE99"]), 0)
                 self.assertEqual(copying, [])
+                launching = (state / "logs/launcher.log").read_text()
+                self.assertIn("-url ***** -p *****", launching)
+                self.assertNotRegex(launching, "example|MACHINE")
+                self.assertIn("play.example.test", popen.call_args.args[0])
                 self.assertEqual(cli.run(opts, [], show_log=True), 0)
                 self.assertEqual(copying, [7, "done"])
             with mock.patch("sys.stdout", None):

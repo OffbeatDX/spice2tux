@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
 KEEP = 5
+FULL_SIZE = 2 * 1024 * 1024  # Bytes of a log to share. Most are well below this.
 _KINDS = {"play": "launcher", "cfg": "configure"}
 
 
@@ -21,6 +23,28 @@ class SavedLog:
     kind: str  # "play" or "cfg", like the launcher's modes.
     failed: bool
     ended: float  # Still moving if the session is running.
+
+
+def without_dxvk_advice(text: str) -> str:
+    """Leave out spice2x's advice against DXVK. It's meant for Windows, and games here need DXVK."""
+    return re.sub(r"^ +dxvk detected[ \t]*\n(?: {5,}\S.*(?:\n|\Z))*(?:[ \t]*\n)?", "", text, flags=re.M | re.I)
+
+
+def read_full(path: Path) -> str:
+    """A whole log, or the start and end of a huge one. The options and patches are near the start."""
+    with path.open("rb") as log:
+        size = os.fstat(log.fileno()).st_size
+        if size <= FULL_SIZE:
+            data = log.read(FULL_SIZE)
+        else:
+            start = log.read(FULL_SIZE // 2)
+            log.seek(size - FULL_SIZE // 2)
+            end = log.read(FULL_SIZE // 2)
+            # Cut between lines, unless it's all one line.
+            start = start.rpartition(b"\n")[0] or start
+            end = end.partition(b"\n")[2] or end
+            data = start + b"\n\n[The middle of this log was left out because it's very long.]\n\n" + end
+    return without_dxvk_advice(data.decode("utf-8", "replace").replace("\r\n", "\n"))
 
 
 def log_path(state_dir: Path, kind: str = "play") -> Path:

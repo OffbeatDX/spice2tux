@@ -820,8 +820,13 @@ def log(args: list[str]) -> int:
 
 
 def report(args: list[str]) -> int:
-    _switches(args)
-    print(web_gui._check(find_game(_one_game(args)))["support_report"])
+    which, names = _switches(args, "--no-log")
+    folder = find_game(_one_game(names))
+    checked = web_gui._check(folder, share=True)
+    print(checked["support_report"])
+    if checked["support_logs"] and "--no-log" not in which:
+        path = web_gui.save_diagnostics(folder, checked["support_report"] + "\n\n" + checked["support_logs"])
+        print(f"\nTo share this with the game's logs, attach this file:\n{path}")
     return 0
 
 
@@ -923,7 +928,12 @@ Components:
   --configure   Print the log from spicecfg instead
   --list        List the saved logs. The last 5 of each kind are kept, plus the last failure.
 """),
-    "report": Command(report, "report [GAME]", "Print a report to share when asking for help", _GAME_HELP),
+    "report": Command(report, "report [GAME] [--no-log]", "Make a report to share when asking for help",
+                      _GAME_HELP + """
+  --no-log   Only print the setup, without saving a file that has the game's logs too
+
+Server addresses, card numbers, passwords and your username are hidden. Check the file before you post it.
+"""),
     "fix-card-reader": Command(fix_card_reader, "fix-card-reader", "Fix card reader drivers (asks for your password)"),
     "fix-lights": Command(fix_lights, "fix-lights [GAME]", "Fix your controller's lights (can ask for your password)", _GAME_HELP),
     "gui": Command(open_gui, "gui [GAME]", "Open the launcher window"),

@@ -19,7 +19,7 @@ import webbrowser
 import xml.etree.ElementTree as ET
 
 from . import __main__ as cli
-from . import amdgpu, audio, audio_health, config, display, game, hooks, lights, logs, pcsc
+from . import amdgpu, audio, audio_health, config, display, game, hooks, lights, logs, pcsc, privacy
 from .versions import is_automatic_name, version_name
 
 try:
@@ -405,7 +405,8 @@ def _register(folder: Path, changes: dict | None = None, *, refresh: bool = Fals
     return _game_data(next(entry for entry in config.name_games(only=folder) if entry.path == str(folder)), info)
 
 
-def _check(folder: Path) -> dict:
+def _check(folder: Path, *, share: bool = False) -> dict:
+    """Whether a game is ready to play. `share` adds the setup and logs to send when asking for help."""
     state_dir = config.game_state_dir(folder)
     saved = config.load_game_config(state_dir)
     opts = cli.merge_config_opts(saved, {})
@@ -420,12 +421,20 @@ def _check(folder: Path) -> dict:
         os.path.expanduser(wine or "wine"), prefix, source, display.list_monitors(),
         opts, config.buffer_prefs(state_dir, info.profile, opts),
     )
-    support = diagnostics.build_support_report(
-        report, logs.log_path(state_dir), failed_log=logs.last_failed(state_dir)) if diagnostics else ""
-    return {
-        "ok": ok, "report": report, "support_report": support, "summary": checks.summary,
-        "status": checks.status, "items": checks.items,
-    }
+    result = {"ok": ok, "report": report, "summary": checks.summary, "status": checks.status, "items": checks.items}
+    if share:
+        result["support_report"], result["support_logs"] = diagnostics.support_sections(
+            report, logs.log_path(state_dir), failed_log=logs.last_failed(state_dir),
+            private=privacy.configured(info))
+    return result
+
+
+def save_diagnostics(folder: Path, text: str) -> Path:
+    """Save a report in a folder of its own, away from the logs, which still have private details."""
+    path = config.game_state_dir(folder) / "diagnostics" / "spice2tux-diagnostics.txt"
+    _outside_games(path, game_dir=folder)
+    config._atomic_write(path, text.rstrip() + "\n")
+    return path
 
 
 def _locate(old: Path, new: Path) -> tuple[dict, str]:
@@ -484,11 +493,11 @@ def _locate(old: Path, new: Path) -> tuple[dict, str]:
     return _register(new, refresh=True), steam
 
 
-def _open_folder(folder: Path) -> dict:
+def _open_folder(folder: Path, contents: str = "The logs are") -> dict:
     """Show a folder in the desktop's file manager, or say where it is if that doesn't work."""
     if not folder.is_dir():
         return {"ok": False, "message": "No logs yet. Launch this game first."}
-    failed = {"ok": False, "message": f"Couldn’t open a file manager. The logs are in {folder}"}
+    failed = {"ok": False, "message": f"Couldn’t open a file manager. {contents} in {folder}"}
     if not (opener := shutil.which("xdg-open")):
         return failed
     try:
@@ -577,7 +586,8 @@ def _action(action: str, data: dict) -> dict:
     raise RequestError(404, "Unknown action.")
 
 
-def _log_tail(path: Path | None) -> str:
+def _log_tail(path: Path | None, *, hide: bool = False, private: set[str] = frozenset()) -> str:
+    """The end of a log, with private details hidden if it's going to be shared."""
     try:
         log = path.open("rb") if path else None
     except FileNotFoundError:  # A new launch just moved it.
@@ -586,17 +596,21 @@ def _log_tail(path: Path | None) -> str:
         return ""
     # Seek from the end so polling doesn't read a multi-megabyte log on each refresh.
     with log:
+        if hide:
+            private = private | privacy.find_private(log.read(1024 * 1024).decode("utf-8", "replace"))
         pos = log.seek(0, os.SEEK_END)
         chunks = []
         lines = 0
-        while pos and lines <= 100:
+        while pos and lines <= 120:
             size = min(pos, 8192)
             pos -= size
             log.seek(pos)
             chunk = log.read(size)
             lines += chunk.count(b"\n")
             chunks.append(chunk)
-    return b"\n".join(b"".join(reversed(chunks)).splitlines()[-100:]).decode("utf-8", "replace")
+    text = b"\n".join(b"".join(reversed(chunks)).splitlines()).decode("utf-8", "replace")
+    text = "\n".join(logs.without_dxvk_advice(text).split("\n")[-100:])
+    return privacy.hide(text, private) if hide else text
 
 
 def _spice2x_versions() -> dict:
@@ -614,6 +628,7 @@ class LauncherState:
         self.lock = threading.Lock()
         self.processes: dict[Path, sp.Popen] = {}
         self.launched: dict[Path, float] = {}
+        self.diagnostics: dict[Path, tuple[str, str, str]] = {}  # An ID, the setup and the logs last shown.
         self.installing: set[Path] = set()  # Folders getting spice2x. Guarded by lock.
         self.presence = threading.Lock()
         self.windows = self.requests = 0
@@ -669,6 +684,35 @@ class LauncherState:
             prefix = _prefix(state_dir, config.load_game_config(state_dir))
             result["has_prefix"] = _state_file(prefix / "user.reg", folder, prefix)
         return result
+
+    def log_to_copy(self, folder: Path, name: str | None = None) -> dict:
+        """The same lines as `log`, with private details hidden because people paste them in public."""
+        state_dir = config.game_state_dir(folder)
+        shown = next((log.path for log in logs.saved_logs(state_dir) if not name or log.path.name == name), None)
+        saved = config.load_game_config(state_dir)
+        info = game.resolve_game(folder, _prefix(state_dir, saved), saved.extra_spice_args)
+        return {"log": _log_tail(shown, hide=True, private=privacy.configured(info))}
+
+    def _share(self, route: str, data: dict) -> dict:
+        if diagnostics is None:
+            raise RequestError(501, "This version of Spice2Tux can’t collect diagnostics.")
+        folder = _path(data.get("path"))
+        _require_registered_game(folder)
+        if route == "/api/games/diagnostics":
+            checked = _check(folder, share=True)
+            shown = secrets.token_hex(8), checked["support_report"], checked["support_logs"]
+            with self.lock:
+                _require_registered_game(folder)  # It could have been removed or moved during the check.
+                self.diagnostics[folder] = shown
+            return dict(zip(("id", "setup", "logs"), shown))
+        with self.lock:
+            # Save what the player looked over, not a newer report from another window.
+            shown = self.diagnostics.get(folder)
+            if not shown or shown[0] != data.get("id"):
+                raise ValueError("These diagnostics are out of date. Close this and open Share Diagnostics again.")
+            parts = shown[1:] if data.get("logs") is True else shown[1:2]
+            path = save_diagnostics(folder, "\n\n".join(filter(None, parts)))
+        return _open_folder(path.parent, f"{path.name} is")
 
     def info(self, folder: Path) -> dict:
         with self.lock:
@@ -744,6 +788,8 @@ class LauncherState:
                 return _action(route.removeprefix("/api/actions/"), data)
         if route.startswith("/api/actions/"):
             return _action(route.removeprefix("/api/actions/"), data)
+        if route in ("/api/games/diagnostics", "/api/games/save-diagnostics"):
+            return self._share(route, data)
         if route == "/api/games/pick-folder":
             return _pick_folder()
         if route == "/api/games/pick-script":
@@ -793,11 +839,13 @@ class LauncherState:
                 updated, message = _locate(folder, _path(data.get("folder"), saved=False))
                 self.processes.pop(folder, None)
                 self.launched.pop(folder, None)
+                self.diagnostics.pop(folder, None)
                 return {"game": updated, "message": message}
             if route == "/api/games/remove":
                 _outside_games(config.data_root(), game_dir=folder)
                 self.processes.pop(folder, None)
                 self.launched.pop(folder, None)
+                self.diagnostics.pop(folder, None)
                 return {"removed": config.remove_game(folder)}
             return self._launch(folder, data.get("mode", "play"))
 
@@ -891,6 +939,8 @@ class LauncherHandler(BaseHTTPRequestHandler):
                 raise ValueError("You don’t have permission to open this folder.") from err
         if self.route == "/api/games/log":
             return self.server.state.log(_path(path), query.get("log", [None])[0])
+        if self.route == "/api/games/log-to-copy":
+            return self.server.state.log_to_copy(_path(path), query.get("log", [None])[0])
         if self.route == "/api/games/info":
             return self.server.state.info(_path(path))
         if self.route == "/api/games/fingerprint":

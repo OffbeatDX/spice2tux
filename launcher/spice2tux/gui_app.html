@@ -221,6 +221,11 @@ dialog { background: var(--card); border: 1px solid #4d353c; border-radius: 16px
 #admin li { margin-bottom: 10px }
 #admin .spread { margin-top: 16px }
 #admin pre { margin: 5px 0; overflow-wrap: anywhere }
+#share { width: min(760px, 95vw) }
+#share p { margin: 10px 0 }
+#share pre { max-height: 55vh; margin: 0 0 16px }
+#share .spread > .row { margin-left: auto }
+#share label { display: flex; align-items: center; gap: 10px; cursor: pointer }
 dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
 #browse, #script-browse { margin: 15px auto 10px; flex-wrap: nowrap; gap: 6px }
 #browse input, #script-browse input { flex: 1; margin: 0 }
@@ -237,8 +242,8 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
 #folders small.owned { color: var(--muted) }
 #folders p, #script-files p { text-align: center; margin: 32px 0; color: var(--muted) }
 #folder-status, #script-status { font-size: 13px; margin: 14px 0; min-height: 2.9em; overflow-wrap: anywhere }
-#folder-status:empty, #folder-error:empty, #script-status:empty, #script-error:empty { display: none }
-#folder-error, #script-error, #message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 15px 0 }
+#folder-status:empty, #folder-error:empty, #script-status:empty, #script-error:empty, #share-error:empty { display: none }
+#folder-error, #script-error, #share-error, #message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 15px 0 }
 #version-status { font-size: 13px; margin: 8px 0 14px }
 #version-list { display: grid; gap: 8px; margin-bottom: 18px }
 #version-list label { display: flex; align-items: start; gap: 11px; padding: 13px 15px; cursor: pointer;
@@ -416,7 +421,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
         <ul id="checklist" class="checklist"></ul>
         <div class="row" id="setup-tools">
           <button id="check"><svg><use href="#refresh-icon"/></svg>Check again</button>
-          <button data-cap="can_diagnostics" id="diagnostics" hidden>Copy Diagnostics</button>
+          <button data-cap="can_diagnostics" id="diagnostics" hidden>Share Diagnostics</button>
           <details id="report-details" hidden><summary>Full report</summary><pre id="report"></pre></details>
         </div>
       </div>
@@ -614,6 +619,13 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
   <p class="muted">Your system asks for your password next. Spice2Tux never sees it. You can also copy the commands and run them yourself.</p>
   <div class="spread"><button class="quiet" id="admin-cancel">Cancel</button><div class="row"><button id="admin-copy">Copy Commands</button><button id="admin-continue" class="primary">Continue</button></div></div>
 </dialog>
+<dialog id="share" aria-labelledby="share-title">
+  <h2 id="share-title">Share Diagnostics</h2>
+  <p>Server addresses, card numbers, passwords and your username are hidden. Look it over, then attach <b>spice2tux-diagnostics.txt</b> where you’re asking for help.</p>
+  <pre id="share-text" tabindex="0" aria-label="Diagnostics"></pre>
+  <p class="warning" id="share-error" role="alert"></p>
+  <div class="spread"><label id="share-logs-row"><input type="checkbox" id="share-logs"> Include game logs</label><div class="row"><button class="quiet" id="share-cancel">Cancel</button><button id="share-save" class="primary">Show File</button></div></div>
+</dialog>
 <dialog id="notice" aria-labelledby="notice-title">
   <h2 id="notice-title"></h2><p id="message"></p><button id="dismiss">Close</button>
 </dialog>
@@ -682,6 +694,7 @@ async function perform(button, task) {
   } catch (error) {
     if ($("picker").open) $("folder-error").textContent = error.message;
     else if ($("script-picker").open) $("script-error").textContent = error.message;
+    else if ($("share").open) $("share-error").textContent = error.message;
     else {
       const title = {
         play: "Couldn’t start the game", cfg: "Couldn’t open spicecfg",
@@ -1942,8 +1955,28 @@ setInterval(syncSetup, 3000);
 
 onClick("check", () => checkSetup({refresh: true}));
 onClick("diagnostics", async () => {
-  const result = await checkSetup({refresh: true});
-  if (result) await copyText(result.support_report, "Diagnostics copied.");
+  const game = selected;
+  if (!await flushSettings()) return;
+  const {id, setup, logs} = await api("games/diagnostics", {path: game.path});
+  if (selected !== game || document.querySelector("dialog[open]")) return;
+  const dialog = $("share");
+  const show = () => {
+    $("share-error").textContent = "";
+    $("share-text").textContent = [setup, $("share-logs").checked && logs].filter(Boolean).join("\n\n");
+  };
+  $("share-logs").checked = true;
+  $("share-logs-row").hidden = !logs;
+  $("share-logs").onchange = show;
+  $("share-cancel").onclick = () => dialog.close();
+  $("share-save").onclick = () => perform($("share-save"), async () => {
+    $("share-error").textContent = "";
+    const result = await api("games/save-diagnostics", {path: game.path, id, logs: $("share-logs").checked});
+    if (!result.ok) return $("share-error").textContent = result.message;
+    dialog.close();
+  });
+  show();
+  dialog.showModal();
+  $("share-text").scrollTop = 0;
 });
 
 let versionRequest = 0;
@@ -2215,7 +2248,11 @@ onClick("open-logs", async () => {
   const result = await api("actions/open-logs", {path: selected.path});
   if (!result.ok) notice("Log folder", result.message);
 });
-onClick("copy", () => copyText($("log").textContent, "Log copied."));
+onClick("copy", async () => {
+  const chosen = $("log-choice").value;
+  const result = await api("games/log-to-copy?path=" + encodeURIComponent(selected.path) + (chosen ? "&log=" + encodeURIComponent(chosen) : ""));
+  await copyText(result.log, "Log copied. Private details are hidden.");
+});
 
 async function poll() {
   try {

@@ -1,5 +1,4 @@
 """Read-only setup probes, support reports, and explicit PC/SC repair."""
-from collections import deque
 import os
 from pathlib import Path
 import shlex
@@ -7,9 +6,9 @@ import shutil
 import subprocess as sp
 import sys
 import time
-from typing import NamedTuple
+from typing import Iterable, NamedTuple
 
-from . import lights, pcsc
+from . import lights, logs, pcsc, privacy
 
 
 class DistroInfo(NamedTuple):
@@ -434,33 +433,46 @@ def apply_lights_fix(controllers: list[lights.Controller], approved: list[str] |
     return True, "Your lights are ready. Choose what lights up in spicecfg, under Lights."
 
 
-def sanitize_text(text: str, home: Path | None = None) -> str:
-    directory = str(home or Path.home())
-    return text.replace(directory, "~") if directory != "/" else text
+def support_sections(check_report: str, log_path: Path, distro: DistroInfo | None = None,
+                     *, failed_log: Path | None = None, private: Iterable[str] = ()) -> tuple[str, str]:
+    """The setup and the logs, apart so players can leave the logs out. Private details are hidden.
 
-
-def build_support_report(check_report: str, log_path: Path, distro: DistroInfo | None = None,
-                         *, max_log_lines: int = 60, failed_log: Path | None = None) -> str:
+    `private` has values to hide besides the ones found in the text.
+    """
     distro = distro or detect_distro()
     desktop = os.getenv("XDG_CURRENT_DESKTOP") or "unknown"
     session = os.getenv("XDG_SESSION_TYPE") or "unknown"
-    sections = [f"OS: {distro.pretty_name}\nDesktop: {desktop} ({session})", check_report]
-    paths = [(log_path, "")]
+    setup = f"OS: {distro.pretty_name}\nDesktop: {desktop} ({session})\n\n{check_report}"
+    paths = [(log_path, "last session")]
     try:
         if failed_log and not (log_path.is_file() and failed_log.samefile(log_path)):
             ended = time.strftime("%Y-%m-%d %H:%M", time.localtime(failed_log.stat().st_mtime))
-            paths.append((failed_log, f"last failure, {ended}, "))
+            paths.append((failed_log, f"last failure, {ended}"))
     except OSError:
         pass  # A new launch can move the logs at any time.
+    sections = []
+    private = {*private, *privacy.find_private(setup)}
     for path, note in paths:
         try:
-            if max_log_lines > 0 and path.is_file():
+            if path.is_file():
+                sections.append(f"{path} ({note})\n{logs.read_full(path).strip()}")
+                # The server can be named anywhere, even in a part that's left out, and repeated in a form that's
+                # hard to spot.
                 with path.open(encoding="utf-8", errors="replace") as log:
-                    tail = "".join(deque(log, maxlen=max_log_lines))
-                sections.append(f"{path} ({note}last {max_log_lines} lines)\n{tail.rstrip()}")
+                    for _ in range(64):  # A log this long is broken, so don't read on forever.
+                        if not (lines := log.readlines(1024 * 1024)):
+                            break
+                        private |= privacy.find_private("".join(lines))
         except OSError:
             sections.append(f"Could not read {path}")
-    return sanitize_text("\n\n".join(sections))
+    saved = "\n\n".join(sections)
+    return privacy.hide(setup, private), privacy.hide(saved, private)
+
+
+def build_support_report(check_report: str, log_path: Path, distro: DistroInfo | None = None,
+                         *, failed_log: Path | None = None, private: Iterable[str] = ()) -> str:
+    return "\n\n".join(filter(None, support_sections(check_report, log_path, distro, failed_log=failed_log,
+                                                     private=private)))
 
 
 # spice2x logs one of these when IIDX opens its I/O, a few seconds after launch.
