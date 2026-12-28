@@ -72,7 +72,7 @@ Options:
   --install-lavfilters    Download LAV Filters, which 32-bit IIDX needs for its videos, into the runtime and exit
   --check                 Print detected setup and diagnostics without launching
   --gui                   Open the desktop launcher (default with no arguments on a desktop)
-  --diagnostics           Print setup, desktop details and recent logs with private details hidden
+  --diagnostics           Print setup, desktop details and full logs with private details hidden
   --fix-card-reader       Fix ACR122U driver conflicts and enable pcscd.socket (requires root)
   --create-shortcut       Add this game to the desktop applications menu
   --add-to-steam          Add this game to each local Steam library (exit Steam first)
@@ -1376,7 +1376,8 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         )
         if opts.get("diagnostics"):
             print(diagnostics.build_support_report(report, logs.log_path(state_dir),
-                                                   failed_log=logs.last_failed(state_dir)))
+                                                   failed_log=logs.last_failed(state_dir),
+                                                   private=privacy.configured(info)))
             return 0
         if ok and (game_dir / exe_name).is_file():
             auto_register()

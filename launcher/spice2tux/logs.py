@@ -37,9 +37,12 @@ def read_full(path: Path) -> str:
         if size <= FULL_SIZE:
             data = log.read(FULL_SIZE)
         else:
-            start = log.read(FULL_SIZE // 2).rpartition(b"\n")[0]
+            start = log.read(FULL_SIZE // 2)
             log.seek(size - FULL_SIZE // 2)
-            end = log.read(FULL_SIZE // 2).partition(b"\n")[2]
+            end = log.read(FULL_SIZE // 2)
+            # Cut between lines, unless it's all one line.
+            start = start.rpartition(b"\n")[0] or start
+            end = end.partition(b"\n")[2] or end
             data = start + b"\n\n[The middle of this log was left out because it's very long.]\n\n" + end
     return without_dxvk_advice(data.decode("utf-8", "replace").replace("\r\n", "\n"))
 

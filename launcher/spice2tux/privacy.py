@@ -36,7 +36,7 @@ _SECRET = (r"(?:(?:password|passwd|passphrase|passcode|pincode|secret|token|cred
            r"authorization)[\w.-]{0,40}|(?:(?<![a-z])|auth|api|obs)(?:pass|pwd|pin)\d?(?!\w))")
 _CREDENTIAL = re.compile(
     "(" + _SECRET + r"""\\{0,3}["']?[ \t]*[:=][ \t]*)"""
-    r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\\+"[^"\n]*?\\+"|\\*["'][^\n]*|"""
+    r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\\+"[^"\\\n]*(?:\\+[^"\\\n]+)*\\+"|\\*["'][^\n]*|"""
     r"""(?:(?:bearer|basic|token)[ \t]+)?[^\s"'<>\\]+)""", re.I)
 _XML = re.compile(r"(<(?:[\w.:-]{0,40}[_.:-])?" + _SECRET + r"(?:\s[^<>\n]{0,200})?>)[^<\n]+(?=<|$)", re.I | re.M)
 _URL = re.compile(r"\b(?!file:)([a-z][a-z0-9+.-]{1,20}(?::(?:\\{0,3}/){2}|%3a%2f%2f))(?!\[hidden\])([^\s\"'<>]+)", re.I)
@@ -46,7 +46,7 @@ _LABEL = r"(?<![\w:-])((?:[a-z_]{3,30}:)?)"
 _MAC = re.compile(_LABEL + r"[0-9a-f]{1,2}(?:(?::[0-9a-f]{1,2}){5}|(?:-[0-9a-f]{1,2}){5})(?![\w-]|:\w)", re.I)
 _IPV4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\w)")
 _COLONS = re.compile(r"(?<![\w:.%-])[\w.%-]{0,40}(?::[\w.%-]{0,40}){2,12}")
-_VERSION = re.compile(r"(?:version|\bver|(?<![:\w])(?:core|avs2?|ea3|wine|dxvk)|\.dll)(?: string)?[ :=(\"']*$", re.I)
+_VERSION = re.compile(r"(?:version|\bver|(?<![:\w-])(?:core|avs2?|ea3|wine|dxvk)|\.dll)(?: string)?[ :=(\"']*$", re.I)
 # Cards have 16 hex digits and machine IDs have 20. Addresses in a crash often start with 0000, ffff or 0x, so they
 # stay. The launcher names its own game folders with 16 digits too.
 _ID = re.compile(
@@ -119,6 +119,12 @@ def find_private(text: str) -> set[str]:
     # Plain words and short values, such as a PIN, would also match unrelated text.
     return ({host for host in hosts if re.fullmatch(r"[\w-]+(?:\.[\w-]+)+", host) and not _is_local(host)} |
             {value for value in values if re.fullmatch(r"(?=.*\d)[\w-]{8,}", value)})
+
+
+def configured(info: game.GameInfo) -> set[str]:
+    """Private values in a game's settings. Its log can repeat them where they're hard to spot."""
+    options = " ".join(f'-{name} "{value}"' for name, value in info.options.items() if name in PRIVATE_OPTIONS)
+    return find_private(f'Launching: {options} -url "{info.ea3_service_url}"')
 
 
 def _hide_url(match: re.Match) -> str:

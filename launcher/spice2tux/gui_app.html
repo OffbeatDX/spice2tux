@@ -243,7 +243,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
 #folders p, #script-files p { text-align: center; margin: 32px 0; color: var(--muted) }
 #folder-status, #script-status { font-size: 13px; margin: 14px 0; min-height: 2.9em; overflow-wrap: anywhere }
 #folder-status:empty, #folder-error:empty, #script-status:empty, #script-error:empty, #share-error:empty { display: none }
-#folder-error, #script-error, #message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 15px 0 }
+#folder-error, #script-error, #share-error, #message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 15px 0 }
 #version-status { font-size: 13px; margin: 8px 0 14px }
 #version-list { display: grid; gap: 8px; margin-bottom: 18px }
 #version-list label { display: flex; align-items: start; gap: 11px; padding: 13px 15px; cursor: pointer;
@@ -694,6 +694,7 @@ async function perform(button, task) {
   } catch (error) {
     if ($("picker").open) $("folder-error").textContent = error.message;
     else if ($("script-picker").open) $("script-error").textContent = error.message;
+    else if ($("share").open) $("share-error").textContent = error.message;
     else {
       const title = {
         play: "Couldn’t start the game", cfg: "Couldn’t open spicecfg",
@@ -1956,17 +1957,20 @@ onClick("check", () => checkSetup({refresh: true}));
 onClick("diagnostics", async () => {
   const game = selected;
   if (!await flushSettings()) return;
-  const {setup, logs} = await api("games/diagnostics", {path: game.path});
+  const {id, setup, logs} = await api("games/diagnostics", {path: game.path});
   if (selected !== game || document.querySelector("dialog[open]")) return;
   const dialog = $("share");
-  const show = () => $("share-text").textContent = [setup, $("share-logs").checked && logs].filter(Boolean).join("\n\n");
-  $("share-error").textContent = "";
+  const show = () => {
+    $("share-error").textContent = "";
+    $("share-text").textContent = [setup, $("share-logs").checked && logs].filter(Boolean).join("\n\n");
+  };
   $("share-logs").checked = true;
   $("share-logs-row").hidden = !logs;
   $("share-logs").onchange = show;
   $("share-cancel").onclick = () => dialog.close();
   $("share-save").onclick = () => perform($("share-save"), async () => {
-    const result = await api("games/save-diagnostics", {path: game.path, logs: $("share-logs").checked});
+    $("share-error").textContent = "";
+    const result = await api("games/save-diagnostics", {path: game.path, id, logs: $("share-logs").checked});
     if (!result.ok) return $("share-error").textContent = result.message;
     dialog.close();
   });

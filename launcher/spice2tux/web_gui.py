@@ -424,7 +424,8 @@ def _check(folder: Path, *, share: bool = False) -> dict:
     result = {"ok": ok, "report": report, "summary": checks.summary, "status": checks.status, "items": checks.items}
     if share:
         result["support_report"], result["support_logs"] = diagnostics.support_sections(
-            report, logs.log_path(state_dir), failed_log=logs.last_failed(state_dir))
+            report, logs.log_path(state_dir), failed_log=logs.last_failed(state_dir),
+            private=privacy.configured(info))
     return result
 
 
@@ -585,7 +586,7 @@ def _action(action: str, data: dict) -> dict:
     raise RequestError(404, "Unknown action.")
 
 
-def _log_tail(path: Path | None, *, hide: bool = False) -> str:
+def _log_tail(path: Path | None, *, hide: bool = False, private: set[str] = frozenset()) -> str:
     """The end of a log, with private details hidden if it's going to be shared."""
     try:
         log = path.open("rb") if path else None
@@ -595,19 +596,20 @@ def _log_tail(path: Path | None, *, hide: bool = False) -> str:
         return ""
     # Seek from the end so polling doesn't read a multi-megabyte log on each refresh.
     with log:
-        private = privacy.find_private(log.read(1024 * 1024).decode("utf-8", "replace")) if hide else ()
+        if hide:
+            private = private | privacy.find_private(log.read(1024 * 1024).decode("utf-8", "replace"))
         pos = log.seek(0, os.SEEK_END)
         chunks = []
         lines = 0
-        while pos and lines <= 100:
+        while pos and lines <= 120:
             size = min(pos, 8192)
             pos -= size
             log.seek(pos)
             chunk = log.read(size)
             lines += chunk.count(b"\n")
             chunks.append(chunk)
-    text = b"\n".join(b"".join(reversed(chunks)).splitlines()[-100:]).decode("utf-8", "replace")
-    text = logs.without_dxvk_advice(text)
+    text = b"\n".join(b"".join(reversed(chunks)).splitlines()).decode("utf-8", "replace")
+    text = "\n".join(logs.without_dxvk_advice(text).split("\n")[-100:])
     return privacy.hide(text, private) if hide else text
 
 
@@ -626,7 +628,7 @@ class LauncherState:
         self.lock = threading.Lock()
         self.processes: dict[Path, sp.Popen] = {}
         self.launched: dict[Path, float] = {}
-        self.diagnostics: dict[Path, tuple[str, str]] = {}  # The setup and logs last shown for each game.
+        self.diagnostics: dict[Path, tuple[str, str, str]] = {}  # An ID, the setup and the logs last shown.
         self.installing: set[Path] = set()  # Folders getting spice2x. Guarded by lock.
         self.presence = threading.Lock()
         self.windows = self.requests = 0
@@ -685,9 +687,11 @@ class LauncherState:
 
     def log_to_copy(self, folder: Path, name: str | None = None) -> dict:
         """The same lines as `log`, with private details hidden because people paste them in public."""
-        shown = next((log.path for log in logs.saved_logs(config.game_state_dir(folder))
-                      if not name or log.path.name == name), None)
-        return {"log": _log_tail(shown, hide=True)}
+        state_dir = config.game_state_dir(folder)
+        shown = next((log.path for log in logs.saved_logs(state_dir) if not name or log.path.name == name), None)
+        saved = config.load_game_config(state_dir)
+        info = game.resolve_game(folder, _prefix(state_dir, saved), saved.extra_spice_args)
+        return {"log": _log_tail(shown, hide=True, private=privacy.configured(info))}
 
     def _share(self, route: str, data: dict) -> dict:
         if diagnostics is None:
@@ -696,12 +700,16 @@ class LauncherState:
         _require_registered_game(folder)
         if route == "/api/games/diagnostics":
             checked = _check(folder, share=True)
-            self.diagnostics[folder] = checked["support_report"], checked["support_logs"]
-            return {"setup": checked["support_report"], "logs": checked["support_logs"]}
-        # Save what the player looked over, not a newer report.
-        if not (shown := self.diagnostics.get(folder)):
-            raise ValueError("Open Share Diagnostics again, then try once more.")
-        path = save_diagnostics(folder, "\n\n".join(filter(None, shown if data.get("logs") is True else shown[:1])))
+            shown = secrets.token_hex(8), checked["support_report"], checked["support_logs"]
+            self.diagnostics[folder] = shown
+            return dict(zip(("id", "setup", "logs"), shown))
+        with self.lock:
+            # Save what the player looked over, not a newer report from another window.
+            shown = self.diagnostics.get(folder)
+            if not shown or shown[0] != data.get("id"):
+                raise ValueError("These diagnostics are out of date. Close this and open Share Diagnostics again.")
+            parts = shown[1:] if data.get("logs") is True else shown[1:2]
+            path = save_diagnostics(folder, "\n\n".join(filter(None, parts)))
         return _open_folder(path.parent, f"{path.name} is")
 
     def info(self, folder: Path) -> dict:
@@ -829,11 +837,13 @@ class LauncherState:
                 updated, message = _locate(folder, _path(data.get("folder"), saved=False))
                 self.processes.pop(folder, None)
                 self.launched.pop(folder, None)
+                self.diagnostics.pop(folder, None)
                 return {"game": updated, "message": message}
             if route == "/api/games/remove":
                 _outside_games(config.data_root(), game_dir=folder)
                 self.processes.pop(folder, None)
                 self.launched.pop(folder, None)
+                self.diagnostics.pop(folder, None)
                 return {"removed": config.remove_game(folder)}
             return self._launch(folder, data.get("mode", "play"))
 

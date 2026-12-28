@@ -60,6 +60,8 @@ class HideTests(unittest.TestCase):
             "route 203.0.113.0/24": "route [hidden]/24",
             "http://play.example.test/a\nmail a.b@play.example.test": "http://[hidden]\nmail [hidden]",
             "I:ea3: 203.0.113.9": "I:ea3: [hidden]",
+            "I:avs-ea3: 203.0.113.9": "I:avs-ea3: [hidden]",
+            "M:avs2-core: 203.0.113.9": "M:avs2-core: [hidden]",
             "<user_pass>5678</user_pass><card_pin>1234</card_pin>":
                 "<user_pass>[hidden]</user_pass><card_pin>[hidden]</card_pin>",
             'curl -H "Authorization: Token tok456"': 'curl -H "Authorization: [hidden]"',
@@ -111,6 +113,7 @@ class HideTests(unittest.TestCase):
         started = time.monotonic()
         for piece in ("a", "a:", "a.", "-a", "ab ", "1.", "token", "/home/", "@a.", "::", "1:", "pass=", "\\", "<pass ", "a-", "http://", "]"):
             hide(piece * 20000)
+        hide('pass=\\"secret' + "\\" * 40000)
         self.assertLess(time.monotonic() - started, 5)
 
 

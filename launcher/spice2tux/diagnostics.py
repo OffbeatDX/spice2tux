@@ -6,7 +6,7 @@ import shutil
 import subprocess as sp
 import sys
 import time
-from typing import NamedTuple
+from typing import Iterable, NamedTuple
 
 from . import lights, logs, pcsc, privacy
 
@@ -434,8 +434,11 @@ def apply_lights_fix(controllers: list[lights.Controller], approved: list[str] |
 
 
 def support_sections(check_report: str, log_path: Path, distro: DistroInfo | None = None,
-                     *, failed_log: Path | None = None) -> tuple[str, str]:
-    """The setup and the logs, apart so players can leave the logs out. Private details are hidden."""
+                     *, failed_log: Path | None = None, private: Iterable[str] = ()) -> tuple[str, str]:
+    """The setup and the logs, apart so players can leave the logs out. Private details are hidden.
+
+    `private` has values to hide besides the ones found in the text.
+    """
     distro = distro or detect_distro()
     desktop = os.getenv("XDG_CURRENT_DESKTOP") or "unknown"
     session = os.getenv("XDG_SESSION_TYPE") or "unknown"
@@ -448,21 +451,26 @@ def support_sections(check_report: str, log_path: Path, distro: DistroInfo | Non
     except OSError:
         pass  # A new launch can move the logs at any time.
     sections = []
+    private = {*private, *privacy.find_private(setup)}
     for path, note in paths:
         try:
             if path.is_file():
                 sections.append(f"{path} ({note})\n{logs.read_full(path).strip()}")
+                # The server can be named anywhere, even in a part that's left out, and repeated in a form that's
+                # hard to spot.
+                with path.open(encoding="utf-8", errors="replace") as log:
+                    for _ in range(64):  # A log this long is broken, so don't read on forever.
+                        private |= privacy.find_private("".join(log.readlines(1024 * 1024)))
         except OSError:
             sections.append(f"Could not read {path}")
     saved = "\n\n".join(sections)
-    # The server's address is near the start. Later lines can repeat it in a form that's hard to spot.
-    private = privacy.find_private(setup) | privacy.find_private(saved)
     return privacy.hide(setup, private), privacy.hide(saved, private)
 
 
 def build_support_report(check_report: str, log_path: Path, distro: DistroInfo | None = None,
-                         *, failed_log: Path | None = None) -> str:
-    return "\n\n".join(filter(None, support_sections(check_report, log_path, distro, failed_log=failed_log)))
+                         *, failed_log: Path | None = None, private: Iterable[str] = ()) -> str:
+    return "\n\n".join(filter(None, support_sections(check_report, log_path, distro, failed_log=failed_log,
+                                                     private=private)))
 
 
 # spice2x logs one of these when IIDX opens its I/O, a few seconds after launch.

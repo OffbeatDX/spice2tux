@@ -287,6 +287,12 @@ class ReportingTests(unittest.TestCase):
             self.assertIn("options\nearly\n", report)
             self.assertIn("early\n\n[The middle", report)
             self.assertIn("late\nlast", report)
+            # The address is only complete in the part that's left out.
+            path.write_bytes(b"early\n" * 40 + b"http://play.example.test/x\n" + b"late\n" * 40 + b"no play.example.test\n")
+            with mock.patch.object(logs, "FULL_SIZE", 200):
+                self.assertIn("no [hidden]", diagnostics.build_support_report("check report", path))
+                path.write_bytes(b"x" * 300)
+                self.assertEqual(logs.read_full(path).count("x"), 200)
 
     def test_advice_against_dxvk_is_left_out(self):
         start, end = "  game version: LDJ\n\n", "  unsure what to do next?\n    * update to the latest version\n"

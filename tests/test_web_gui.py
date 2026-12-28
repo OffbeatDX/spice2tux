@@ -1641,14 +1641,17 @@ class ServerTests(IsolatedLibrary):
             let logs = "Log", opened = false;
             const saved = [];
             api = async (url, data) => {
-                if (url === "games/diagnostics") return {setup: "Setup", logs};
+                if (url === "games/diagnostics") return {id: "a1", setup: "Setup", logs};
                 assert.equal(url, "games/save-diagnostics");
                 saved.push(data);
+                if (saved.length === 1) throw new Error("Out of date");
                 return {ok: opened, message: "It is in /folder"};
             };
             await $("diagnostics").onclick();
             assert.ok(share.open);
             assert.equal($("share-text").textContent, "Setup\\n\\nLog");
+            await $("share-save").onclick();
+            assert.equal($("share-error").textContent, "Out of date");
             await $("share-save").onclick();
             assert.ok(share.open);  // Without a file manager, it says where the file is.
             assert.equal($("share-error").textContent, "It is in /folder");
@@ -1656,10 +1659,11 @@ class ServerTests(IsolatedLibrary):
             $("share-logs").checked = false;
             $("share-logs").onchange();
             assert.equal($("share-text").textContent, "Setup");
+            assert.equal($("share-error").textContent, "");
             opened = true;
             await $("share-save").onclick();
             assert.ok(!share.open);
-            assert.deepEqual(saved, [{path: selected.path, logs: true}, {path: selected.path, logs: false}]);
+            assert.deepEqual(saved.map(({id, logs}) => [id, logs]), [["a1", true], ["a1", true], ["a1", false]]);
 
             logs = "";
             await $("diagnostics").onclick();
@@ -1681,10 +1685,16 @@ class ServerTests(IsolatedLibrary):
             self.assertIn("Launching: wine spice64.exe -w -url [hidden]", shown["logs"])
             log.write_text("A new launch\n")
             for with_logs, text in ((True, f"{shown['setup']}\n\n{shown['logs']}\n"), (False, shown["setup"] + "\n")):
-                self.post_game("save-diagnostics", logs=with_logs)
+                self.post_game("save-diagnostics", logs=with_logs, id=shown["id"])
                 folder = show.call_args.args[0]
                 self.assertEqual([path.read_text() for path in folder.iterdir()], [text])
             self.assertEqual(folder, self.state / "diagnostics")
+            self.post_game("diagnostics")  # Another window has a newer report.
+            self.post_game("save-diagnostics", id=shown["id"], status=400)
+            shown = self.post_game("diagnostics")
+            self.post_game("remove")
+            self.post_game("add")
+            self.post_game("save-diagnostics", id=shown["id"], status=400)
 
     def test_copied_log_hides_private_details(self):
         folder = self.state / "logs"
@@ -1697,7 +1707,12 @@ class ServerTests(IsolatedLibrary):
         self.assertEqual(copy().splitlines(), ["line"] * 99 + ["connect([hidden]:80)"])
         self.assertEqual(copy(log="launcher.1.log").strip(), "card [hidden]")
         self.assertEqual(copy(log="missing.log"), "")
-        self.assertIn("play.example.test", self.log()["log"])
+        # The log only has the server's name, because spice2x masks the option.
+        self.post_game("config", config={"extra_spice_args": "-url other.example.test:8083"})
+        advice = "  dxvk detected\n      advice\n      more\n"
+        (folder / "launcher.log").write_text("line\n" * 50 + advice + "line\n" * 97 + "timeout: other.example.test\n")
+        self.assertEqual(copy().splitlines(), ["line"] * 99 + ["timeout: [hidden]"])
+        self.assertIn("other.example.test", self.log()["log"])
 
     def test_locate_moves_a_game_that_went_missing(self):
         self.make_iidx()
