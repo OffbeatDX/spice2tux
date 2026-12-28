@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 
-from . import amdgpu, audio, audio_health, camera, config, diagnostics, directx, display, fonts, game, hooks, inhibit, lavfilters, lights, logs, pcsc, privacy, recorder, runtime_setup, shortcuts
+from . import amdgpu, audio, audio_health, camera, config, diagnostics, directx, display, fonts, game, hooks, inhibit, lavfilters, lights, logs, pcsc, privacy, recorder, runtime_setup, setups, shortcuts
 
 LAUNCH_OPTIONS = """
 Launch options:
@@ -1459,6 +1459,12 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             output.enter_context(copy_log(log_path, sys.stdout.fileno()))
         print(f"Game folder: {game_dir} ({info.display_name})", file=log, flush=True)
         print(f"Wine prefix: {prefix}", file=log, flush=True)
+
+        if "cfg" in info.options:
+            try:
+                setups.prune(state_dir, setups.back_up(game_dir, state_dir, "spicecfg"))
+            except (OSError, RuntimeError, ValueError) as err:
+                print(f"Could not back up this setup: {err}", file=log, flush=True)
 
         if "pre-launch" in scripts:
             if status := run_script("pre-launch"):

@@ -1719,6 +1719,74 @@ class ServerTests(IsolatedLibrary):
             assert.deepEqual(shown(), [false, true]);
         """)
 
+    @unittest.skipUnless(NODE, "Node.js is needed to check restoring a setup")
+    def test_restoring_a_setup_can_be_undone_from_the_message(self):
+        self.run_gui_script("""
+            const made = () => ({children: [], append(...items) { this.children.push(...items); },
+                                 setAttribute() {}, removeAttribute() {}, classList: {toggle() {}}});
+            document.createElement = made;
+            let rows;
+            $("backup-list").replaceChildren = (...items) => rows = items;
+            const dialog = $("restore-dialog");
+            dialog.showModal = () => dialog.open = true;
+            dialog.close = () => dialog.open = false;
+            Object.assign($("restore-confirm"), {setAttribute() {}, removeAttribute() {}});
+            showSettings = showHealth = refreshHealth = () => {};
+            let message, undo;
+            toast = (...args) => [message, undo] = args;
+            const now = Date.now() / 1000;
+            const backups = [{id: "3", time: now, label: "Before opening spicecfg", changes: [], cards: ""},
+                             {id: "2", time: now, label: "Before copying from A", changes: ["patches"], cards: "replace"},
+                             {id: "1", time: 0, label: "Before opening spicecfg", changes: [], cards: "remove"}];
+            const sent = [];
+            api = async (url, data) => {
+                if (url === "games/backups") return {backups};
+                sent.push([data.backup, data.cards]);
+                return {game: {...selected}, message: "Kept.", undo: "4"};
+            };
+            await openRestore();
+            const inputs = rows.map(row => row.children[0]);
+            assert.deepEqual(inputs.map(input => [input.disabled, input.checked]), [[true, false], [false, true], [false, false]]);
+            assert.match(rows[1].children[1].children[0].textContent, /^Today, /);
+            assert.ok(!$("restore-cards-row").hidden);
+            assert.ok(!$("restore-cards").checked);
+            $("restore-cards").checked = true;
+            await $("restore-confirm").onclick();
+            assert.ok(!dialog.open);
+            assert.equal(message, "Setup restored. Kept.");
+            await undo();
+            assert.deepEqual(sent, [["2", true], ["4", true]]);
+
+            await openRestore();
+            rows[2].children[0].onchange();
+            assert.match($("restore-cards-text").textContent, /^Remove/);
+            assert.ok(!$("restore-confirm").disabled);
+            $("restore-cards").checked = false;  // Then there's nothing left to restore.
+            $("restore-cards").onchange();
+            assert.ok($("restore-confirm").disabled);
+            $("restore-cards").checked = true;
+            $("restore-cards").onchange();
+            api = async () => { throw new Error("Busy"); };
+            await $("restore-confirm").onclick();
+            assert.ok(dialog.open);
+            assert.equal($("restore-error").textContent, "Busy");
+        """)
+
+    def test_restoring_a_setup_over_http(self):
+        self.make_iidx()
+        self.assertFalse(self.post_game("add")["has_backups"])
+        self.post_game("config", config={"fps": True})
+        folder = Path(self.path)
+        web_gui.setups.back_up(folder, config.game_state_dir(folder), "spicecfg")
+        self.post_game("config", config={"fps": False})
+        backup, = self.request("/api/games/backups", {"path": self.path})["backups"]
+        self.assertEqual(backup["changes"], ["launch settings"])
+        result = self.request("/api/games/restore-setup", {"path": self.path, "backup": backup["id"]})
+        self.assertTrue(result["game"]["config"]["fps"])
+        self.request("/api/games/restore-setup", {"path": self.path, "backup": result["undo"]})
+        self.request("/api/games/restore-setup", {"path": self.path, "backup": "nope"}, status=400)
+        self.request("/api/games/backups", {"path": str(self.root)}, status=404)
+
     def test_copying_a_setup_over_http(self):
         self.make_iidx()
         self.post_game("add")

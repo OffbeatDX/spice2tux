@@ -722,6 +722,33 @@ def copy_setup(args: list[str]) -> int:
     return 0
 
 
+def restore(args: list[str]) -> int:
+    which, args = _switches(args, "--cards")
+    if len(args) not in (1, 2):
+        raise ValueError("Usage: spice2tux restore GAME [NUMBER] [--cards]")
+    entry = _entry_at(args[0]) or _saved_game(args[0])
+    found = web_gui.list_backups(Path(entry.path))
+    if len(args) == 1:
+        if not found:
+            print(f"No backups of {entry.name} yet. They're made before you open spicecfg or copy a setup.")
+        for number, backup in enumerate(found, 1):
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(backup["time"]))
+            parts = [*backup["changes"], *(["cards (only with --cards)"] if backup["cards"] else [])]
+            changes = f"Changes {', '.join(parts)}" if parts else "Same as now"
+            print(f"{number:>2}  {when}  {backup['label']}. {changes}")
+        return 0
+    if not args[1].isascii() or not args[1].isdigit() or not 1 <= int(args[1]) <= len(found):
+        raise ValueError(f"Choose a number from the list: spice2tux restore {shlex.quote(args[0])}")
+    updated, note, undo = web_gui.restore_setup(Path(entry.path), found[int(args[1]) - 1]["id"],
+                                                cards="--cards" in which)
+    number = [backup["id"] for backup in web_gui.list_backups(Path(entry.path))].index(undo) + 1
+    print(f"Restored {updated['name']}. To undo this: spice2tux restore {shlex.quote(args[0])} {number}"
+          + (" --cards" if "--cards" in which else ""))
+    if note:
+        print(note)
+    return 0
+
+
 def settings(args: list[str]) -> int:
     _switches(args)
     query = args[0] if args and not re.match(r"[\w-]+=", args[0]) else None
@@ -913,6 +940,11 @@ Keeps the game's settings, controls and Wine prefix, and updates its shortcuts.
   --cards   Also copy the cards saved in spice2x's card manager
 
 Patches aren't copied, because they only fit one version.
+"""),
+    "restore": Command(restore, "restore GAME [NUMBER] [--cards]", "Go back to an earlier setup", """
+Without a number, this lists the backups. They're made before you open spicecfg, copy a setup or restore one.
+
+  --cards   Also bring back the cards from then, instead of keeping the ones you have now
 """),
     "settings": Command(settings, "settings [GAME] [NAME=VALUE...]", "Show or change a game's settings",
                         _GAME_HELP + "\nSettings:\n" + "".join(

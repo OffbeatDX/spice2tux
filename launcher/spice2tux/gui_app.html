@@ -222,12 +222,12 @@ dialog { background: var(--card); border: 1px solid #4d353c; border-radius: 16px
 #admin .spread { margin-top: 16px }
 #admin pre { margin: 5px 0; overflow-wrap: anywhere }
 #share { width: min(760px, 95vw) }
-#copy-dialog > :not(h2) { margin: 14px 0 0 }
-#copy-dialog > .spread { margin-top: 20px }
+#copy-dialog > :not(h2), #restore-dialog > :not(h2) { margin: 14px 0 0 }
+#copy-dialog > .spread, #restore-dialog > .spread { margin-top: 20px }
 #share p { margin: 10px 0 }
 #share pre { max-height: 55vh; margin: 0 0 16px }
 #share .spread > .row { margin-left: auto }
-#share label, #copy-dialog .check { display: flex; align-items: center; gap: 10px; cursor: pointer }
+#share label, #copy-dialog .check, #restore-dialog .check { display: flex; align-items: center; gap: 10px; cursor: pointer }
 dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
 #browse, #script-browse { margin: 15px auto 10px; flex-wrap: nowrap; gap: 6px }
 #browse input, #script-browse input { flex: 1; margin: 0 }
@@ -244,15 +244,18 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
 #folders small.owned { color: var(--muted) }
 #folders p, #script-files p { text-align: center; margin: 32px 0; color: var(--muted) }
 #folder-status, #script-status { font-size: 13px; margin: 14px 0; min-height: 2.9em; overflow-wrap: anywhere }
-#folder-status:empty, #folder-error:empty, #script-status:empty, #script-error:empty, #share-error:empty, #copy-error:empty, #copy-replaces:empty { display: none }
-#folder-error, #script-error, #share-error, #copy-error, #message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 15px 0 }
+#folder-status:empty, #folder-error:empty, #script-status:empty, #script-error:empty, #share-error:empty, #copy-error:empty, #restore-error:empty, #copy-replaces:empty { display: none }
+#folder-error, #script-error, #share-error, #copy-error, #restore-error, #message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 15px 0 }
 #version-status { font-size: 13px; margin: 8px 0 14px }
-#version-list { display: grid; gap: 8px; margin-bottom: 18px }
-#version-list label { display: flex; align-items: start; gap: 11px; padding: 13px 15px; cursor: pointer;
+#version-list, #backup-list { display: grid; gap: 8px; margin-bottom: 18px }
+#version-list label, #backup-list label { display: flex; align-items: start; gap: 11px; padding: 13px 15px; cursor: pointer;
                       background: #2b2024; border: 1px solid #443137; border-radius: 9px }
-#version-list label:has(:checked) { background: #371a1f; border-color: #86444a }
-#version-list b { font-size: 14px; font-weight: 620 }
-#version-list small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 400; text-wrap: pretty }
+#version-list label:has(:checked), #backup-list label:has(:checked) { background: #371a1f; border-color: #86444a }
+#version-list b, #backup-list b { font-size: 14px; font-weight: 620 }
+#version-list small, #backup-list small { display: block; margin-top: 2px; font-size: 12.5px; font-weight: 400; text-wrap: pretty }
+#backup-list { max-height: 45vh; overflow: auto }
+#backup-list label:has(:disabled) { opacity: .6; cursor: default }
+#toast button { pointer-events: auto; margin-left: 14px }
 #dismiss { display: flex; margin-left: auto }
 #toast { pointer-events: none; position: fixed; bottom: 24px; right: 24px; max-width: min(420px, 88vw); overflow-wrap: anywhere;
          background: #352126; border: 1px solid #6b3b44; border-radius: 10px; padding: 14px 18px; box-shadow: 0 6px 28px #0007 }
@@ -435,7 +438,7 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
     <form class="card" id="settings">
       <div class="spread">
         <h2><svg><use href="#sliders"/></svg>Launch Settings</h2>
-        <div class="row"><small id="save-status" role="status"></small><button type="button" id="copy-setup" hidden>Copy Setup</button></div>
+        <div class="row"><small id="save-status" role="status"></small><button type="button" id="copy-setup" hidden>Copy Setup</button><button type="button" id="restore-setup" hidden>Restore Setup</button></div>
       </div>
       <div class="grid">
         <label>Display name
@@ -634,6 +637,15 @@ dialog::backdrop { background: #10080abc; backdrop-filter: blur(4px) }
   <p class="warning" id="copy-error" role="alert"></p>
   <div class="spread"><button class="quiet" id="copy-cancel">Cancel</button><button id="copy-confirm" class="primary">Copy Setup</button></div>
 </dialog>
+<dialog id="restore-dialog" aria-labelledby="restore-title">
+  <h2 id="restore-title">Restore Setup</h2>
+  <p>Go back to earlier launch settings, controls, lights, options and patches. Scores and game files stay as they are.</p>
+  <div id="backup-list" role="radiogroup" aria-labelledby="restore-title"></div>
+  <label id="restore-cards-row" class="check"><input type="checkbox" id="restore-cards"> <span id="restore-cards-text"></span></label>
+  <p class="muted">The setup you have now is backed up first, so you can undo this.</p>
+  <p class="warning" id="restore-error" role="alert"></p>
+  <div class="spread"><button class="quiet" id="restore-cancel">Cancel</button><button id="restore-confirm" class="primary">Restore Setup</button></div>
+</dialog>
 <dialog id="share" aria-labelledby="share-title">
   <h2 id="share-title">Share Diagnostics</h2>
   <p>Server addresses, card numbers, passwords and your username are hidden. Look it over, then attach <b>spice2tux-diagnostics.txt</b> where you’re asking for help.</p>
@@ -685,11 +697,28 @@ async function api(route, body, options) {
   return result;
 }
 
-function toast(message) {
+function toast(message, undo) {
   clearTimeout(toastTimer);
   $("toast").textContent = message;
+  if (undo) {
+    const button = document.createElement("button");
+    button.textContent = "Undo";
+    button.onclick = () => {
+      clearTimeout(toastTimer);
+      // It's replaced once this works. Otherwise it stays, to try again.
+      perform(button, async () => {
+        const current = toastTimer;
+        try {
+          await undo();
+        } finally {
+          if (toastTimer === current) toastTimer = setTimeout(() => $("toast").hidden = true, 12000);
+        }
+      });
+    };
+    $("toast").append(button);
+  }
   $("toast").hidden = false;
-  toastTimer = setTimeout(() => $("toast").hidden = true, 4000);
+  toastTimer = setTimeout(() => $("toast").hidden = true, undo ? 12000 : 4000);
 }
 
 function notice(title, message) {
@@ -711,6 +740,7 @@ async function perform(button, task) {
     else if ($("script-picker").open) $("script-error").textContent = error.message;
     else if ($("share").open) $("share-error").textContent = error.message;
     else if ($("copy-dialog").open) $("copy-error").textContent = error.message;
+    else if ($("restore-dialog").open) $("restore-error").textContent = error.message;
     else {
       const title = {
         play: "Couldn’t start the game", cfg: "Couldn’t open spicecfg",
@@ -1194,7 +1224,8 @@ function showSetupOffer(active, busy) {
     const name = sources.length === 1 ? sources[0].name : "another version";
     $("setup-offer-text").textContent = "Want the settings and controls you use in " + name + "?";
   }
-  for (const id of ["copy-setup", "setup-offer-copy"]) $(id).disabled = active || busy;
+  $("restore-setup").hidden = !selected.has_backups || Boolean(selected.folder_missing);
+  for (const id of ["copy-setup", "setup-offer-copy", "restore-setup"]) $(id).disabled = active || busy;
 }
 
 function showTitle(game) {
@@ -1375,6 +1406,7 @@ function selectGame(game, {keepMarks = false} = {}) {
   clearTimeout(saveTimer);
   dirty = false;
   saveStatus("");
+  if (game !== selected && $("toast").children.length) $("toast").hidden = true;  // Undo is for the other game.
   selected = game;
   if (!keepMarks) {
     setMarked(game ? [game.path] : []);
@@ -2176,6 +2208,18 @@ onClick("audio-keep", async () => {
   editSettings(field);
   await flushSettings();
 });
+function showReplacedSetup(game, updated) {
+  updateGame(game, updated);
+  reports.delete(game.path);
+  fingerprints.delete(game.path);
+  renderLibrary();
+  if (selected === game) {
+    showTitle(game);
+    showSettings(game);
+    refreshHealth();
+  }
+}
+
 async function openCopy() {
   const game = selected;
   if (!await flushSettings() || selected !== game) return;
@@ -2204,16 +2248,8 @@ async function openCopy() {
     } finally {
       $("copy-cancel").disabled = false;
     }
-    updateGame(game, result.game);
-    reports.delete(game.path);
-    fingerprints.delete(game.path);
     $("copy-dialog").close();
-    renderLibrary();
-    if (selected === game) {
-      showTitle(game);
-      showSettings(game);
-      refreshHealth();
-    }
+    showReplacedSetup(game, result.game);
     if (result.message) notice("Setup copied from " + from.name, result.message);
     else toast("Setup copied from " + from.name + ".");
   });
@@ -2221,6 +2257,87 @@ async function openCopy() {
   show();
   $("copy-dialog").showModal();
 }
+function backupDate(seconds) {
+  const date = new Date(seconds * 1000);
+  const day = value => new Date(value.getFullYear(), value.getMonth(), value.getDate());
+  const days = Math.round((day(new Date()) - day(date)) / 86400000);
+  const time = date.toLocaleTimeString([], {timeStyle: "short"});
+  if (days === 0 || days === 1) return (days ? "Yesterday, " : "Today, ") + time;
+  return date.toLocaleDateString([], {dateStyle: "medium"}) + ", " + time;
+}
+
+async function openRestore() {
+  const game = selected;
+  if (!await flushSettings() || selected !== game) return;
+  const {backups} = await api("games/backups", {path: game.path});
+  if (selected !== game) return;
+  if (!backups.length) return notice("Restore Setup", "There are no backups that can be restored.");
+  // Cards alone can still be different.
+  const useful = backup => backup.changes.length || backup.cards;
+  let chosen;
+  const choose = backup => {
+    chosen = backup;
+    $("restore-cards-row").hidden = !backup?.cards;
+    $("restore-cards-text").textContent = backup?.cards === "remove" ? "Remove my cards. There were none then"
+      : "Replace my cards with the ones from then";
+    $("restore-cards").checked = Boolean(backup?.cards && !backup.changes.length);
+    $("restore-cards").onchange();
+  };
+  $("restore-cards").onchange = () => {
+    $("restore-confirm").disabled = !chosen || !(chosen.changes.length || $("restore-cards").checked);
+  };
+  const first = backups.find(backup => backup.changes.length);
+  $("backup-list").replaceChildren(...backups.map(backup => {
+    const row = document.createElement("label");
+    const input = document.createElement("input");
+    Object.assign(input, {type: "radio", name: "backup", disabled: !useful(backup), checked: backup === first,
+                          onchange: () => choose(backup)});
+    const text = document.createElement("span");
+    const date = document.createElement("b");
+    date.textContent = backupDate(backup.time);
+    const reason = document.createElement("small");
+    reason.textContent = backup.label;
+    const changes = document.createElement("small");
+    changes.textContent = useful(backup) ? "Changes " + new Intl.ListFormat("en-GB").format(backup.changes.length ? backup.changes : ["cards"])
+      : "Same as now";
+    text.append(date, reason, changes);
+    row.append(input, text);
+    return row;
+  }));
+  choose(first);
+  $("restore-error").textContent = "";
+  $("restore-cancel").onclick = () => $("restore-dialog").close();
+  $("restore-confirm").onclick = () => chosen && perform($("restore-confirm"), async () => {
+    $("restore-error").textContent = "";
+    const backup = chosen;
+    const cards = Boolean(backup.cards) && $("restore-cards").checked;
+    $("restore-cancel").disabled = true;  // It can't be stopped halfway.
+    let result;
+    try {
+      result = await api("games/restore-setup", {path: game.path, backup: backup.id, cards});
+    } finally {
+      $("restore-cancel").disabled = false;
+    }
+    $("restore-dialog").close();
+    showReplacedSetup(game, result.game);
+    const note = result.message ? " " + result.message : "";
+    toast("Setup restored." + note, async () => {
+      // Settings changed since then belong to the restored setup, so save them first.
+      if (!await flushSettings()) return;
+      $("settings").inert = true;
+      try {
+        const undone = await api("games/restore-setup", {path: game.path, backup: result.undo, cards});
+        showReplacedSetup(game, undone.game);
+        toast("Your setup is back to how it was.");
+      } finally {
+        $("settings").inert = false;
+      }
+    });
+  });
+  $("restore-dialog").oncancel = event => { if ($("restore-cancel").disabled) event.preventDefault(); };
+  $("restore-dialog").showModal();
+}
+onClick("restore-setup", openRestore);
 onClick("copy-setup", openCopy);
 onClick("setup-offer-copy", openCopy);
 onClick("audio-dismiss", () => answerAdvice("dismiss-audio-advice"));

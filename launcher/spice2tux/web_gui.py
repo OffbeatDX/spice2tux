@@ -297,6 +297,7 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
         "subscreen_by_mode": info.in_tdj.has_subscreen != info.has_subscreen,
         "has_prefix": _state_file(prefix / "user.reg", folder, prefix),
         "has_spicecfg": has_spicecfg,
+        "has_backups": any((state_dir / setups.BACKUPS).glob("*.zip")),
         "has_cards": setups.has_cards(folder, state_dir, saved),
         "flags": shlex.join(saved.extra_spice_args),
     }
@@ -522,6 +523,36 @@ def copy_setup(source: Path, target: Path, *, cards: bool = False) -> tuple[dict
         notes.append(f"These files are only in the other game’s folder: {', '.join(copied.missing)}. Copy them to "
                      f"{target}, or remove them from your settings.")
     return _register(target, refresh=True), "\n\n".join(notes), copied.controls
+
+
+def _backed_up_game(folder: Path) -> config.GameEntry:
+    entry = next((entry for entry in config.load_registry() if entry.path == str(folder)), None)
+    if not entry:
+        raise RequestError(404, "Select a game from your library.")
+    return entry
+
+
+def list_backups(folder: Path) -> list[dict]:
+    """A game's backups, newest first, with what restoring each one would change."""
+    entry = _backed_up_game(folder)
+    found = []
+    for backup in setups.backups(config.game_state_dir(folder)):
+        change = setups.compare(entry, backup)
+        found.append({"id": backup.id, "time": backup.time, "label": backup.label,
+                      "changes": change.parts, "cards": change.cards})
+    return found
+
+
+def restore_setup(folder: Path, backup: str, *, cards: bool = False) -> tuple[dict, str, str]:
+    """Returns the game, anything the player should know, and the backup that undoes this."""
+    entry = _backed_up_game(folder)
+    if config.is_missing(folder):
+        raise ValueError(f"Can’t find the game folder at {folder}.")
+    state_dir = config.game_state_dir(folder)
+    _outside_games(config.data_root(), state_dir, state_dir / "prefix", game_dir=folder)
+    change, undo = setups.restore(entry, backup, cards=cards)
+    note = setups.left_alone(entry, change.saved)
+    return _register(folder, refresh=True), note, undo
 
 
 def _open_folder(folder: Path, contents: str = "The logs are") -> dict:
@@ -844,11 +875,13 @@ class LauncherState:
             return {"ok": True}
         if route not in ("/api/games/add", "/api/games/config", "/api/games/remove",
                          "/api/games/check", "/api/games/launch", "/api/games/stop", "/api/games/locate",
-                         "/api/games/copy-setup"):
+                         "/api/games/copy-setup", "/api/games/backups", "/api/games/restore-setup"):
             raise RequestError(404, "Unknown endpoint.")
         folder = _path(data.get("path"))
         if route == "/api/games/check":
             return _check(folder)
+        if route == "/api/games/backups":
+            return {"backups": list_backups(folder)}
         # Serialize registry read/modify/write operations and the running check + spawn.
         with self.lock:
             if route == "/api/games/add":
@@ -875,6 +908,9 @@ class LauncherState:
                 self._require_not_installing(source)
                 updated, message, _ = copy_setup(source, folder, cards=data.get("cards") is True)
                 return {"game": updated, "message": message}
+            if route == "/api/games/restore-setup":
+                updated, message, undo = restore_setup(folder, str(data.get("backup")), cards=data.get("cards") is True)
+                return {"game": updated, "message": message, "undo": undo}
             if route == "/api/games/locate":
                 updated, message = _locate(folder, _path(data.get("folder"), saved=False))
                 self.processes.pop(folder, None)
