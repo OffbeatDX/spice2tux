@@ -1658,6 +1658,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         if info.model == "LDJ" and "cfg" not in info.options:
             stack.enter_context(watch_iidx_mode(log_path))
         for attempts_left in (2, 1, 0):
+            rc = 0
             proc = sp.Popen(cmd, cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT)
             try:
                 auto_register()

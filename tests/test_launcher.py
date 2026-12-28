@@ -1101,6 +1101,22 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertEqual(stopped.exception.code, 143)
         self.assertEqual(self.steps(), ["pre-launch unset", "rotate A", "game", "restore", "post-exit [-15] unset unset"])
 
+    def test_stopping_a_startup_retry_does_not_save_a_failed_log(self):
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.signal(signal.SIGTERM, cli._on_signal))
+        self.script("wine", """
+            if [ ! -f retried ]; then
+                touch retried
+                echo 'I:hooks::lang: initializing'
+                exit 5
+            fi
+            kill -TERM $PPID
+            exec sleep 30
+        """)
+        with self.assertRaises(SystemExit) as stopped:
+            self.launch(pre=False, post=False)
+        self.assertEqual(stopped.exception.code, 143)
+        self.assertFalse((config.game_state_dir(self.game) / "logs/launcher.failed.log").exists())
+
     def test_failed_pre_launch_stops_everything(self):
         self.script("pre", "echo pre >> trace; exit 4\n")
         with self.assertRaisesRegex(RuntimeError, r"^Pre-launch script exited with status 4\.$"):

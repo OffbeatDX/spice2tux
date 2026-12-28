@@ -1391,6 +1391,52 @@ class ServerTests(IsolatedLibrary):
                          {name: PE64 + name.encode() for name in runtime_setup.NVIDIA_STUB_DLLS})
         self.assertEqual(list(self.game.iterdir()), [])
 
+    def test_log_includes_failure_saved_just_before_exit(self):
+        state = web_gui.LauncherState()
+        log = self.state / "logs/launcher.log"
+        log.parent.mkdir(parents=True)
+
+        def finish():
+            log.write_text("final error")
+            web_gui.logs.keep_failed(log)
+            return 5
+
+        state.processes[self.game] = mock.Mock(poll=finish)
+        result = state.log(self.game)
+        self.assertFalse(result["running"])
+        self.assertEqual(result["exit_code"], 5)
+        self.assertEqual(result["log"], "final error")
+        self.assertTrue(result["logs"][0]["failed"])
+
+    @unittest.skipUnless(NODE, "Node.js is needed to check log selection")
+    def test_missing_selected_log_reloads_latest(self):
+        self.run_gui_script("""
+            class Option {
+                constructor(text, value) { Object.assign(this, {text, value}); }
+            }
+            const old = "launcher.1.log";
+            nodes["log-choice"] = {
+                value: old, options: [new Option("Play", old)],
+                replaceChildren(...options) { this.options = options; }
+            };
+            $("log").textContent = "previous";
+            $("copy").disabled = false;
+            const logs = [{name: "launcher.log", ended: 1}];
+            const requests = [];
+            api = async url => {
+                requests.push(url);
+                assert.equal($("log").textContent, "previous");
+                assert.equal($("copy").disabled, false);
+                return {running: false, logs, log: requests.length === 1 ? "" : "latest"};
+            };
+            await readLog(selected.path);
+            const url = "games/log?path=" + encodeURIComponent(selected.path);
+            assert.deepEqual(requests, [url + "&log=" + old, url]);
+            assert.equal($("log-choice").value, "");
+            assert.equal($("log").textContent, "latest");
+            assert.equal($("copy").disabled, false);
+        """)
+
     def test_log_returns_last_hundred_lines(self):
         self.assertEqual(self.log(), {"log": "", "running": False, "exit_code": None, "logs": []})
         log = self.state / "logs/launcher.log"

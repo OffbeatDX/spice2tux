@@ -553,13 +553,13 @@ class LauncherState:
 
     def log(self, folder: Path, name: str | None = None) -> dict:
         """The game's status, with the end of its newest log or of the saved one called `name`."""
-        saved = logs.saved_logs(config.game_state_dir(folder))
-        newest = saved[0].path if saved else None
-        shown = next((log.path for log in saved if log.path.name == name), None) if name else newest
         with self.lock:
             proc = self.processes.get(folder)
             code = proc.poll() if proc else None
             launched = self.launched.get(folder)
+        saved = logs.saved_logs(config.game_state_dir(folder))
+        newest = saved[0].path if saved else None
+        shown = next((log.path for log in saved if log.path.name == name), None) if name else newest
         result = {
             "log": _log_tail(shown), "running": proc is not None and code is None, "exit_code": code,
             "logs": [{"name": log.path.name, "mode": log.kind, "failed": log.failed, "ended": log.ended}

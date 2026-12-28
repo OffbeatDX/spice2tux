@@ -1736,14 +1736,18 @@ async function readLog(path) {
   modeProblems.set(path, result.mode_problem);
   if (selected === game && chosen === $("log-choice").value) {
     showLogChoices(result.logs);
-    const log = $("log");
-    const text = result.log || "Launch this game to see its log here.";
-    if (log.textContent !== text) {
-      const follow = $("logs").open && log.scrollHeight - log.clientHeight - log.scrollTop < 40;
-      log.textContent = text;
-      if (follow) log.scrollTop = log.scrollHeight;
+    if (chosen && !$("log-choice").value && result.logs.length) {
+      await readLog(path);
+    } else {
+      const log = $("log");
+      const text = result.log || "Launch this game to see its log here.";
+      if (log.textContent !== text) {
+        const follow = $("logs").open && log.scrollHeight - log.clientHeight - log.scrollTop < 40;
+        log.textContent = text;
+        if (follow) log.scrollTop = log.scrollHeight;
+      }
+      $("copy").disabled = !result.log;
     }
-    $("copy").disabled = !result.log;
   }
   if (selected === game) updateStatus();
   if (wasRunning && !result.running) {
