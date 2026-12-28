@@ -179,6 +179,18 @@ def save_game_config(state_dir: Path, cfg: GameConfig) -> Path:
     return path
 
 
+def hidden_hints(state_dir: Path) -> list[str]:
+    """Hints the player closed for this game. They aren't settings, so no backup or other game gets them."""
+    data = _read_json(state_dir / "hints.json")
+    hidden = data.get("hidden") if isinstance(data, dict) else None
+    return [name for name in hidden if isinstance(name, str)] if isinstance(hidden, list) else []
+
+
+def hide_hint(state_dir: Path, name: str) -> None:
+    hidden = dict.fromkeys([*hidden_hints(state_dir), name])
+    _atomic_write(state_dir / "hints.json", json.dumps({"hidden": list(hidden)}) + "\n")
+
+
 @dataclass
 class GameEntry:
     path: str

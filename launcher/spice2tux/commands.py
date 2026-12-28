@@ -282,7 +282,7 @@ def _advice(item: dict, ref: str) -> str:
         ("Choose another in Advanced & Troubleshooting.",
          f"Run `spice2tux wine` to see what's installed, then `spice2tux settings {ref} wine=NAME`."),
         ("set Main screen refresh rate to 60 Hz", f"run `spice2tux settings {ref} main-refresh=60`"),
-        (", then click Check again", ""),
+        (", then click Check Again", ""),
         ("Choose a portrait display orientation in the game’s settings.",
          "Turn on a portrait orientation in spicecfg, or add -autoorientation 0 or 1 to this game's flags."),
     ):
@@ -714,8 +714,8 @@ def copy_setup(args: list[str]) -> int:
     if len(args) != 2:
         raise ValueError("Usage: spice2tux copy-setup FROM TO [--cards]")
     source, target = (_entry_at(query) or _saved_game(query) for query in args)
-    updated, notes, controls = web_gui.copy_setup(Path(source.path), Path(target.path), cards="--cards" in which)
-    what = "settings and controls" if controls else "launch settings"
+    updated, notes, copied = web_gui.copy_setup(Path(source.path), Path(target.path), cards="--cards" in which)
+    what = "settings and controls" if copied.controls else "launch settings"
     print(f"{updated['name']} now has the {what} from {source.name}. Patches aren't copied.")
     if notes:
         print(notes)

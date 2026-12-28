@@ -23,6 +23,14 @@ _EXTRAS = ("spicetools_presets.xml", "spicetools_screen_resize.json", "spicetool
 _CARDS = "spicetools_card_manager.json"
 _PATCHES = "spicetools_patch_manager.json"
 _FILES = (*_EXTRAS, _PATCHES, _CARDS)
+# What ties a game to a server or a player, by the names spice2x uses for flags and in spicecfg's file.
+_ACCOUNT = frozenset({"url", "urlslash", "http11", "p", "r", "card0", "card1", "pinmacro0", "pinmacro1",
+                      "apipass", "obspass"})
+_TAG = r"""(?:[^<>"']|"[^"]*"|'[^']*')*"""
+_GAME = re.compile(rf"<game\b{_TAG}(?:(?<=/)>|(?<!/)>(?:[^<]|<(?!/?game\b))*</game>)")
+_OPTION = re.compile(rf"\s*<option\b{_TAG}(?:(?<=/)>|(?<!/)>\s*</option>)")
+_NAME = re.compile(r"""\sname\s*=\s*(["'])(.*?)\1""", re.S)
+_CARD_PATHS = re.compile(r"""\scardpath[12]\s*=\s*(?:"[^"]*"|'[^']*')""")
 BACKUPS = "backups"
 # Opening spicecfg often must never push out the way back from a copy, so each kind has its own limit.
 _KEEP = 5
@@ -33,6 +41,7 @@ class Copied:
     controls: bool = False  # Whether there were spicecfg settings to copy.
     skipped: bool = False  # spicecfg's files are in a place the player chose, so they were left alone.
     missing: list[str] = field(default_factory=list)  # Files the settings use that are only in the old folder.
+    undo: str = ""  # The backup that undoes this.
 
 
 def _prefix(state_dir: Path, saved: config.GameConfig) -> Path:
@@ -47,11 +56,6 @@ def _spicecfg(folder: Path, prefix: Path, saved: config.GameConfig) -> Path:
 def _extra(roaming: Path, name: str) -> Path | None:
     """spice2x looks in its own folder first, then where older versions kept these files."""
     return next((path for path in (roaming / "spice2x" / name, roaming / name) if path.is_file()), None)
-
-
-def has_cards(folder: Path, state_dir: Path, saved: config.GameConfig) -> bool:
-    """Whether spice2x's card manager has saved cards for this game."""
-    return bool(_extra(game.spicecfg_path(folder, _prefix(state_dir, saved), None).parent, _CARDS))
 
 
 def _follow_options(data: bytes, old: Path, new: Path, model: str) -> tuple[bytes, list[str]]:
@@ -82,6 +86,65 @@ def _follow_options(data: bytes, old: Path, new: Path, model: str) -> tuple[byte
     text = re.sub(r"<game\b[^>]*(?<!/)>(?:[^<]|<(?!/?game\b))*</game>", follow_game,
                   data.decode("utf-8", "surrogateescape"))
     return text.encode("utf-8", "surrogateescape"), values
+
+
+def _name(tag: str) -> str:
+    match = _NAME.search(tag.partition(">")[0])
+    return html.unescape(match[2]) if match else ""
+
+
+def _account_options(node: str) -> list[str]:
+    return [option for option in _OPTION.findall(node) if game.canonical_key(_name(option)) in _ACCOUNT]
+
+
+def _with_account(node: str, own: str) -> str:
+    """One game's settings, but with the server, PCBID, cards and passwords from `own`."""
+    options, paths = "".join(_account_options(own)), "".join(_CARD_PATHS.findall(own))
+    node = _OPTION.sub(lambda match: "" if _account_options(match[0]) else match[0], node)
+    node = _CARD_PATHS.sub("", node)
+    if (options or paths) and not node.endswith("</game>"):
+        node = re.sub(r"\s*/>$", "></game>", node)
+    if paths and "<keypads" in node:
+        node = node.replace("<keypads", f"<keypads{paths}", 1)
+    elif paths:
+        node = node.removesuffix("</game>") + f"<keypads{paths}/></game>"
+    if options and "</options>" in node:
+        before, end, after = node.rpartition("</options>")
+        node = before + options + end + after
+    elif options:
+        node = re.sub(r"\s*<options\s*/>", "", node).removesuffix("</game>") + f"<options>{options}</options></game>"
+    return node
+
+
+def _keep_account(data: bytes, own: bytes) -> bytes:
+    """spicecfg's settings with the server, PCBID, cards and passwords from `own`, even if it has none."""
+    kept = {_name(node): node for node in _GAME.findall(own.decode("utf-8", "surrogateescape"))}
+
+    def swap(match: re.Match) -> str:
+        return _with_account(match[0], kept.pop(_name(match[0]), ""))
+
+    text = _GAME.sub(swap, data.decode("utf-8", "surrogateescape"))
+    # This game may only have settings in the file that's being replaced.
+    rest = "".join(_with_account(f'<game name="{html.escape(name)}"/>', node) for name, node in kept.items()
+                   if _account_options(node) or _CARD_PATHS.search(node))
+    if rest:
+        text = re.sub(r"<games\s*/>", "<games></games>", text)
+        before, end, after = text.rpartition("</games>")
+        text = before + rest + end + after if end else text
+    return text.encode("utf-8", "surrogateescape")
+
+
+def _split_account(args: list[str]) -> tuple[list[str], list[str]]:
+    """Flags for spice2x, without and with the ones that belong to a server or a player."""
+    others, account = [], []
+    i = 0
+    while i < len(args):
+        key = game.canonical_key(args[i]) if args[i].startswith("-") and len(args[i]) > 1 else ""
+        has_value = key in game.VALUE_OPTIONS or key in ("urlslash", "http11")
+        size = 2 if has_value else 1
+        (account if key in _ACCOUNT else others).extend(args[i:i + size])
+        i += size
+    return others, account
 
 
 def _find(folder: Path, name: str) -> bool:
@@ -374,21 +437,28 @@ def _write(path: Path, data: bytes) -> None:
             tmp.unlink(missing_ok=True)
 
 
-def copy(source: config.GameEntry, target: config.GameEntry, *, cards: bool = False) -> Copied:
-    """Give a game the settings and controls of another installation. What this replaces is backed up first."""
+def copy(source: config.GameEntry, target: config.GameEntry, *, cards: bool = False, account: bool = True) -> Copied:
+    """Give a game the settings and controls of another installation. What this replaces is backed up first.
+
+    `cards` includes the card manager's cards. Without `account`, the game keeps its own server, PCBID, card
+    numbers, PINs and passwords.
+    """
     source_state, target_state = (config.game_state_dir(Path(entry.path)) for entry in (source, target))
     target_state.mkdir(mode=0o700, parents=True, exist_ok=True)
     with _locked(source_state, target_state, busy="One of these games is still running. Close it, then try again."):
-        return _copy(source, target, source_state, target_state, cards)
+        return _copy(source, target, source_state, target_state, cards, account)
 
 
 def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path, target_state: Path,
-          cards: bool) -> Copied:
+          cards: bool, account: bool) -> Copied:
     old, new = Path(source.path), Path(target.path)
     before, current = config.load_game_config(source_state), config.load_game_config(target_state)
     # Another version can need another spice2x program, so keep that too.
     saved = replace(config.follow_move(before, old, new),
                     name=current.name, wine_prefix=current.wine_prefix, exe=current.exe)
+    if not account:
+        saved.extra_spice_args = [*_split_account(saved.extra_spice_args)[0],
+                                  *_split_account(current.extra_spice_args)[1]]
     source_prefix, target_prefix = _prefix(source_state, before), _prefix(target_state, saved)
     drive = _drive(target_state, saved)
     result = Copied()
@@ -407,6 +477,9 @@ def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path
         if follow:
             data, options = _follow_options(data, old, new, source.model)
             values.extend(options)
+            if not account:
+                own = _spicecfg(new, target_prefix, current)
+                data = _keep_account(data, own.read_bytes() if own.is_file() else b"")
         files[destination.resolve()] = data
         return True
 
@@ -421,9 +494,9 @@ def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path
                 add(found, new_roaming / "spice2x" / name)
     result.missing = _missing(values, target_prefix, old, new)
 
-    undo = back_up(new, target_state, "copy", source=source.name, also=files)
+    result.undo = back_up(new, target_state, "copy", source=source.name, also=files)
     _apply(target_state, saved, files)
-    prune(target_state, undo)
+    prune(target_state, result.undo)
     # The copy itself worked, so don't fail over the rest.
     with contextlib.suppress(OSError):
         audio_health.settings_changed(target_state, target.profile, saved)

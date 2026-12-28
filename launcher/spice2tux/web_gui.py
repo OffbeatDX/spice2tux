@@ -40,6 +40,7 @@ except ImportError:
 
 LAUNCHER_BIN = Path(__file__).resolve().parents[2] / "bin/spice2tux"
 MAX_BODY = 64 * 1024
+HINTS = ("configure", "import")  # The ones a player can close for good.
 # Long enough for a page reload to reconnect.
 WINDOW_GRACE = 5.0
 BROWSERS = (
@@ -298,7 +299,7 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
         "has_prefix": _state_file(prefix / "user.reg", folder, prefix),
         "has_spicecfg": has_spicecfg,
         "has_backups": any((state_dir / setups.BACKUPS).glob("*.zip")),
-        "has_cards": setups.has_cards(folder, state_dir, saved),
+        "hidden_hints": config.hidden_hints(state_dir),
         "flags": shlex.join(saved.extra_spice_args),
     }
 
@@ -497,11 +498,9 @@ def _locate(old: Path, new: Path) -> tuple[dict, str]:
     return _register(new, refresh=True), steam
 
 
-def copy_setup(source: Path, target: Path, *, cards: bool = False) -> tuple[dict, str, bool]:
-    """Copy a setup between two installations.
-
-    Returns the game, anything the player should know, and whether spicecfg's settings came along.
-    """
+def copy_setup(source: Path, target: Path, *, cards: bool = False,
+               account: bool = True) -> tuple[dict, str, setups.Copied]:
+    """Copy a setup between two installations. Also returns anything the player should know."""
     entries = {entry.path: entry for entry in config.load_registry()}
     old, new = entries.get(str(source)), entries.get(str(target))
     if not old or not new:
@@ -514,7 +513,7 @@ def copy_setup(source: Path, target: Path, *, cards: bool = False) -> tuple[dict
         raise ValueError(f"{old.name} and {new.name} are different games, so their controls and options don’t match.")
     state_dir = config.game_state_dir(target)
     _outside_games(config.data_root(), state_dir, state_dir / "prefix", game_dir=target)
-    copied = setups.copy(old, new, cards=cards)
+    copied = setups.copy(old, new, cards=cards, account=account)
     notes = []
     if copied.skipped:
         notes.append(f"Settings from spicecfg weren’t copied, because {new.name} keeps them in a place you "
@@ -522,7 +521,7 @@ def copy_setup(source: Path, target: Path, *, cards: bool = False) -> tuple[dict
     if copied.missing:
         notes.append(f"These files are only in the other game’s folder: {', '.join(copied.missing)}. Copy them to "
                      f"{target}, or remove them from your settings.")
-    return _register(target, refresh=True), "\n\n".join(notes), copied.controls
+    return _register(target, refresh=True), "\n\n".join(notes), copied
 
 
 def _backed_up_game(folder: Path) -> config.GameEntry:
@@ -539,7 +538,7 @@ def list_backups(folder: Path) -> list[dict]:
     for backup in setups.backups(config.game_state_dir(folder)):
         change = setups.compare(entry, backup)
         found.append({"id": backup.id, "time": backup.time, "label": backup.label,
-                      "changes": change.parts, "cards": change.cards})
+                      "reason": backup.reason, "source": backup.source, "changes": change.parts, "cards": change.cards})
     return found
 
 
@@ -623,6 +622,12 @@ def _action(action: str, data: dict) -> dict:
         folder = _path(data.get("path"))
         _require_registered_game(folder)
         return _open_folder(config.game_state_dir(folder) / "logs")
+    if action == "open-game-folder":
+        folder = _path(data.get("path"))
+        _require_registered_game(folder)
+        if config.is_missing(folder):
+            raise ValueError(f"Can’t find the game folder at {folder}.")
+        return _open_folder(folder, "The game is")
     if action in ("create-shortcut", "add-to-steam"):
         if shortcuts is None:
             raise RequestError(501, "This version of Spice2Tux can’t create shortcuts.")
@@ -631,13 +636,15 @@ def _action(action: str, data: dict) -> dict:
         if not entry or not folder.is_dir():
             raise ValueError("Select a game from your library.")
         if action == "create-shortcut":
-            copy = data.get("desktop_copy", False)
-            if not isinstance(copy, bool):
-                raise ValueError("Invalid desktop copy option.")
-            shortcuts.create_desktop_shortcut(folder, entry.name, LAUNCHER_BIN, desktop_copy=copy)
-            if copy and (Path.home() / "Desktop").is_dir():
-                return {"ok": True, "message": "Shortcut added to your Applications menu and desktop."}
-            return {"ok": True, "message": "Shortcut added to your Applications menu."}
+            place = data.get("place")
+            if place not in ("menu", "desktop"):
+                raise ValueError("Choose the applications menu or the desktop.")
+            if place == "desktop" and not (Path.home() / "Desktop").is_dir():
+                return {"ok": False, "message": f"There’s no desktop folder at {Path.home() / 'Desktop'}."}
+            shortcuts.create_desktop_shortcut(folder, entry.name, LAUNCHER_BIN, menu=place == "menu",
+                                              desktop_copy=place == "desktop")
+            return {"ok": True, "message": "Added to your " +
+                    ("applications menu." if place == "menu" else "desktop.")}
         if shortcuts.is_steam_running():
             return {"ok": False, "message": shortcuts.STEAM_RUNNING_MESSAGE}
         # Keep the name and options of an entry from before the game moved.
@@ -684,12 +691,20 @@ def _spice2x_versions() -> dict:
     ], "minimum": runtime_setup.SPICE2X_MIN}
 
 
+def _last_played(entries: list[config.GameEntry]) -> str:
+    """The game with the newest Play log. A game on a drive that isn't connected can't be played now."""
+    played = {entry.path: log.ended for entry in entries if not config.is_missing(Path(entry.path))
+              if (log := next((log for log in logs.saved_logs(config.game_state_dir(Path(entry.path)))
+                               if log.kind == "play"), None))}
+    return max(played, key=played.__getitem__, default="")
+
+
 class LauncherState:
     def __init__(self, initial_game: Path | None = None):
         self.token = secrets.token_urlsafe(24)
         self.lock = threading.Lock()
         self.processes: dict[Path, sp.Popen] = {}
-        self.launched: dict[Path, float] = {}
+        self.launched: dict[Path, tuple[float, str]] = {}  # When, and "play" or "cfg".
         self.diagnostics: dict[Path, tuple[str, str, str]] = {}  # An ID, the setup and the logs last shown.
         self.installing: set[Path] = set()  # Folders getting spice2x. Guarded by lock.
         self.presence = threading.Lock()
@@ -721,15 +736,18 @@ class LauncherState:
             "version": cli.app_version(), "capabilities": capabilities(),
             "has_amdgpu": amdgpu.has_amdgpu(),
             "games": [_game_data(entry) for entry in entries], "monitors": monitors, "running": running,
-            "selected": str(self.initial_game or ""),
+            "selected": str(self.initial_game or _last_played(entries)),
         }
 
     def log(self, folder: Path, name: str | None = None) -> dict:
-        """The game's status, with the end of its newest log or of the saved one called `name`."""
+        """The game's status, with the end of its newest log or of the saved one called `name`.
+
+        Logs don't have their exit code, so only the last session started from this launcher has one.
+        """
         with self.lock:
             proc = self.processes.get(folder)
             code = proc.poll() if proc else None
-            launched = self.launched.get(folder)
+            launched, mode = self.launched.get(folder, (None, ""))
         saved = logs.saved_logs(config.game_state_dir(folder))
         newest = saved[0].path if saved else None
         shown = next((log.path for log in saved if log.path.name == name), None) if name else newest
@@ -738,6 +756,13 @@ class LauncherState:
             "logs": [{"name": log.path.name, "mode": log.kind, "failed": log.failed, "ended": log.ended}
                      for log in saved],
         }
+        # A later launch from somewhere else has a newer log, so this one is the oldest since then.
+        own = next((log for log, path in zip(reversed(result["logs"]), reversed(saved))
+                    if launched is not None and path.kind == mode and path.ended >= launched), None)
+        if own and result["running"]:
+            own |= {"live": True, "ended": launched, "failed": False}
+        elif own and own["failed"]:
+            own["exit_code"] = code
         # Until the new launch opens its log, the newest one is still from the launch before.
         if launched is not None and saved and saved[0].ended >= launched:
             result["mode_problem"] = diagnostics.iidx_mode_problem(newest) if diagnostics else ""
@@ -793,7 +818,7 @@ class LauncherState:
         cmd = [sys.executable, str(LAUNCHER_BIN), "--game", str(folder)]
         if mode == "cfg":
             cmd.extend(["--", "-cfg"])
-        self.launched[folder] = time.time()
+        self.launched[folder] = time.time(), mode
         proc = sp.Popen(cmd, stdin=sp.DEVNULL, start_new_session=True)
         self.processes[folder] = proc
         threading.Thread(target=proc.wait, daemon=True).start()
@@ -875,7 +900,8 @@ class LauncherState:
             return {"ok": True}
         if route not in ("/api/games/add", "/api/games/config", "/api/games/remove",
                          "/api/games/check", "/api/games/launch", "/api/games/stop", "/api/games/locate",
-                         "/api/games/copy-setup", "/api/games/backups", "/api/games/restore-setup"):
+                         "/api/games/copy-setup", "/api/games/backups", "/api/games/restore-setup",
+                         "/api/games/hide-hint"):
             raise RequestError(404, "Unknown endpoint.")
         folder = _path(data.get("path"))
         if route == "/api/games/check":
@@ -890,6 +916,14 @@ class LauncherState:
                 if not isinstance(data.get("config"), dict):
                     raise ValueError("Expected a settings object.")
                 return _register(folder, data["config"])
+            if route == "/api/games/hide-hint":
+                if data.get("hint") not in HINTS:
+                    raise ValueError("Unknown hint.")
+                _require_registered_game(folder)
+                state_dir = config.game_state_dir(folder)
+                _outside_games(state_dir, game_dir=folder)
+                config.hide_hint(state_dir, data["hint"])
+                return {"hidden_hints": config.hidden_hints(state_dir)}
             proc = self.processes.get(folder)
             running = proc is not None and proc.poll() is None
             if route == "/api/games/stop":
@@ -906,8 +940,10 @@ class LauncherState:
                 if proc is not None and proc.poll() is None:
                     raise RequestError(409, "The game you’re copying from is still running.")
                 self._require_not_installing(source)
-                updated, message, _ = copy_setup(source, folder, cards=data.get("cards") is True)
-                return {"game": updated, "message": message}
+                # The page has one choice for everything that belongs to a player or a server.
+                account = data.get("account") is True
+                updated, message, copied = copy_setup(source, folder, cards=account, account=account)
+                return {"game": updated, "message": message, "undo": copied.undo}
             if route == "/api/games/restore-setup":
                 updated, message, undo = restore_setup(folder, str(data.get("backup")), cards=data.get("cards") is True)
                 return {"game": updated, "message": message, "undo": undo}

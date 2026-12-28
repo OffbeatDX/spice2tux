@@ -1797,6 +1797,8 @@ class ServerTests(IsolatedLibrary):
         result = self.request("/api/games/copy-setup", {"path": str(other), "from": self.path})
         self.assertTrue(result["game"]["config"]["fps"])
         self.assertTrue(result["game"]["has_setup"])
+        self.request("/api/games/restore-setup", {"path": str(other), "backup": result["undo"]})
+        self.assertFalse(self.request("/api/state")["games"][1]["has_setup"])
         self.request("/api/games/copy-setup", {"path": str(other), "from": str(self.root)}, status=404)
 
     @mock.patch.object(web_gui, "diagnostics", diagnostics)
@@ -2018,6 +2020,66 @@ class ServerTests(IsolatedLibrary):
             assert.ok(!reports.has("/other"));
             assert.ok(checkedAgain);
         """)
+
+    def test_game_folder_opens(self):
+        route = "/api/actions/open-game-folder"
+        self.request(route, {"path": self.path}, status=400)  # Only for games in the library.
+        self.post_game("add")
+        with (mock.patch.object(web_gui.shutil, "which", return_value="/usr/bin/xdg-open") as which,
+              mock.patch.object(sp, "Popen") as popen):
+            popen.return_value.wait.return_value = 0
+            self.assertTrue(self.request(route, {"path": self.path})["ok"])
+            self.assertEqual(popen.call_args.args[0], ["/usr/bin/xdg-open", self.path])
+            which.return_value = None
+            self.assertIn(self.path, self.request(route, {"path": self.path})["message"])
+            self.game.rmdir()
+            self.request(route, {"path": self.path}, status=400)
+
+    def test_closed_hints_stay_closed_without_becoming_part_of_the_setup(self):
+        self.post_game("hide-hint", hint="configure", status=400)  # Only for games in the library.
+        self.assertFalse(self.post_game("add")["has_setup"])
+        self.post_game("hide-hint", hint="anything", status=400)
+        self.assertEqual(self.post_game("hide-hint", hint="configure"), {"hidden_hints": ["configure"]})
+        self.post_game("hide-hint", hint="import")
+        shown = self.request("/api/state")["games"][0]
+        self.assertEqual(shown["hidden_hints"], ["configure", "import"])
+        self.assertFalse(shown["has_setup"])
+        web_gui.setups.back_up(self.game, self.state, "spicecfg")
+        backup, = web_gui.setups.backups(self.state)
+        self.assertFalse(any("hints" in name for name in backup.files))
+        (self.state / "hints.json").write_text('{"hidden": 3}')
+        self.assertEqual(config.hidden_hints(self.state), [])
+
+    def test_opens_on_the_game_played_last(self):
+        others = [self.root / "Games" / name for name in ("a", "b", "gone")]
+        for ended, folder in enumerate(others, 1):
+            folder.mkdir()
+            self.request("/api/games/add", {"path": str(folder)})
+            self.assertEqual(self.request("/api/state")["selected"], "")
+        for ended, (folder, name) in enumerate(((others[0], "launcher.log"), (others[1], "launcher.log"),
+                                                (others[0], "configure.log"), (others[2], "launcher.log")), 1):
+            log = config.game_state_dir(folder) / "logs" / name
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.touch()
+            os.utime(log, (ended, ended))
+        others[2].rmdir()  # On a drive that isn't connected.
+        self.assertEqual(self.request("/api/state")["selected"], str(others[1]))
+
+    def test_only_this_launchers_last_session_has_an_exit_code(self):
+        state = self.server.state
+        folder = self.state / "logs"
+        folder.mkdir(parents=True)
+        for ended, name in ((5, "launcher.1.log"), (20, "launcher.log"), (30, "configure.log")):
+            (folder / name).write_text(name)
+            os.utime(folder / name, (ended, ended))
+        state.processes[self.game], state.launched[self.game] = mock.Mock(poll=lambda: None), (10, "play")
+        logs = lambda: [{key: log.get(key) for key in ("name", "live", "exit_code")} for log in self.log()["logs"]]
+        row = lambda name, live=None, code=None: {"name": name, "live": live, "exit_code": code}
+        self.assertEqual(logs(), [row("configure.log"), row("launcher.log", True), row("launcher.1.log")])
+        state.processes[self.game].poll = lambda: 3
+        self.assertEqual(logs()[1], row("launcher.log"))  # It was stopped, so it didn't fail.
+        web_gui.logs.keep_failed(folder / "launcher.log")
+        self.assertEqual(logs()[1], row("launcher.log", code=3))
 
     def test_log_folder_opens_or_says_where_it_is(self):
         route = "/api/actions/open-logs"
@@ -2308,7 +2370,7 @@ class ServerTests(IsolatedLibrary):
             self.assertEqual(self.request("/api/state")["capabilities"],
                              dict.fromkeys(caps, True))
             for action in actions:
-                data = {"path": self.path, "desktop_copy": True}
+                data = {"path": self.path, "place": "menu"}
                 result = self.request("/api/actions/" + action, data)
                 self.assertTrue(result["ok"])
                 self.assertNotIn("--check", result["message"])
@@ -2317,7 +2379,7 @@ class ServerTests(IsolatedLibrary):
             runtime.install_lavfilters.assert_called_once_with(config.runtime_dir())
             diagnostics.apply_card_reader_fix.assert_called_once_with(inspect.return_value, [])
             shortcuts.create_desktop_shortcut.assert_called_once_with(
-                self.game, "My Cabinet", web_gui.LAUNCHER_BIN, desktop_copy=True)
+                self.game, "My Cabinet", web_gui.LAUNCHER_BIN, menu=True, desktop_copy=False)
             shortcuts.is_steam_running.assert_called_once_with()
             shortcuts.add_to_steam.assert_called_once_with(
                 self.game, "My Cabinet", web_gui.LAUNCHER_BIN, check_running=False)
@@ -2328,19 +2390,20 @@ class ServerTests(IsolatedLibrary):
         self.post_game("add")
         route = "/api/actions/create-shortcut"
         desktop = self.root / "Desktop"
-        menu_only = {"ok": True, "message": "Shortcut added to your Applications menu."}
         with mock.patch.object(web_gui, "shortcuts", shortcuts):
-            self.request(route, {"path": self.path, "desktop_copy": "false"}, status=400)
-            self.assertEqual(self.request(route, {"path": self.path, "desktop_copy": True}), menu_only)
-            self.assertFalse(desktop.exists())
-            entry, = (self.root / "data/applications").glob("*.desktop")
+            self.request(route, {"path": self.path}, status=400)
+            missing = self.request(route, {"path": self.path, "place": "desktop"})
+            self.assertFalse(missing["ok"])
+            self.assertIn(str(desktop), missing["message"])
             desktop.mkdir()
-            self.assertEqual(self.request(route, {"path": self.path, "desktop_copy": False}), menu_only)
-            self.assertEqual(self.request(route, {"path": self.path}), menu_only)
-            self.assertEqual(list(desktop.iterdir()), [])
-            result = self.request(route, {"path": self.path, "desktop_copy": True})
-            self.assertEqual(result, {"ok": True, "message": "Shortcut added to your Applications menu and desktop."})
-            self.assertEqual((desktop / entry.name).read_bytes(), entry.read_bytes())
+            self.assertEqual(self.request(route, {"path": self.path, "place": "desktop"}),
+                             {"ok": True, "message": "Added to your desktop."})
+            copy, = desktop.iterdir()
+            self.assertFalse((self.root / "data/applications").exists())
+            self.assertEqual(self.request(route, {"path": self.path, "place": "menu"}),
+                             {"ok": True, "message": "Added to your applications menu."})
+            entry, = (self.root / "data/applications").glob("*.desktop")
+            self.assertEqual(copy.read_bytes(), entry.read_bytes())
         self.assertEqual(list(self.game.iterdir()), [])
 
     def test_running_steam_returns_notice_without_writing(self):
