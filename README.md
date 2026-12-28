@@ -58,31 +58,32 @@ To update, do the same with the new version.
 4. Click **Play**.
 
 <p align="center">
-  <img src="assets/screenshots/setup.png" width="100%" alt="A newly added game with three steps left, each with its own button: Install spice2x, Install DXVK and Install DirectX">
+  <img src="assets/screenshots/setup.png" width="100%" alt="A newly added game with an Install All button above the three things it still needs: spice2x, DXVK and DirectX">
 </p>
 
 ## Tips
 
 - Games run in full screen. To play in a window, turn on **Windowed Mode** in spicecfg.
 - With one monitor, press Page Up to show or hide the subscreen.
-- If you use a 60 Hz patch, set **Main screen refresh rate** to 60 Hz.
-- Under **Shortcuts**, you can add a game to your applications menu or to Steam.
+- If you use a 60 Hz patch, set the **Screen refresh rate** to 60 Hz.
+- Under **Add a shortcut to**, you can add a game to your applications menu, desktop or Steam.
+- Installed a newer version of a game? **Import** brings over the setup from your other one, without its patches.
 
 ## Fix a problem
 
-These settings are in the launcher, some of them under **Advanced & Troubleshooting**.
+These settings are in the launcher, some of them under **Advanced**.
 
 | Problem | Try this |
 | --- | --- |
 | The sound crackles | Set **Audio buffer** to Balanced or Safe. |
-| Notes or sound effects are missing | Try the **Audio Compatibility Fallbacks**. |
+| Notes or sound effects are missing | Try **Use Wine’s sound effects** or **Use Wine’s music decoder**. |
 | An Xbox or PlayStation controller doesn't work | Set **Controller type** to Gamepad. |
-| Your arcade controller's lights don't work | Open **Details** and click **Fix Lights**. |
-| Your card reader isn't found | Turn it on in spicecfg, then open **Details** to see what it needs. |
+| Your arcade controller's lights don't work | Click **Ready to play**, then **Fix Lights**. |
+| Your card reader isn't found | Turn it on in spicecfg, then click **Ready to play** to see what it needs. |
 | The game doesn't start, or looks wrong | Try another **Wine version**. |
 | The game stutters on an AMD card | Set **AMD GPU clock speed** to Standard or Peak. |
 
-Still stuck? Open **Details**, click **Share Diagnostics**, and [open an issue](https://github.com/OffbeatDX/spice2tux/issues) with the file it makes. Server addresses, card numbers and passwords are hidden, but check it before you post it.
+Still stuck? Click **Share Diagnostics** and [open an issue](https://github.com/OffbeatDX/spice2tux/issues) with the file it makes. Server addresses, card numbers and passwords are hidden, but check it before you post it.
 
 ## Terminal commands
 
