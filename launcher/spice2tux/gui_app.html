@@ -1172,7 +1172,7 @@ function showChecks() {
   const needed = Boolean(blocking?.length) && ["blocked", "busy"].includes(kind);
   // A problem the launcher can't fix needs a way to check again.
   const stuck = needed && blocking.some(item => !canFix(item));
-  const all = checksOpen && kind === "ready" && !crashes.has(selected.path);
+  const all = checksOpen && ["ready", "busy"].includes(kind) && !needed && !crashes.has(selected.path);
   $("checks").hidden = active || kind === "lost" || !(needed || all || kind === "error" || kind === "blocked");
   $("check-tools").hidden = needed && !stuck;
   $("check-error").textContent = kind === "error" ? reports.get(selected.path).error : "";

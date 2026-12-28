@@ -446,6 +446,11 @@ class ServerTests(IsolatedLibrary):
             assert.equal(selected.name, "Mine");
             await rename("");  // An empty name goes back to the automatic one.
             assert.equal(selected.name, "Automatic");
+            startRename();  // The folder disappears in the meantime.
+            selected.folder_missing = true;
+            document.activeElement.onblur();
+            assert.ok($("rename").hidden);
+            selected.folder_missing = false;
             assert.deepEqual(saved, ["Mine", ""].map(name => ["games/config", {path: selected.path, config: {name}}]));
             assert.ok(!("name" in pendingConfig()));
             api = async () => { throw new Error("Read-only"); };
@@ -563,6 +568,10 @@ class ServerTests(IsolatedLibrary):
             await tick();
             assert.equal(checks.length, 4);
             assert.ok(checks.every(options => options.silent));
+            flags.setSelectionRange = () => {};
+            await applyPickedScript(flags, "/a/script.sh");
+            assert.equal(flags.label.children[0].children.at(-1).textContent, "Saved");  // Next to what changed.
+            writes.pop();
 
             let finish;
             api = (route, data) => new Promise(resolve => {
@@ -766,6 +775,12 @@ class ServerTests(IsolatedLibrary):
             assert.equal(document.activeElement, $("details"));
             assert.equal(show("recommended", [{...missing, status: "recommended"}]), "play on");
             assert.equal($("details-count").textContent, "1 recommended");
+            $("details").onclick();
+            fixProgress = "Installing DXVK…";  // The open checklist stays while something installs.
+            updateStatus();
+            assert.ok(!$("checks").hidden);
+            fixProgress = "";
+            $("details").onclick();
 
             running.add(selected.path);
             updateStatus();
