@@ -1656,6 +1656,44 @@ class ServerTests(IsolatedLibrary):
         self.assertFalse(result["game"]["folder_missing"])
         self.post_game("locate", folder=str(new), status=404)
 
+    def test_locate_checks_the_game_and_ignores_links_in_its_old_place(self):
+        self.make_iidx()
+        (self.game / "bm2dx.dll").write_bytes(PE64)
+        self.post_game("add")
+        shared = self.root / "shared.xml"
+        shared.write_text("<ea3><soft><model>LDJ</model></soft></ea3>")
+        self.post_game("config", config={"fps": True, "extra_spice_args": f"-e {shared}"})
+        new, other = self.root / "Games/moved", self.root / "Games/other"
+        self.game.rename(new)
+        (other / "modules").mkdir(parents=True)
+        (other / "modules/soundvoltex.dll").write_bytes(PE64)
+        self.assertIn("SOUND VOLTEX", self.post_game("locate", folder=str(other), status=400)["error"])
+        for target in (self.root / "unplugged", new):
+            with self.subTest(target=target):
+                self.game.unlink(missing_ok=True)
+                self.game.symlink_to(target)
+                shown, = self.request("/api/state")["games"]
+                self.assertTrue(shown["folder_missing"])
+                self.assertTrue(shown["config"]["fps"])
+        result = self.post_game("locate", folder=str(new))
+        self.assertTrue(result["game"]["config"]["fps"])
+        self.assertEqual(result["game"]["path"], str(new))
+
+    def test_locate_updates_shortcuts_from_every_earlier_move(self):
+        self.make_iidx()
+        (self.game / "bm2dx.dll").write_bytes(PE64)
+        self.post_game("add")
+        first, second = self.root / "Games/first", self.root / "Games/second"
+        with (mock.patch.object(web_gui, "shortcuts", shortcuts),
+              mock.patch.object(shortcuts, "move_desktop_shortcuts", side_effect=OSError("read-only")),
+              mock.patch.object(shortcuts, "move_steam_shortcuts", return_value=0) as steam):
+            self.game.rename(first)
+            self.assertIn("read-only", self.post_game("locate", folder=str(first))["message"])
+            first.rename(second)
+            self.path = str(first)
+            self.post_game("locate", folder=str(second))
+        self.assertEqual([call.args[0] for call in steam.call_args_list], [self.game, first, self.game])
+
     @unittest.skipUnless(NODE, "Node.js is needed to check missing folders")
     def test_missing_folder_offers_to_locate_it(self):
         self.run_gui_script("""
@@ -1682,12 +1720,36 @@ class ServerTests(IsolatedLibrary):
             assert.match($("health-title").textContent, /folder/);
             assert.equal(requests.length, 1);  // There's nothing to check without the folder.
 
+            // Unsaved changes can't be saved now, and mustn't block leaving.
+            dirty = true;
+            assert.ok(await flushSettings({leaving: true}));
+            assert.ok(!dirty);
+
             let shown;
             selectGame = game => shown = game;
+            $("library").children = [];
             await $("locate").onclick();
             assert.deepEqual(requests.at(-1), ["games/locate", {path: old.path, folder: "/new"}]);
             assert.equal(shown, moved);
             assert.ok(games.includes(moved) && !games.includes(old));
+
+            // Someone can look at another game while the desktop's folder dialog is open.
+            games = [old, selected = {...old, path: "/other"}];
+            shown = null;
+            await locateGame(old, "/new");
+            assert.equal(shown, null);
+            assert.deepEqual(games.map(game => game.path), ["/new", "/other"]);
+
+            // A drive that comes back needs a new check.
+            selected.folder_missing = true;
+            selected.config = {};
+            reports.set("/other", {result: {status: "ready"}});
+            let checkedAgain = false;
+            showHealth = () => checkedAgain = !selected.folder_missing;
+            api = async () => ({...selected, folder_missing: false, config: {}});
+            await refreshGame(selected);
+            assert.ok(!reports.has("/other"));
+            assert.ok(checkedAgain);
         """)
 
     def test_log_folder_opens_or_says_where_it_is(self):

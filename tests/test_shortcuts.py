@@ -337,10 +337,14 @@ class ShortcutTests(unittest.TestCase):
         for old, options, expected in (
             (self.game, f'--game "{self.game}" -- -w', f"--game {shortcuts._double_quote(str(new))} -- -w"),
             (self.game, f"--fps '--game={self.game}'", None),
+            (self.game, f'gamescope -W 1920 -- %command% --game "{self.game}/" -- -w',
+             f"gamescope -W 1920 -- %command% --game {shortcuts._double_quote(str(new))} -- -w"),
+            (self.game, f'A="$HOME" %command% --fps --game "{self.game}" -- -e "{self.game}2/x"',
+             f'A="$HOME" %command% --fps --game {shortcuts._double_quote(str(new))} -- -e "{self.game}2/x"'),
             (plain, f"--game {plain} --fps", f"--game {shortcuts._double_quote(str(new))} --fps"),
         ):
             with self.subTest(options=options):
-                entry = {"appid": 7, "AppName": "Mine", "Exe": '"/usr/bin/spice2tux"', "StartDir": f'"{old}"',
+                entry = {"appid": 7, "AppName": "Mine", "Exe": '"/usr/bin/spice2tux"', "StartDir": f'"{old}/"',
                          "LaunchOptions": options, "LastPlayTime": 5}
                 original = shortcuts.dump_binary_vdf({"shortcuts": {"0": other, "1": entry}})
                 self.vdf.write_bytes(original)
@@ -371,6 +375,18 @@ class ShortcutTests(unittest.TestCase):
             path, = folder.glob("*.desktop")
             self.assertEqual((path.name, path.read_text()), (expected.name, expected.read_text()))
         self.assertTrue(os.access(path, os.X_OK))
+        # The new place can contain the old one's path, and other paths can start with it.
+        old, inside = Path("/games/a"), Path("/mnt/New /games/a sub")
+        quote = lambda value: shortcuts.desktop_exec_quote([value])
+        self.assertEqual(shortcuts._follow_move('Exec=s --game "/games/a" -- -e /games/a2/x /games/a', old, inside, quote),
+                         f'Exec=s --game "{inside}" -- -e /games/a2/x "{inside}"')
+
+    def test_steam_library_that_cannot_be_read_is_reported(self):
+        self.vdf.parent.mkdir(parents=True)
+        self.vdf.write_bytes(b"broken")
+        with self.assertRaises(ValueError):
+            shortcuts.move_steam_shortcuts(self.game, self.root / "new", self.launcher)
+        self.assertEqual(self.vdf.read_bytes(), b"broken")
 
     def test_steam_invalid_file_never_overwritten(self):
         self.vdf.parent.mkdir(parents=True)

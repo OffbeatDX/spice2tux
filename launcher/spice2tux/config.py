@@ -85,10 +85,21 @@ def runtime_plugin_dirs(runtime: Path) -> list[Path]:
     return dirs
 
 
+def _state_dir(resolved: Path) -> Path:
+    return data_root() / "games" / hashlib.sha256(os.fsencode(resolved)).hexdigest()[:16]
+
+
 def game_state_dir(game_dir: Path) -> Path:
+    # A saved game's folder was resolved when it was added. If there's a link in its place now, it leads elsewhere.
     resolved = game_dir.resolve()
-    digest = hashlib.sha256(os.fsencode(resolved)).hexdigest()[:16]
-    return data_root() / "games" / digest
+    if resolved != game_dir and any(entry.path == str(game_dir) for entry in load_registry()):
+        resolved = game_dir
+    return _state_dir(resolved)
+
+
+def is_missing(game_dir: Path) -> bool:
+    """Whether a saved game isn't in its folder anymore, or only a link to its new place is."""
+    return not game_dir.is_dir() or game_dir.resolve() != game_dir
 
 
 def _read_json(path: Path) -> object:
@@ -223,11 +234,21 @@ def register_game(game_dir: Path, name: str, model: str = "", profile: str | Non
             if updated == entry:
                 return entries
             entries[i] = updated
+            _claim(entries, i)
             break
     else:
         entries.append(GameEntry(str(resolved), name or automatic_name(resolved, model), model, profile or ""))
+        _claim(entries, len(entries) - 1)
     _save_registry(entries, path)
     return entries
+
+
+def _claim(entries: list[GameEntry], index: int) -> None:
+    """A folder with a game in it isn't another game's old folder anymore."""
+    folder = entries[index].path
+    for i, entry in enumerate(entries):
+        if folder in entry.moved_from:
+            entries[i] = replace(entry, moved_from=[old for old in entry.moved_from if old != folder])
 
 
 def name_games(*, only: Path | None = None, path: Path | None = None) -> list[GameEntry]:
@@ -255,9 +276,11 @@ def name_games(*, only: Path | None = None, path: Path | None = None) -> list[Ga
 
 
 def remove_game(game_dir: Path, *, path: Path | None = None) -> bool:
-    resolved = str(game_dir.expanduser().resolve())
     entries = load_registry(path)
-    remaining = [entry for entry in entries if entry.path != resolved]
+    saved = str(game_dir)
+    if not any(entry.path == saved for entry in entries):
+        saved = str(game_dir.expanduser().resolve())
+    remaining = [entry for entry in entries if entry.path != saved]
     if len(remaining) == len(entries):
         return False
     _save_registry(remaining, path)
@@ -277,6 +300,11 @@ def follow_move(cfg: GameConfig, old: Path, new: Path) -> GameConfig:
 
     cfg = replace(cfg, extra_spice_args=[follow(arg) for arg in cfg.extra_spice_args])
     for key in ("pre_launch", "post_exit"):
+        # A path without arguments is saved without quotes, even if it has spaces.
+        command = getattr(cfg, key).strip()
+        if command.startswith(f"{old}/") and Path(direct := str(new) + command[len(str(old)):]).is_file():
+            setattr(cfg, key, direct)
+            continue
         with contextlib.suppress(ValueError):  # Leave a command with unfinished quotes alone.
             args = shlex.split(getattr(cfg, key))
             if (followed := [follow(arg) for arg in args]) != args:
@@ -291,36 +319,44 @@ def move_game(old: Path, new: Path, *, path: Path | None = None) -> GameEntry:
     """
     entries = load_registry(path)
     index = next(i for i, entry in enumerate(entries) if entry.path == str(old))
-    source, target = game_state_dir(old), game_state_dir(new)
-    spare = source.with_name(source.name + ".moving")
-
-    def swap() -> None:
-        for before, after in ((target, spare), (source, target), (spare, source)):
-            if before.is_dir():
-                before.rename(after)
-
-    with contextlib.ExitStack() as stack:
+    source, target = _state_dir(old), _state_dir(new)
+    with contextlib.ExitStack() as locks, contextlib.ExitStack() as undo:
         for folder in (source, target):
             if folder.is_dir():
-                lock = stack.enter_context((folder / "launch.lock").open("a"))
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    raise ValueError("This game is still running. Close it, then try again.") from None
-        swap()
-        try:
-            if (target / "config.json").is_file():
-                cfg = load_game_config(target)
-                if (followed := follow_move(cfg, old, new)) != cfg:
-                    save_game_config(target, followed)
-            entry = entries[index]
-            moved_from = [folder for folder in [*entry.moved_from, str(old)] if folder != str(new)]
-            entries[index] = entry = replace(entry, path=str(new), moved_from=list(dict.fromkeys(moved_from)))
-            _save_registry(entries, path)
-        except BaseException:
-            swap()
-            raise
-    return entry
+                for name in ("launch.lock", "audio.lock"):
+                    lock = locks.enter_context((folder / name).open("a"))
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        raise ValueError("This game is still running. Close it, then try again.") from None
+
+        def rename(before: Path, after: Path) -> None:
+            before.rename(after)
+            undo.callback(after.rename, before)
+
+        if source.is_dir():
+            spare = None
+            if target.is_dir():
+                spare = Path(tempfile.mkdtemp(prefix=f"{target.name}.", dir=target.parent))
+                undo.callback(lambda: spare.is_dir() and spare.rmdir())
+                spare.rmdir()
+                rename(target, spare)
+            rename(source, target)
+            if spare:
+                rename(spare, source)
+        settings = target / "config.json"
+        if settings.is_file():
+            cfg = load_game_config(target)
+            if (followed := follow_move(cfg, old, new)) != cfg:
+                undo.callback(_atomic_write, settings, settings.read_text(encoding="utf-8"))
+                save_game_config(target, followed)
+        entry = entries[index]
+        moved_from = dict.fromkeys([*entry.moved_from, str(old)])
+        entries[index] = replace(entry, path=str(new), moved_from=list(moved_from))
+        _claim(entries, index)
+        _save_registry(entries, path)
+        undo.pop_all()  # Everything worked, so keep it.
+    return entries[index]
 
 
 def reorder_games(order: list[str], *, path: Path | None = None) -> None:

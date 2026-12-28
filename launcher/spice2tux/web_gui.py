@@ -73,9 +73,13 @@ def _path(value: object) -> Path:
     if not isinstance(value, str) or not value or "\0" in value:
         raise ValueError("Choose a game folder.")
     try:
-        return Path(value).expanduser().resolve()
+        resolved = Path(value).expanduser().resolve()
     except (OSError, RuntimeError) as err:
         raise ValueError("Choose a valid game folder.") from err
+    # There may be a link in a saved game's old place now. Following it would lose track of the game.
+    if str(resolved) != value and any(entry.path == value for entry in config.load_registry()):
+        return Path(value)
+    return resolved
 
 
 def _outside_games(*destinations: Path, game_dir: Path | None = None) -> None:
@@ -271,7 +275,7 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
     buffers = config.buffer_prefs(state_dir, info.profile, {})
     return {
         **asdict(entry), "config": asdict(saved),
-        "folder_missing": not folder.is_dir(),
+        "folder_missing": config.is_missing(folder),
         "has_spice_exe": (folder / (saved.exe or (detected.spice_exe if detected else "spice64.exe"))).is_file(),
         "has_game_data": detected is not None,
         "detected_title": version_name(detected.title, date) if detected else "",
@@ -380,7 +384,7 @@ def turn_on_lights(folder: Path, approved: list[str] | None = None) -> tuple[boo
 def _register(folder: Path, changes: dict | None = None, *, refresh: bool = False) -> dict:
     if refresh:
         _require_registered_game(folder, status=404)
-    if not folder.is_dir():
+    if config.is_missing(folder):
         raise ValueError(f"Can’t find the game folder at {folder}.")
     state_dir = config.game_state_dir(folder)
     _outside_games(config.data_root(), state_dir, game_dir=folder)
@@ -428,7 +432,7 @@ def _locate(old: Path, new: Path) -> tuple[dict, str]:
     entry = next((entry for entry in config.load_registry() if entry.path == str(old)), None)
     if entry is None:
         raise RequestError(404, "Select a game from your library.")
-    if old.is_dir():
+    if not config.is_missing(old):
         raise ValueError(f"{entry.name} is still in {old}. To add another copy, use Add Game.")
     if new.name.casefold() == "modules" and game.detect_game_data(new.parent):
         new = new.parent
@@ -442,19 +446,30 @@ def _locate(old: Path, new: Path) -> tuple[dict, str]:
     # The game's own flags can point to another config file, which may not be there anymore.
     models = {game.resolve_game(new, prefix, args).model
               for args in (config.follow_move(saved, old, new).extra_spice_args, [])} - {""}
-    if entry.model and models and entry.model not in models:
-        raise ValueError(f"That folder has {detected.title}, not {entry.name}.")
-    _outside_games(config.data_root(), config.game_state_dir(new), game_dir=new)
+    # Flags can name the wrong model, and some folders have no config, but each of these games has its own DLL.
+    code = "LDJ" if entry.model in game.OLD_IIDX else entry.model
+    dlls = {title.dll: model for model, title in game.GAMES.items()}
+    known = dlls.get(detected.dll_name)
+    if entry.model and ((code in game.GAMES or known) and known != code or models and entry.model not in models):
+        same = code == known
+        raise ValueError(f"That folder has a different version of {detected.title}. Use Add Game for it." if same
+                         else f"That folder has {detected.title}, not {entry.name}.")
+    _outside_games(config.data_root(), config.game_state_dir(new), *([prefix] if saved.wine_prefix else []), game_dir=new)
     config.move_game(old, new)
-    steam = ""
-    if shortcuts is not None:
+    problems = []
+    # Older shortcuts may still open a folder from before the last move.
+    for folder in (old, *map(Path, entry.moved_from)) if shortcuts is not None else ():
         try:
-            shortcuts.move_desktop_shortcuts(old, new)
-            shortcuts.move_steam_shortcuts(old, new, LAUNCHER_BIN)
-        except RuntimeError:  # Steam is open.
-            steam = "This game is also in Steam. Exit Steam, then add the game to Steam again to update it."
+            shortcuts.move_desktop_shortcuts(folder, new)
         except (OSError, ValueError) as err:
-            steam = f"Couldn’t update this game’s shortcuts: {err}"
+            problems.append(f"Couldn’t update this game’s menu shortcut: {err}")
+        try:
+            shortcuts.move_steam_shortcuts(folder, new, LAUNCHER_BIN)
+        except RuntimeError:  # Steam is open.
+            problems.append("This game is also in Steam. Exit Steam, then add the game to Steam again to update it.")
+        except (OSError, ValueError) as err:
+            problems.append(f"Couldn’t update this game in Steam: {err}")
+    steam = "\n".join(dict.fromkeys(problems))
     return _register(new, refresh=True), steam
 
 
@@ -541,9 +556,10 @@ def _action(action: str, data: dict) -> dict:
             return {"ok": True, "message": "Shortcut added to your Applications menu."}
         if shortcuts.is_steam_running():
             return {"ok": False, "message": shortcuts.STEAM_RUNNING_MESSAGE}
-        for old in entry.moved_from:
-            shortcuts.move_steam_shortcuts(Path(old), folder, LAUNCHER_BIN, check_running=False)
-        shortcuts.add_to_steam(folder, entry.name, LAUNCHER_BIN, check_running=False)
+        # Keep the name and options of an entry from before the game moved.
+        if not sum([shortcuts.move_steam_shortcuts(Path(old), folder, LAUNCHER_BIN, check_running=False)
+                    for old in entry.moved_from]):
+            shortcuts.add_to_steam(folder, entry.name, LAUNCHER_BIN, check_running=False)
         return {"ok": True, "message": "Open Steam to see the game in your library."}
     raise RequestError(404, "Unknown action.")
 
@@ -862,7 +878,7 @@ class LauncherHandler(BaseHTTPRequestHandler):
         if self.route == "/api/games/info":
             return self.server.state.info(_path(path))
         if self.route == "/api/games/fingerprint":
-            return {"fingerprint": _fingerprint(_path(path)), "folder_missing": not _path(path).is_dir()}
+            return {"fingerprint": _fingerprint(_path(path)), "folder_missing": config.is_missing(_path(path))}
         if self.route == "/api/wine/versions":
             return _wine_versions(_path(path))
         if self.route == "/api/spice2x/versions":

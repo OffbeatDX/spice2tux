@@ -62,7 +62,7 @@ def find_game(query: str | None) -> Path:
         path = Path(query).expanduser()
         if "/" in query or query in (".", ".."):
             if not path.is_dir():
-                entry = config.find_registered_game(str(path))
+                entry = config.find_registered_game(str(path.resolve()))
                 if not entry or not Path(entry.path).is_dir():
                     raise RuntimeError(f"Can't find the folder {path}")
                 return Path(entry.path)  # The game moved, but this still has its old folder.
@@ -696,8 +696,9 @@ def locate(args: list[str]) -> int:
     if len(args) != 2:
         raise ValueError("Usage: spice2tux locate GAME FOLDER")
     query = args[0]
-    path = str(Path(query).expanduser().resolve())
-    entry = next((e for e in config.load_registry() if e.path == path), None) if "/" in query else None
+    path = Path(query).expanduser()
+    entry = next((e for e in config.load_registry() if e.path in (str(path), str(path.resolve()))),
+                 None) if "/" in query else None
     entry = entry or _saved_game(query)
     updated, steam = web_gui._locate(Path(entry.path), locate_game(args[1]))
     print(f"{updated['name']} is now in {updated['path']}. Its settings and Wine prefix came with it.")
@@ -774,9 +775,9 @@ def _shortcut(folder: Path, *, menu: bool, steam: bool, desktop: bool = False) -
         copied = desktop and (Path.home() / "Desktop").is_dir()
         print("Added to your applications menu" + (" and desktop." if copied else "."))
     if steam:
-        for old in entry.moved_from:
-            shortcuts.move_steam_shortcuts(Path(old), folder, LAUNCHER_BIN)
-        shortcuts.add_to_steam(folder, entry.name, LAUNCHER_BIN)
+        # Keep the name and options of an entry from before the game moved.
+        if not sum([shortcuts.move_steam_shortcuts(Path(old), folder, LAUNCHER_BIN) for old in entry.moved_from]):
+            shortcuts.add_to_steam(folder, entry.name, LAUNCHER_BIN)
         print("Added to Steam. Open Steam to see it in your library.")
 
 

@@ -988,6 +988,7 @@ function showHealth() {
   const lost = Boolean(selected.folder_missing);
   $("locate").hidden = !lost;
   $("details-toggle").hidden = $("settings").hidden = lost;
+  $("shortcuts").hidden = lost || !capabilities.can_shortcuts;
   if (lost) {
     $("health").className = "spread blocking";
     $("health-title").textContent = "Can’t find this game’s folder";
@@ -1134,7 +1135,7 @@ function updateStatus() {
 function showAudioAdvice(active, busy) {
   const advice = selected.audio_advice;
   const option = advice && Array.from($("settings").elements.audio_preset.options).find(item => item.value === advice.preset);
-  $("audio-advice").hidden = active || !option;
+  $("audio-advice").hidden = active || !option || Boolean(selected.folder_missing);
   if (!option) return;
   const buffer = option.text;
   const text = advice.kind === "keep" ? "No crackling with " + buffer + ". Use it from now on?"
@@ -1414,7 +1415,6 @@ $("location").oninput = () => {
 };
 async function browse(path, fromNativePicker = false) {
   const request = ++browseRequest;
-  if (fromNativePicker && locating) return locateGame(path);
   $("pick-title").textContent = locating ? "Where is " + locating.name + " now?" : "Choose a game folder";
   $("folders").replaceChildren();
   $("folder-error").textContent = "";
@@ -1442,8 +1442,10 @@ async function browse(path, fromNativePicker = false) {
     const updateSelect = () => {
       if (locating) {
         $("select").textContent = "Use This Folder";
-        $("select").disabled = !folder.has_game_data || folder.in_library;
-        $("select").onclick = () => perform($("select"), () => locateGame(folder.path));
+        $("select").classList.add("primary");
+        $("select").disabled = !folder.has_game_data || folder.in_library || modules;
+        const game = locating;
+        $("select").onclick = () => perform($("select"), () => locateGame(game, folder.path));
         return;
       }
       const ticked = boxes.filter(box => box.checked).map(box => box.value);
@@ -1459,9 +1461,9 @@ async function browse(path, fromNativePicker = false) {
     };
     if (modules) {
       status.className = "warning";
-      status.textContent = "Go up one level to add the game folder that contains modules.";
+      status.textContent = "Go up one level to " + (locating ? "use" : "add") + " the game folder that contains modules.";
     } else if (locating) {
-      status.className = folder.has_game_data ? "live" : "muted";
+      status.className = folder.in_library ? "warning" : folder.has_game_data ? "live" : "muted";
       status.textContent = folder.in_library ? "This folder is already in your library."
         : folder.has_game_data ? (folder.detected_title || "Game data") + " found."
           : "Open the game’s folder, then click Use This Folder.";
@@ -1527,15 +1529,18 @@ async function browse(path, fromNativePicker = false) {
   }
 }
 
-// The missing game that the picker is looking for, or null while adding games.
+// The missing game that the open picker is looking for, or null while adding games.
 let locating = null;
-async function locateGame(path) {
-  const game = locating;
+async function locateGame(game, path) {
   const result = await api("games/locate", {path: game.path, folder: path});
   for (const saved of [reports, fingerprints, stopping, exits, launchModes, modeProblems]) saved.delete(game.path);
   games.splice(games.indexOf(game), 1, result.game);
   if ($("picker").open) $("picker").close();
-  selectGame(result.game);
+  // Someone may have moved on to another game while choosing the folder.
+  if (selected === game) {
+    selectGame(result.game);
+    $("library").children[games.indexOf(result.game)]?.focus();
+  } else renderLibrary();
   if (result.message) notice("Found " + result.game.name, result.message);
   else toast("Found " + result.game.name + ". Your settings came with it.");
 }
@@ -1546,8 +1551,9 @@ onClick("locate", async () => {
 async function pickFolder(game = null) {
   // Opening the picker can be cancelled. Ask about unfinished quotes only on Add.
   if (!game && !invalidCommandField() && !await flushSettings()) return;
-  locating = game;
   const result = await api("games/pick-folder", {});
+  if (result.path && game) return locateGame(game, result.path);
+  locating = game;
   if (result.unsupported) {
     $("picker").showModal();
     await browse("");
@@ -1559,7 +1565,10 @@ $("browse").onsubmit = event => {
   event.preventDefault();
   browse($("location").value);
 };
-$("picker").onclose = () => { browseRequest++; };
+$("picker").onclose = () => {
+  browseRequest++;
+  locating = null;
+};
 $("cancel").onclick = () => $("picker").close();
 
 let scriptBrowseRequest = 0, scriptTarget = null;
@@ -1769,6 +1778,11 @@ async function flushSettings({leaving = false, automatic = false} = {}) {
   const game = selected;
   clearTimeout(saveTimer);
   saveTimer = null;
+  // Nothing can be saved without the folder, and that shouldn't keep someone on this page.
+  if (game?.folder_missing) {
+    dirty = false;
+    return true;
+  }
   while (game && game === selected && (game.saving || dirty)) {
     if (!game.saving) {
       game.saving = saveSettings(game).finally(() => { delete game.saving; });
@@ -1790,7 +1804,7 @@ async function flushSettings({leaving = false, automatic = false} = {}) {
 
 // Closing the window can beat the typing delay. The launcher waits for this request before it exits.
 window.addEventListener("pagehide", () => {
-  if (!selected || !dirty || closed) return;
+  if (!selected || !dirty || closed || selected.folder_missing) return;
   clearTimeout(saveTimer);
   api("games/config", {path: selected.path, config: pendingConfig(selected)}, {keepalive: true}).catch(() => {});
 });
@@ -1829,8 +1843,13 @@ async function refreshGame(game) {
   const updated = await api("games/info?path=" + encodeURIComponent(game.path));
   // A concurrent save or install supersedes this snapshot.
   if (game.saving || game.config !== config || !games.includes(game)) return false;
+  const returned = game.folder_missing && !updated.folder_missing;
   updateGame(game, updated);
   renderLibrary();
+  if (returned) {
+    reports.delete(game.path);  // It may have changed while it was away.
+    if (game === selected) showHealth();
+  }
   if (game === selected) {
     showTitle(game);
     updateSettings(game);

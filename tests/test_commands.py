@@ -5,6 +5,7 @@ import io
 import os
 from pathlib import Path
 import shlex
+import shutil
 import struct
 import subprocess as sp
 import sys
@@ -238,6 +239,15 @@ class CommandTests(unittest.TestCase):
         self.invoke("play", str(self.iidx))
         self.assertEqual(self.run_game.call_args.args[0]["game"], str(new))
         self.assertEqual(config.find_registered_game(str(self.iidx)), entry)
+        for written in (f"{self.iidx}/", "Arcade/../Arcade/iidx-main/"):
+            self.invoke("play", written)
+            self.assertEqual(self.run_game.call_args.args[0]["game"], str(new))
+        # Once another game is there, the old folder belongs to that one.
+        self.add_game("Arcade/iidx-main", "KFC", "soundvoltex.dll")
+        self.invoke("add", str(self.iidx))
+        self.assertEqual(config.load_registry()[0].moved_from, [])
+        self.invoke("remove", str(self.iidx))
+        shutil.rmtree(self.iidx)
         # Moving it back leaves no trace of the detour.
         new.rename(self.iidx)
         self.invoke("locate", "Cab", str(self.iidx))
@@ -251,8 +261,27 @@ class CommandTests(unittest.TestCase):
         with (state / "launch.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             self.assertIn("still running", self.invoke("locate", "Cab", str(new), status=1))
+        cfg = config.load_game_config(state)
+        cfg.extra_spice_args = ["-cfgpath", f"{self.iidx}/x.xml"]
+        config.save_game_config(state, cfg)
         with mock.patch.object(config, "_save_registry", side_effect=OSError("disk full")):
             self.assertIn("disk full", self.invoke("locate", "Cab", str(new), status=1))
+        self.assertEqual(self.saved().extra_spice_args, cfg.extra_spice_args)
+        # The same goes for a move that stops halfway, with settings in both places.
+        earlier = config.game_state_dir(new)
+        config.save_game_config(earlier, config.GameConfig(name="Earlier"))
+        rename = Path.rename
+
+        def fail(before, after):
+            if before == state and after == earlier:
+                raise OSError("busy")
+            return rename(before, after)
+
+        with mock.patch.object(Path, "rename", fail):
+            self.assertIn("busy", self.invoke("locate", "Cab", str(new), status=1))
+        self.assertEqual(config.load_game_config(earlier).name, "Earlier")
+        self.assertEqual(len(list(state.parent.iterdir())), 2)
+        shutil.rmtree(earlier)
         self.assertEqual(config.load_registry()[0].path, str(self.iidx))
         self.assertEqual(self.saved().name, "Cab")
         self.assertFalse(config.game_state_dir(new).exists())

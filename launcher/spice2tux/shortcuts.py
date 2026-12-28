@@ -1,5 +1,4 @@
 """Desktop menu entries and Steam non-Steam shortcuts for individual games."""
-import contextlib
 import hashlib
 import os
 from pathlib import Path
@@ -126,11 +125,15 @@ def find_desktop_shortcuts(applications_dir: Path) -> list[Path]:
     return found
 
 
+def _folder_argument(folder: Path, quote) -> str:
+    """A pattern for a folder in a command line, with any quotes and with or without a slash at the end."""
+    text = "(?:" + "|".join(re.escape(form) for form in {str(folder), quote(str(folder)).strip('"')}) + ")/?"
+    return rf"""(?:(?P<quote>["'])(?P<option>--game=)?{text}(?P=quote)|{text})(?=\s|$)"""
+
+
 def _follow_move(text: str, old: Path, new: Path, quote) -> str:
-    """Replace a folder in a command line, whether or not it was written with quotes."""
-    text = text.replace(quote(str(old)), quote(str(new)))
-    replacement = str(new) if re.fullmatch(r"[\w./:@+,-]+", str(new)) else quote(str(new))
-    return re.sub(r"(?<![^\s=])" + re.escape(str(old)) + r"(?=\s|$)", lambda _: replacement, text)
+    return re.sub(r"(?<![^\s=])" + _folder_argument(old, quote),
+                  lambda match: (match["option"] or "") + quote(str(new)), text)
 
 
 def move_desktop_shortcuts(old: Path, new: Path, applications_dir: Path | None = None) -> int:
@@ -292,23 +295,14 @@ def _matches_game(entry: dict, game_dir: Path, exe: str) -> bool:
     options = fields.get("launchoptions", "")
     if not isinstance(options, str):
         return False
-    # Recognize our own quoting verbatim even for paths containing shell metacharacters.
-    prefix = "--game " + _double_quote(str(game_dir))
-    if options == prefix or options.startswith(prefix + " "):
-        return True
-    try:
-        args = shlex.split(options)
-    except ValueError:
-        return False
-    for i, arg in enumerate(args):
-        if arg == "--":
-            break
-        if arg == "--game":
-            return i + 1 < len(args) and args[i + 1] == str(game_dir)
-        if arg.startswith("--game="):
-            return arg == f"--game={game_dir}"
+    # Anything before %command% belongs to a wrapper such as gamescope, and anything after -- to spice2x.
+    options = options.rpartition("%command%")[2]
+    ours = re.split(r"(?:^|\s)--(?=\s|$)", options, maxsplit=1)[0]
+    folder = _folder_argument(game_dir, _double_quote)
+    if found := re.search(r"""(?:^|\s)(?:--game(?:=|\s+)|(?=["']--game=))""", ours):
+        return re.match(folder, ours[found.end():]) is not None
     # Without --game the launcher uses Steam's working directory.
-    return fields.get("startdir") in (str(game_dir), _double_quote(str(game_dir)))
+    return re.fullmatch(folder, str(fields.get("startdir", ""))) is not None
 
 
 def _next_key(values: dict) -> str:
@@ -392,29 +386,25 @@ def move_steam_shortcuts(old: Path, new: Path, launcher_bin: str | Path, *,
 
     Steam must be closed, but only if there's something to change.
     """
-    changes = []
+    changes, unreadable = [], []
     exe = _double_quote(str(launcher_bin))
     for user in find_steam_userdata_dirs() if userdata_dirs is None else userdata_dirs:
         path = user / "config/shortcuts.vdf"
         try:
             original = path.read_bytes()
             root = parse_binary_vdf(original)
+        except FileNotFoundError:
+            continue
         except (OSError, ValueError):
-            continue  # Without a readable library there's no entry to fix.
+            unreadable.append(path)
+            continue
         entries = root.get("shortcuts")
         found = [entry for entry in entries.values() if isinstance(entry, dict) and _matches_game(entry, old, exe)
                  ] if isinstance(entries, dict) else []
         for entry in found:
             for key, value in entry.items():
                 if key.lower() in ("startdir", "launchoptions") and isinstance(value, str):
-                    moved = _follow_move(value, old, new, _double_quote)
-                    if str(old) in moved and key.lower() == "launchoptions":
-                        # Written with other quotes, so take it apart and put it back together.
-                        with contextlib.suppress(ValueError):
-                            moved = shlex.join(
-                                re.sub(rf"^(--game=)?{re.escape(str(old))}$", lambda m: (m[1] or "") + str(new), arg)
-                                for arg in shlex.split(value))
-                    entry[key] = moved
+                    entry[key] = _follow_move(value, old, new, _double_quote)
         if found:
             changes.append((path, original, dump_binary_vdf(root), len(found)))
     if changes and check_running and is_steam_running():
@@ -425,6 +415,8 @@ def move_steam_shortcuts(old: Path, new: Path, launcher_bin: str | Path, *,
         if not backup.exists():
             _atomic_write(backup, original)
         _atomic_write(path, updated)
+    if unreadable:
+        raise ValueError(f"Cannot read {unreadable[0]}")
     return sum(count for *_, count in changes)
 
 

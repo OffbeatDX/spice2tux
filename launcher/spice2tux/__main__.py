@@ -1250,7 +1250,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
 
     game_dir = Path(opts.get("game") or ".").expanduser().resolve()
     if opts.get("game") and not game_dir.is_dir():
-        entry = config.find_registered_game(opts["game"])
+        entry = config.find_registered_game(opts["game"]) or config.find_registered_game(str(game_dir))
         if entry:
             game_dir = Path(entry.path).resolve()
     if opts.get("spice2x-channel") and not opts.get("install-spice2x"):
