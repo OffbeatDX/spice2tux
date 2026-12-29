@@ -646,16 +646,15 @@ def set_controller_lights(wine: str, env: dict[str, str], prefix: Path, settings
     asked, off = lights.requested(state_dir), lights.turned_off(state_dir)
     wanted = lights.wanted_ids(lights.find(), asked, prefix, settings, off)
     if sorted(wanted) == sorted(current):
-        if off:
-            lights.request(state_dir, asked)
+        lights.applied(state_dir, wanted)
         return
     key = r"HKLM\System\CurrentControlSet\Services\winebus"
     command = (["add", key, "/v", "EnableHidraw", "/t", "REG_MULTI_SZ", "/d", r"\0".join(wanted), "/f"] if wanted
                else ["delete", key, "/v", "EnableHidraw", "/f"])
     print(f"Controller lights: {', '.join(wanted) or 'off'}", file=log, flush=True)
     result = sp.run([wine, "reg", *command], cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT, check=False)
-    if (asked or off) and result.returncode == 0:
-        lights.request(state_dir, asked - set(wanted))
+    if result.returncode == 0:
+        lights.applied(state_dir, wanted)
     # Wine only reads this when it starts.
     server = _wineserver(wine, env)
     with contextlib.suppress(OSError, sp.SubprocessError):

@@ -396,7 +396,8 @@ def turn_on_lights(folder: Path, approved: list[str] | None = None, *,
         settings = game.spicecfg_path(folder, prefix, game.parse_spice_args(saved.extra_spice_args).get("cfgpath"))
         off = lights.turned_off(state_dir)
         if reset := {c.id for c in controllers if lights.loses_controls(c, prefix, settings, off)}:
-            lights.request(state_dir, lights.requested(state_dir) | reset, off - reset)
+            lights.request(state_dir, lights.requested(state_dir) | reset, off - reset,
+                           lights.new_setups(state_dir) | reset)
             message = "Your lights are ready. Now set up your controls again in spicecfg, and choose what lights up under Lights."
         return True, message, _register(folder)
 
@@ -518,8 +519,12 @@ def follow_link(folder: Path) -> Path:
         return folder
     try:
         updated, _ = _locate(Path(entry.path), folder.resolve())
-    except DifferentGame:  # The link leads to another game, which gets its own settings.
-        return folder
+    except (RequestError, ValueError) as err:
+        if config.linked_game(folder) is None:  # Another launch just moved it.
+            return folder.resolve()
+        if isinstance(err, DifferentGame):  # It gets its own settings.
+            return folder
+        raise
     print(f"{entry.name} is now in {updated['path']}. Its settings came with it.", file=sys.stderr)
     return Path(updated["path"])
 

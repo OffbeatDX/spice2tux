@@ -347,8 +347,6 @@ def move_game(old: Path, new: Path, *, path: Path | None = None) -> GameEntry:
 
     If the new folder already has some from an earlier time, they swap places, so nothing is lost.
     """
-    entries = load_registry(path)
-    index = next(i for i, entry in enumerate(entries) if entry.path == str(old))
     source, target = _state_dir(old), _state_dir(new)
     with contextlib.ExitStack() as locks, contextlib.ExitStack() as undo:
         for folder in (source, target):
@@ -359,6 +357,11 @@ def move_game(old: Path, new: Path, *, path: Path | None = None) -> GameEntry:
                         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError:
                         raise ValueError("This game is still running. Close it, then try again.") from None
+        # Another launch can have moved it just before the locks.
+        entries = load_registry(path)
+        index = next((i for i, entry in enumerate(entries) if entry.path == str(old)), None)
+        if index is None:
+            raise ValueError("This game isn’t in your library anymore, or it just moved.")
 
         def rename(before: Path, after: Path) -> None:
             before.rename(after)

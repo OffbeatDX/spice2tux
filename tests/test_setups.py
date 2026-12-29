@@ -375,6 +375,26 @@ class CopySetupTests(unittest.TestCase):
         web_gui.copy_setup(self.old, self.new)
         self.assertEqual(lights.turned_off(new), {"1CCF:8048"})
 
+    def test_controls_from_before_fixing_lights_come_back_without_them(self):
+        path = self.controls(self.new, "VID_1CCF&amp;PID_8048")
+        self.controls(self.old, "other")
+        state = config.game_state_dir(self.new)
+        lights.request(state, {"1CCF:8048"}, new={"1CCF:8048"})  # Fix Lights did this.
+        backup = self.back_up(self.new)
+        self.assertEqual(self.backups(self.new)[0].lights, [])
+        web_gui.copy_setup(self.new, self.old)
+        self.assertEqual(lights.requested(config.game_state_dir(self.old)), set())
+        (state / "prefix/system.reg").write_text(
+            '[System\\\\ControlSet001\\\\Services\\\\winebus] 1\n"EnableHidraw"=str(7):"1CCF:8048\\0"\n')
+        lights.applied(state, ["1CCF:8048"])
+        for text in ("VID_1CCF&amp;PID_8048", "new"):  # Whether or not they were set up again.
+            self.controls(self.new, text)
+            self.assertIn("controls", web_gui.list_backups(self.new)[-1]["changes"])
+            web_gui.restore_setup(self.new, backup)
+            self.assertIn("PID_8048", path.read_text())
+            self.assertEqual(lights.turned_off(state), {"1CCF:8048"})
+            lights.request(state, set())
+
     def test_older_backups_leave_the_lights_setting_alone(self):
         self.controls(self.new, "first")
         backup = self.back_up(self.new)

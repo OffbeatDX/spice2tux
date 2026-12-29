@@ -343,6 +343,42 @@ class CommandTests(unittest.TestCase):
         self.invoke("play", "Cab")
         self.assertEqual(config.load_registry()[0].path, str(self.root / "third"))
 
+    def test_other_commands_follow_the_link_too(self):
+        new = self.root / "moved"
+        self.invoke("add", str(self.iidx), "Cab")
+        self.iidx.rename(new)
+        self.iidx.symlink_to(new)
+        self.invoke("restore", str(self.iidx))
+        self.assertEqual(config.load_registry()[0].path, str(new))
+
+    def test_two_launches_at_once_move_a_game_once(self):
+        new = self.root / "moved"
+        self.invoke("add", str(self.iidx), "Cab")
+        self.invoke("settings", str(self.iidx), "fps=on")
+        self.iidx.rename(new)
+        self.iidx.symlink_to(new)
+        locate, move = web_gui._locate, config.move_game
+
+        def first_locate(*args):
+            locate(*args)
+            return locate(*args)
+
+        def first_move(*args):
+            move(*args)
+            return move(*args)
+
+        for target, name, twice in ((web_gui, "_locate", first_locate), (config, "move_game", first_move)):
+            with mock.patch.object(target, name, side_effect=twice):
+                self.assertEqual(web_gui.follow_link(self.iidx), new)
+            entry, = config.load_registry()
+            self.assertEqual(entry.path, str(new))
+            self.assertTrue(self.saved(new).fps)
+            self.iidx.unlink()
+            new.rename(self.iidx)
+            locate(new, self.iidx)
+            self.iidx.rename(new)
+            self.iidx.symlink_to(new)
+
     def test_a_link_to_another_game_keeps_the_settings_apart(self):
         self.invoke("add", str(self.iidx), "Cab")
         other = self.add_game("Arcade/other", "KFC", "soundvoltex.dll")

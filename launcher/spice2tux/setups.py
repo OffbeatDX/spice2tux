@@ -295,7 +295,7 @@ def back_up(folder: Path, state_dir: Path, reason: str, *, source: str = "", als
                                         *(root / name for name in config.SIZES), *also))} | {"config.json": settings}
     # Controls only work with a controller's lights the way they were when it was set up.
     drive = _drive(state_dir, saved)
-    lit = sorted(lights.planned_ids(state_dir, drive.parent)) if drive else None
+    lit = sorted(lights.control_ids(state_dir, drive.parent)) if drive else None
     kept = backups(state_dir)
     same = next((backup for backup in sorted(kept, key=lambda backup: backup.reason == "spicecfg")
                  if backup.folder == str(folder) and lit in (None, backup.lights) and files.keys() <= backup.files.keys()
@@ -384,6 +384,12 @@ def compare(entry: config.GameEntry, backup: Backup, *, cards: bool = False) -> 
         change.files[path] = data
         change.parts.extend({_PATCHES: ["patches"], _CARDS: ["cards"]}.get(
             path.name, ["other spice2x settings"] if path.name in _EXTRAS else ["controls", "options"]))
+    if drive and backup.lights is not None and "controls" not in change.parts:
+        # The same controls stop working once a controller's lights are turned on.
+        settings = _spicecfg(folder, drive.parent, saved)
+        different = lights.planned_ids(state_dir, drive.parent) ^ set(backup.lights)
+        if settings.resolve().is_relative_to(drive) and any(lights.is_bound(i, settings) for i in different):
+            change.parts.append("controls")
     change.parts = list(dict.fromkeys(change.parts))
     return change
 
@@ -548,5 +554,5 @@ def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path
         audio_health.settings_changed(target_state, target.profile, saved)
         if result.controls:
             # A controller with lights has other names and buttons in spicecfg, so both have to move together.
-            lights.follow_controls(target_state, target_prefix, lights.planned_ids(source_state, source_prefix))
+            lights.follow_controls(target_state, target_prefix, lights.control_ids(source_state, source_prefix))
     return result

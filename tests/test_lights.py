@@ -162,6 +162,18 @@ class LightsTests(unittest.TestCase):
                   mock.patch.object(lights, "is_bound", return_value=True)):
                 web_gui.turn_on_lights(folder)
             self.assertEqual((lights.requested(state), lights.turned_off(state)), ({"1CCF:1018"}, {"054C:0268"}))
+            self.assertEqual(lights.new_setups(state), {"1CCF:1018"})
+
+    def test_a_request_that_was_already_met_is_forgotten(self):
+        self.enable("1CCF:1018")
+        self.plug_in(LIGHTS, BUTTONS)
+        self.bind()
+        lights.request(self.root, {"1CCF:1018", "054C:0268"}, new={"1CCF:1018", "054C:0268"})
+        with open(os.devnull, "w") as log:
+            cli.set_controller_lights("wine", {}, self.prefix, self.settings, self.root, self.root, log)
+        # The other one isn't plugged in, so it still waits.
+        self.assertEqual(lights.requested(self.root), {"054C:0268"})
+        self.assertEqual(lights.new_setups(self.root), {"054C:0268"})
 
     @unittest.skipIf(os.geteuid() == 0, "root can open everything")
     def test_blocked_controller_never_uses_hidraw(self):

@@ -171,7 +171,12 @@ def _requests(state_dir: Path) -> set[str]:
 
 def requested(state_dir: Path) -> set[str]:
     """Controllers whose lights were asked for in this game, even though their controls need a new setup."""
-    return {item for item in _requests(state_dir) if not item.startswith("-")}
+    return {item.removeprefix("+") for item in _requests(state_dir) if not item.startswith("-")}
+
+
+def new_setups(state_dir: Path) -> set[str]:
+    """The requested controllers whose controls are still from before their lights."""
+    return {item[1:] for item in _requests(state_dir) if item.startswith("+")}
 
 
 def turned_off(state_dir: Path) -> set[str]:
@@ -184,17 +189,32 @@ def planned_ids(state_dir: Path, prefix: Path) -> set[str]:
     return set(enabled_ids(prefix)) - turned_off(state_dir) | requested(state_dir)
 
 
+def control_ids(state_dir: Path, prefix: Path) -> set[str]:
+    """The controllers whose lights were on when this game's controls were set up."""
+    return planned_ids(state_dir, prefix) - new_setups(state_dir)
+
+
 def follow_controls(state_dir: Path, prefix: Path, ids: set[str]) -> None:
     """Use lights on the next launch the way they were when these controls were set up."""
     enabled = set(enabled_ids(prefix))
     request(state_dir, ids - enabled, enabled - ids)
 
 
-def request(state_dir: Path, ids: set[str], off: Collection[str] = ()) -> None:
-    """Remember this until the next launch, which is when Wine's setting changes."""
+def applied(state_dir: Path, ids: Collection[str]) -> None:
+    """Forget what the launch did. Wine's setting now has these controllers."""
+    asked, new = requested(state_dir), new_setups(state_dir)
+    if turned_off(state_dir) or asked & set(ids):
+        request(state_dir, asked - set(ids), new=new)
+
+
+def request(state_dir: Path, ids: set[str], off: Collection[str] = (), new: Collection[str] = ()) -> None:
+    """Remember this until the next launch, which is when Wine's setting changes.
+
+    `new` has the ones in `ids` whose controls need a new setup.
+    """
     if ids or off:
         state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
-        lines = sorted(ids) + [f"-{i}" for i in sorted(off)]
+        lines = [f"+{i}" if i in new else i for i in sorted(ids)] + [f"-{i}" for i in sorted(off)]
         (state_dir / REQUEST).write_text("\n".join(lines) + "\n", encoding="utf-8")
     else:
         (state_dir / REQUEST).unlink(missing_ok=True)
