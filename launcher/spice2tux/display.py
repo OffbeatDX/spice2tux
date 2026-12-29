@@ -34,6 +34,12 @@ class Monitor(NamedTuple):
     refresh_hz: float = 0.0
 
 
+def _corner_first(monitors: dict[str, Monitor]) -> dict[str, Monitor]:
+    """Without a primary monitor, Wine takes the one in the desktop's corner, or else the first."""
+    main = next((name for name, mon in monitors.items() if (mon.x, mon.y) == (0, 0)), None)
+    return {main: monitors[main], **monitors} if main else monitors
+
+
 def parse_xrandr_monitors(listmonitors_out: str, query_out: str = "") -> dict[str, Monitor]:
     """Parse `xrandr --listmonitors` and optionally enrich with active refresh from `xrandr --query`."""
     rates: dict[str, float] = {}
@@ -58,8 +64,8 @@ def parse_xrandr_monitors(listmonitors_out: str, query_out: str = "") -> dict[st
             if "*" in line:
                 primary = name
     if primary and primary in monitors:
-        monitors = {primary: monitors[primary], **monitors}
-    return monitors
+        return {primary: monitors[primary], **monitors}
+    return _corner_first(monitors)
 
 
 @dataclass(frozen=True)
@@ -166,7 +172,7 @@ def _wayland_monitors(raw: str, parse_output: Callable) -> dict[str, Monitor]:
         try:
             name = output["name"]
             monitors[name] = parse_output(output).monitor()
-            if output.get("focused") or output.get("primary"):
+            if output.get("primary"):
                 primary = name
         except _DISPLAY_ERRORS:
             continue
@@ -174,13 +180,16 @@ def _wayland_monitors(raw: str, parse_output: Callable) -> dict[str, Monitor]:
 
 
 def parse_hyprland_monitors(raw: str) -> dict[str, Monitor]:
-    """Parse hyprctl monitors -j, listing the focused output first."""
+    """Parse hyprctl monitors -j, in the order XWayland lists them."""
     return _wayland_monitors(raw, _hyprland_output)
 
 
 def parse_wlr_randr_monitors(raw: str) -> dict[str, Monitor]:
     """Parse wlr-randr --json, ignoring disabled outputs and inactive modes."""
-    return _wayland_monitors(raw, _wlr_output)
+    monitors = _wayland_monitors(raw, _wlr_output)
+    if any(output.get("primary") for output in json.loads(raw)):
+        return monitors
+    return _corner_first(monitors)
 
 
 def _gnome_output(raw: str) -> tuple[str, _Output]:
@@ -478,13 +487,28 @@ def _read_output(tool: str, name: str) -> _Output:
     return _wlr_output(data)
 
 
+def _set_hyprland_output(name: str, new: _Output) -> None:
+    mode, position = f"{new.width}x{new.height}@{new.hz}", f"{new.x}x{new.y}"
+    transform = _TRANSFORMS.index(new.transform)
+    # Hyprland with a Lua config refuses the first command, and older versions don't know the second.
+    # hyprctl exits with 0 either way, so go by its answer.
+    for args in (["keyword", "monitor", f"{name},{mode},{position},{new.scale},transform,{transform}"],
+                 ["eval", f'hl.monitor({{output="{name}", mode="{mode}", position="{position}", '
+                          f'scale={new.scale}, transform={transform}}})']):
+        answer = sp.run(["hyprctl", *args], check=True, timeout=8, stdout=sp.PIPE, text=True).stdout.strip()
+        if answer == "ok":
+            return
+        if answer != "unknown request":
+            break
+    raise RuntimeError(f"hyprctl: {answer}")
+
+
 def _set_output(tool: str, name: str, old: _Output, new: _Output) -> None:
     mode = f"{new.width}x{new.height}"
     if tool == "hyprctl":
-        spec = (f"{name},{mode}@{new.hz},{new.x}x{new.y},{new.scale},"
-                f"transform,{_TRANSFORMS.index(new.transform)}")
-        args = [tool, "keyword", "monitor", spec]
-    elif tool == "gdctl":
+        _set_hyprland_output(name, new)
+        return
+    if tool == "gdctl":
         args = [tool, "set", "--logical-monitor", "--primary", "--scale", str(new.scale),
                 "--transform", new.transform, *new.gdctl_args]
     else:

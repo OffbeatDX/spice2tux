@@ -76,9 +76,9 @@ Logical monitors:
 
 
 class ParserTests(unittest.TestCase):
-    def test_hyprland_focused_first_scaled_rotated_and_disabled(self):
+    def test_hyprland_scaled_rotated_and_disabled(self):
         main = dict(json.loads(hypr(transform=3))[0], scale=1.5, x=-720, y=12)
-        outputs = [dict(main, name="DP-2", focused=False), {"disabled": True}, main]
+        outputs = [dict(main, focused=False), {"disabled": True}, dict(main, name="DP-2", focused=True)]
         monitors = display.parse_hyprland_monitors(json.dumps(outputs))
         self.assertEqual(list(monitors), ["DP-1", "DP-2"])
         self.assertEqual(monitors["DP-1"], display.Monitor(720, 1280, -720, 12, 59.94))
@@ -89,6 +89,14 @@ class ParserTests(unittest.TestCase):
         monitors = display.parse_wlr_randr_monitors(json.dumps(outputs))
         self.assertEqual(list(monitors), ["DP-1", "DP-2"])
         self.assertEqual(monitors["DP-1"], display.Monitor(1080, 1920, 12, -800, 59.94))
+        outputs[0]["position"] = {"x": 0, "y": 0}
+        self.assertEqual(next(iter(display.parse_wlr_randr_monitors(json.dumps(outputs)))), "DP-1")
+        outputs[0]["position"] = main["position"]
+        for output in outputs[::2]:
+            del output["primary"]
+        self.assertEqual(next(iter(display.parse_wlr_randr_monitors(json.dumps(outputs)))), "DP-2")
+        main["position"] = {"x": 0, "y": 0}
+        self.assertEqual(next(iter(display.parse_wlr_randr_monitors(json.dumps(outputs)))), "DP-1")
 
     def test_xrandr_starred_mode_for_selected_output_only(self):
         raw = ("DP-2 connected 800x600-800+0\n   800x600    120.00*+\n"
@@ -165,7 +173,7 @@ class DisplayTests(unittest.TestCase):
         def apply(args, **kwargs):
             self.assertTrue(kwargs["check"])
             self.query.return_value = next(pending, before)
-            return subprocess.CompletedProcess(args, 0)
+            return subprocess.CompletedProcess(args, 0, stdout="ok\n")
 
         self.run.side_effect = apply
 
@@ -476,6 +484,48 @@ class DisplayTests(unittest.TestCase):
             "DP-1,1920x1080@119.88,-720x12,1.5,transform,3",
             "DP-1,1920x1080@59.94,-720x12,1.5,transform,3",
         ])
+
+    def test_hyprland_with_a_lua_config_rotates_and_restores(self):
+        self.desktop("hyprctl", hypr())
+        states = iter((hypr(transform=1), hypr()))
+
+        def lua(args, **_):
+            if args[1] == "keyword":
+                return subprocess.CompletedProcess(args, 0, stdout="unknown request\n")
+            self.query.return_value = next(states)
+            return subprocess.CompletedProcess(args, 0, stdout="ok\n")
+
+        self.run.side_effect = lua
+        with self.rotate() as result:
+            self.assertEqual(result, (PORTRAIT, True))
+        command = 'hl.monitor({output="DP-1", mode="1920x1080@59.94", position="0x0", scale=1.0, transform=%d})'
+        self.assertEqual([cmd[2] for cmd in self.writes() if cmd[1] == "eval"], [command % 1, command % 0])
+
+    def test_hyprland_refusing_both_commands_is_a_failure(self):
+        self.desktop("hyprctl", hypr())
+        self.run.side_effect = lambda args, **_: subprocess.CompletedProcess(args, 0, stdout="unknown request\n")
+        with self.rotate() as result:
+            self.assertEqual(result, (LANDSCAPE, False))
+        self.assertIn("unknown request", self.log.getvalue())
+        self.assertEqual([cmd[1] for cmd in self.writes()[:2]], ["keyword", "eval"])
+
+    def test_hyprland_reports_why_a_known_command_failed(self):
+        self.desktop("hyprctl", hypr())
+        self.run.side_effect = lambda args, **_: subprocess.CompletedProcess(args, 0, stdout="invalid mode\n")
+        with self.rotate() as result:
+            self.assertEqual(result, (LANDSCAPE, False))
+        self.assertIn("invalid mode", self.log.getvalue())
+        self.assertNotIn("eval", [cmd[1] for cmd in self.writes()])
+
+    def test_without_an_x11_primary_the_corner_monitor_is_the_main_one(self):
+        def names(*positions):
+            lines = [f" {i}: +DP-{i} 1920/1x1080/1{pos}  DP-{i}" for i, pos in enumerate(positions)]
+            return list(display.parse_xrandr_monitors("\n".join(["Monitors: 2", *lines])))
+
+        self.assertEqual(names("+1920+0", "+0+0"), ["DP-1", "DP-0"])
+        self.assertEqual(names("+1920+0", "+0+300"), ["DP-0", "DP-1"])
+        primary = "Monitors: 2\n 0: +DP-0 1920/1x1080/1+0+0  DP-0\n 1: +*DP-1 1920/1x1080/1+1920+0  DP-1"
+        self.assertEqual(list(display.parse_xrandr_monitors(primary)), ["DP-1", "DP-0"])
 
     def test_x11_rotated_refresh_uses_unrotated_mode(self):
         self.desktop("xrandr", xrandr(transform="left"), xrandr(119.88, "left"))

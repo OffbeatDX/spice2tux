@@ -315,7 +315,7 @@ def build_spice_args(
         if monitors and given.isdisjoint(("ddrsd", "o")):  # 4:3 mode would be stretched.
             mon = next(iter(monitors.values()))
             add("windowsize", f"{mon.width},{mon.height}")
-            add("windowpos", f"{mon.x},{mon.y}")
+            add("windowpos", "0,0")
 
     if info.profile and "cfg" not in given:
         if asio_driver:
@@ -331,7 +331,8 @@ def build_spice_args(
 
         if not windowed and fullscreen_resolution:
             add("forceres", fullscreen_resolution)
-        if not windowed and info.model == "KFC" and monitors and given.isdisjoint(("forceresswap", "autoorientation")):
+        if not windowed and info.model == "KFC" and monitors and "forceresswap" not in given and (
+                host_rotated or "autoorientation" not in given):
             mon = next(iter(monitors.values()))
             if mon.width > mon.height:  # The game stops if the screen has no portrait mode.
                 add("sdvxlandscape")
@@ -348,7 +349,8 @@ def build_spice_args(
                 x += (w - width) // 2
                 w = width
             add("windowsize", f"{w},{h}")
-            add("windowpos", f"{x},{y}")
+            # Wine counts from the main monitor's corner, not the desktop's.
+            add("windowpos", f"{x - mon.x},{y - mon.y}")
 
             if panel and (panel == main_name or panel not in monitors):
                 raise ValueError(f"Unknown secondary display: {panel}")
@@ -357,7 +359,7 @@ def build_spice_args(
                 sub = monitors[sub_name]
                 prefix = {"LDJ": "iidx", "KFC": "sdvx", "M39": "popn"}[info.profile]
                 add(prefix + "wsubsize", f"{sub.width},{sub.height}")
-                add(prefix + "wsubpos", f"{sub.x},{sub.y}")
+                add(prefix + "wsubpos", f"{sub.x - mon.x},{sub.y - mon.y}")
                 add(prefix + "wsubborderless")
             nosub = {"LDJ": "iidxnosub", "M39": "popnnosub"}.get(info.profile)
             if (nosub and info.has_subscreen and len(monitors) == 1
@@ -372,7 +374,7 @@ def build_spice_args(
                 # Put it in the empty space to the right of the portrait picture.
                 height = beside * 9 // 16
                 add("sdvxwsubsize", f"{beside},{height}")
-                add("sdvxwsubpos", f"{x + w},{y + h - height}")
+                add("sdvxwsubpos", f"{x + w - mon.x},{y + h - height - mon.y}")
                 add("sdvxwsubborderless")
 
     forwarded = strip_orientation_args(user_args) if host_rotated else list(user_args)
@@ -549,6 +551,10 @@ def build_environment(
     return env
 
 
+def _wineserver(wine: str, env: dict[str, str]) -> str:
+    return env.get("WINESERVER") or str(Path(wine).with_name("wineserver"))
+
+
 def set_controller_mode(wine: str, env: dict[str, str], mode: str, game_dir: Path, log) -> None:
     value = "0" if mode == "raw" else "1"
     sp.run(
@@ -556,12 +562,22 @@ def set_controller_mode(wine: str, env: dict[str, str], mode: str, game_dir: Pat
          "/v", "Map Controllers", "/t", "REG_DWORD", "/d", value, "/f"],
         cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT, check=True,
     )
-    server = env.get("WINESERVER") or str(Path(wine).with_name("wineserver"))
+    server = _wineserver(wine, env)
     with contextlib.suppress(OSError, sp.SubprocessError):
         sp.run([server, "-w"], env=env, stdout=log, stderr=sp.STDOUT, timeout=6, check=True)
 
 
 LAST_WINE = ".spice2tux-wine"
+
+
+def finish_idle_wine(wine: str, env: dict[str, str], log) -> None:
+    """Let an idle Wine close after the screen turned.
+
+    For a few seconds after its last program closes, Wine doesn't notice screen changes. A game started
+    then sees the old layout and can't open its window. A Wine that's in use does notice them.
+    """
+    with contextlib.suppress(OSError, sp.SubprocessError):
+        sp.run([_wineserver(wine, env), "-w"], env=env, stdout=log, stderr=sp.STDOUT, timeout=15)
 
 
 def finish_previous_wine(wine: str, env: dict[str, str], prefix: Path, log) -> None:
@@ -570,7 +586,7 @@ def finish_previous_wine(wine: str, env: dict[str, str], prefix: Path, log) -> N
         previous = (prefix / LAST_WINE).read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         previous = ""
-    server = env.get("WINESERVER") or str(Path(wine).with_name("wineserver"))
+    server = _wineserver(wine, env)
     if previous and previous != wine and os.access(server, os.X_OK):
         print(f"Wine changed from {previous} to {wine}", file=log, flush=True)
         try:
@@ -599,7 +615,7 @@ def set_controller_lights(wine: str, env: dict[str, str], prefix: Path, settings
     if asked and result.returncode == 0:
         lights.request(state_dir, asked - set(wanted))
     # Wine only reads this when it starts.
-    server = env.get("WINESERVER") or str(Path(wine).with_name("wineserver"))
+    server = _wineserver(wine, env)
     with contextlib.suppress(OSError, sp.SubprocessError):
         sp.run([server, "-w"], env=env, stdout=log, stderr=sp.STDOUT, timeout=30)
 
@@ -1637,12 +1653,16 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             request_refresh = request_refresh and owns_display
             if orient is not None:
                 if owns_display:
+                    before = monitors
                     monitors, host_rotated = stack.enter_context(
                         display.temporary_orientation(monitors, orient, display.list_monitors, log)
                     )
+                    if monitors != before:
+                        finish_idle_wine(wine, boot_env, log)
                 # spice2x mustn't turn a screen another game is using. Wine also can't rotate one
-                # whose modes it emulates, and spice2x stops if it asks.
-                host_rotated = host_rotated or not owns_display or not info.profile
+                # whose modes it emulates or one on Wayland, and spice2x stops if it asks.
+                host_rotated = (host_rotated or not owns_display or not info.profile
+                                or bool(os.getenv("WAYLAND_DISPLAY")))
 
         synced_refresh = bool(refresh_hz) and stack.enter_context(
             display.temporary_refresh(monitors, request_refresh, log=log, hz=refresh_hz)
