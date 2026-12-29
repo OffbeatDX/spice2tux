@@ -602,7 +602,8 @@ class DisplayTests(unittest.TestCase):
         with display.place_windows("Spice64.exe", "DP-1", "DP-2"):
             [(tool, command, lua)] = self.writes()
             self.assertEqual((tool, command), ("hyprctl", "eval"))
-            main, sub = lua.split(" hl.window_rule")
+            look, main, sub = lua.split(" hl.window_rule")
+            self.assertIn(r'match={class="spice64\\.exe"}, rounding=0, border_size=0, no_shadow=true, enabled=true', look)
             self.assertIn(r'''match={class="spice64\\.exe", title="negative:.*[Ss]ub( [Ss]creen)?"}, monitor="DP-1", enabled=true''', main)
             self.assertIn('title=".*[Ss]ub( [Ss]creen)?"}, monitor="DP-2", float=true', sub)
         self.assertEqual(self.writes()[1][2], lua.replace("enabled=true", "enabled=false"))
@@ -612,8 +613,17 @@ class DisplayTests(unittest.TestCase):
             with display.place_windows("spice64.exe", "DP-1", where):
                 self.assertIn(effect, self.writes()[-1][2])
         self.run.reset_mock()
-        with display.place_windows("spice64.exe", None, None):
+        with display.place_windows("spice64.exe", None, None, game=False):
             pass
+        self.run.assert_not_called()
+        with display.place_windows("spice64.exe", None, None):
+            self.assertIn("rounding=0", self.writes()[-1][2])
+        for shown, workspace in (({"id": 5, "name": "5"}, "5"), ({"id": -1337, "name": "arcade"}, "name:arcade")):
+            # The monitor rule would take the focus and the cursor to the subscreen.
+            self.desktop("hyprctl", json.dumps([dict(json.loads(hypr())[0], name="DP-2", activeWorkspace=shown)]))
+            with display.place_windows("spice64.exe", "DP-1", "DP-2"):
+                self.assertIn(f'"}}, workspace="{workspace} silent", float=true', self.writes()[-1][2])
+        self.run.reset_mock()
         self.desktop("xrandr", xrandr())
         with display.place_windows("spice64.exe", "DP-1", "DP-2"):
             pass

@@ -753,22 +753,38 @@ def _temporary_change(change: _Change, log):
 HIDDEN, IN_PLACE = "", "."  # Not on any monitor, and where the game puts it.
 
 
+def _open_on(monitor: str) -> str:
+    """The rule that opens a window on a monitor, without the focus and the cursor going there too.
+
+    Only a workspace can be chosen that way, so it's the one that the monitor shows now.
+    """
+    try:
+        shown = next(data["activeWorkspace"] for data in json.loads(_query("hyprctl")) if data["name"] == monitor)
+        name = str(shown["id"]) if shown["id"] > 0 else f'name:{shown["name"]}'
+        return f"workspace={json.dumps(name + ' silent')}, "
+    except _DISPLAY_ERRORS:
+        return f'monitor="{monitor}", '
+
+
 @contextlib.contextmanager
-def place_windows(exe_name: str, main: str | None, sub: str | None):
+def place_windows(exe_name: str, main: str | None, sub: str | None, game: bool = True):
     """Open the game on the main monitor and its subscreen on the given one, for as long as it runs.
 
     Hyprland opens them on the focused monitor instead, whatever position they ask for. With one monitor
-    it also puts the subscreen on top of a full screen game.
+    it also puts the subscreen on top of a full screen game. It draws its own border and round corners
+    around borderless windows too.
     """
     rules = []
     # Hyprland matches the whole class and title.
     match = f"class={json.dumps(re.escape(exe_name.lower()))}"
     title = ".*[Ss]ub( [Ss]creen)?"
+    if game:
+        rules.append(("look", match, "rounding=0, border_size=0, no_shadow=true"))
     if main:
         rules.append(("main", f'{match}, title="negative:{title}"', f'monitor="{main}"'))
     if sub is not None:
         where = ('workspace="special:spice2tux silent", ' if sub == HIDDEN
-                 else "" if sub == IN_PLACE else f'monitor="{sub}", ')
+                 else "" if sub == IN_PLACE else _open_on(sub))
         rules.append(("sub", f'{match}, title="{title}"',
                       where + "float=true, no_initial_focus=true"))
 

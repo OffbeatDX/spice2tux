@@ -204,11 +204,12 @@ class LauncherTests(unittest.TestCase):
     def test_touch_plugin_loads_for_a_subscreen_on_a_second_monitor(self):
         one = {"A": display.Monitor(2560, 1440, 0, 0, 120.0)}
         two = one | {"B": display.Monitor(1920, 1080, 2560, 0, 60.0)}
-        # M39 needs it in a window too, or drags lag.
+        # It also closes the game along with the subscreen, so any second window needs it.
         for model, options, monitors, expected in (
-            ("LDJ", {"iidxtdj": ""}, two, True), ("LDJ", {"iidxtdj": "", "w": ""}, two, False),
-            ("LDJ", {"iidxtdj": ""}, one, False), ("LDJ", {}, two, False),
-            ("KFC", {}, two, True), ("KFC", {"w": ""}, two, False),
+            ("LDJ", {"iidxtdj": ""}, two, True), ("LDJ", {"iidxtdj": "", "w": ""}, two, True),
+            ("LDJ", {"iidxtdj": ""}, one, False), ("LDJ", {}, two, True), ("LDJ", {"cfg": ""}, two, False),
+            ("KFC", {}, two, True), ("KFC", {"w": ""}, two, True), ("KFC", {"w": ""}, one, True),
+            ("KFC", {}, one, False), ("MDX", {}, two, False),
             ("M39", {}, two, True), ("M39", {"w": ""}, two, True), ("M39", {"w": ""}, one, False),
         ):
             info = game.GameInfo(model, "A", model, Path("/m"), options, "")
