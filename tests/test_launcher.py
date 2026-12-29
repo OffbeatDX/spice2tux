@@ -1281,7 +1281,7 @@ class LaunchScriptTests(unittest.TestCase):
 
     def test_post_exit_runs_when_the_launcher_is_stopped(self):
         self.handle_signals()
-        self.script("wine", "echo game >> trace\nkill -TERM $PPID\nexec sleep 30\n")
+        self.script("wine", "echo game >> trace\nsleep 0.2\nkill -TERM $PPID\nexec sleep 30\n")
         with self.assertRaises(SystemExit) as stopped:
             self.launch()
         self.assertEqual(stopped.exception.code, 143)
