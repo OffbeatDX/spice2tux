@@ -1725,6 +1725,16 @@ async function checkRelease() {
   $("release-title").textContent = title;
   $("release").hidden = false;
 }
+// This can take a while, so the setup checks don't wait for it.
+async function checkSpice2x() {
+  try {
+    if (!(await api("spice2x/release")).changed) return;
+  } catch {
+    return;
+  }
+  for (const path of reports.keys()) invalidateHealth(path);
+  refreshHealth();
+}
 onClick("release", async () => {
   const result = await api("release/notes", {});
   if (!result.ok) notice("Couldn’t open the release notes", result.message);
@@ -2433,11 +2443,13 @@ function approveAdmin(title, request) {
 
 async function runFixes(actions) {
   const game = selected;
-  const item = reports.get(game.path)?.result?.items.find(item => item.admin && actions.includes(item.action));
+  const items = reports.get(game.path)?.result?.items || [];
+  const item = items.find(item => item.admin && actions.includes(item.action));
+  const update = items.some(item => item.update && item.action === "install-spice2x");
   const approved = item ? await approveAdmin(item.action_label, item.admin) : undefined;
   if (approved === null) return;
   if (!await flushSettings()) return;
-  const channel = actions.includes("install-spice2x") ? await chooseVersion() : undefined;
+  const channel = !actions.includes("install-spice2x") ? undefined : update ? "update" : await chooseVersion();
   if (channel === null || fixProgress) return;
   let sharedChanged = false;
   let message;
@@ -2891,6 +2903,7 @@ async function holdWindow() {
 holdWindow();
 start().then(poll).catch(error => notice("Couldn’t load the library", error.message));
 checkRelease();
+checkSpice2x();
 </script>
 </body>
 </html>

@@ -148,6 +148,20 @@ def pe_machine(data_or_path: bytes | bytearray | str | Path) -> str | None:
         return None
 
 
+def build_time(path: Path) -> int:
+    """When a Windows program was compiled, in seconds since 1970. 0 if it doesn't say."""
+    if not pe_machine(path):
+        return 0
+    try:
+        with path.open("rb") as stream:
+            stream.seek(0x3C)
+            offset, = struct.unpack("<I", stream.read(4))
+            stream.seek(offset + 8)
+            return struct.unpack("<I", stream.read(4))[0]
+    except (OSError, struct.error):
+        return 0
+
+
 def imported_dlls(path: Path) -> set[str]:
     """Lowercase names of the DLLs an x64 binary needs before Windows will load it."""
     names: set[str] = set()

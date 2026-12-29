@@ -293,7 +293,7 @@ def _advice(item: dict, ref: str) -> str:
 def _fix_command(item: dict, ref: str) -> str:
     action = item.get("action")
     if action == "install-spice2x":
-        return f"spice2tux install spice2x {ref}"
+        return f"spice2tux install spice2x {ref}" + (f" --{item['update']}" if item.get("update") else "")
     if action == "fix-card-reader":
         return "spice2tux fix-card-reader"
     if action == "fix-lights":
@@ -365,9 +365,10 @@ def _approve(request: dict | None) -> list[str] | None:
     return request["commands"] if confirm("Continue?") else None
 
 
-def run_fix(action: str, folder: Path, yes: bool, approved: list[str] | None = None) -> bool:
+def run_fix(action: str, folder: Path, yes: bool, approved: list[str] | None = None,
+            update: bool = False) -> bool:
     if action == "install-spice2x":
-        install_spice2x(folder, choose_channel(yes))
+        install_spice2x(folder, "update" if update else choose_channel(yes))
         return True
     if action == "fix-card-reader":
         ok, message = diagnostics.apply_card_reader_fix(pcsc.inspect(), approved or [])
@@ -436,41 +437,47 @@ def _pick_setup_game() -> Path:
                 print(err)
 
 
-def fix_problems(folder: Path, yes: bool, skipped: set[str]) -> dict:
-    """Offer each available fix once, then recheck until nothing is left to try."""
+def fix_problems(folder: Path, yes: bool, skipped: set[tuple[str, str]]) -> dict:
+    """Offer each available fix once, then recheck until nothing is left to try.
+
+    `skipped` has IDs with their status, because something optional can become required later.
+    """
     while True:
         result = web_gui._check(folder)
-        problems = [i for i in result["items"] if i["status"] != "ok" and i["id"] not in skipped]
+        problems = [i for i in result["items"] if i["status"] != "ok" and (i["id"], i["status"]) not in skipped]
         if not problems:
             return result
         fixed = False
         for item in problems:
             if not item.get("action"):
                 continue
-            skipped.add(item["id"])  # Don't ask again if it's declined or doesn't help.
+            skipped.add((item["id"], item["status"]))  # Don't ask again if it's declined or doesn't help.
             print(f"\n{MARKS[item['status']]} {item['label']}: {_advice(item, reference(folder))}")
             # These change system files, and lights can reset the controls, so they always need an answer.
-            automatic = yes and item["action"] not in ("fix-card-reader", "fix-lights")
+            # An update could replace a spice2x the player built.
+            automatic = yes and item["action"] not in ("fix-card-reader", "fix-lights") and not item.get("update")
             if item.get("admin") and not yes:
                 show_admin(item["admin"])
             if not automatic and (yes or not confirm(item["action_label"] + "?")):
                 continue
             try:
-                approved = {"approved": item["admin"]["commands"]} if item.get("admin") else {}
-                fixed |= run_fix(item["action"], folder, yes, **approved)
+                extra = {"approved": item["admin"]["commands"]} if item.get("admin") else {}
+                if item.get("update"):
+                    extra["update"] = True
+                fixed |= run_fix(item["action"], folder, yes, **extra)
             except (OSError, ValueError, RuntimeError, sp.SubprocessError) as err:
                 print(f"That didn't work: {err}")
         if fixed:
             continue
         manual = [i for i in problems if not i.get("action")]
-        skipped.update(i["id"] for i in manual)
+        skipped.update((i["id"], i["status"]) for i in manual)
         if not manual:
             return result
         print("\nSpice2Tux can't fix these for you:")
         show_checks({"items": manual}, folder)
         if yes or not confirm("Check again? Do this after you've fixed them.", False):
             return result
-        skipped.difference_update(i["id"] for i in manual)
+        skipped.difference_update((i["id"], i["status"]) for i in manual)
 
 
 def _ask_settings(folder: Path) -> None:
@@ -527,7 +534,7 @@ def setup(args: list[str], yes: bool = False) -> int:
     ref = reference(folder)
 
     print("\nChecking what this game needs…", flush=True)
-    skipped: set[str] = set()
+    skipped: set[tuple[str, str]] = set()
     result = fix_problems(folder, yes, skipped)
     print()
     show_checks(result, folder)

@@ -343,7 +343,7 @@ class SetupChecklist:
 
     def add(self, key: str, label: str, status: str, detail: str, *,
             action: str | None = None, action_label: str | None = None,
-            package: str | None = None, admin: dict | None = None) -> None:
+            package: str | None = None, admin: dict | None = None, update: str | None = None) -> None:
         item = {
             "id": key, "label": label, "status": status, "detail": detail,
             "shared": key in ("wine", "locale", "vulkan", "dxvk", "directx", "lavfilters", "nvidia_stubs", "gstreamer", "wma",
@@ -351,6 +351,8 @@ class SetupChecklist:
         }
         if action:
             item.update(action=action, action_label=action_label or _ACTION_LABELS[action])
+        if update:
+            item["update"] = update  # The channel it's on.
         if admin:
             item["admin"] = admin
         if package and (package in _INSTALL.get(self.family, ()) or

@@ -647,6 +647,32 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         (self.folder / "spice64.exe").write_bytes(b"MZ wine_get_version")
         self.assertEqual(check()[1]["status"], "ok")
 
+    def test_newer_spice2x_is_recommended(self):
+        data = game.DetectedGameData("bm2dx.dll", self.folder / "bm2dx.dll", self.folder,
+                                     "x64", "spice64.exe", "beatmania IIDX")
+        newer = cli.runtime_setup.Spice2xRelease("prerelease", "26-12-28", "", "")
+
+        def check(gui=True):
+            with (mock.patch.object(game, "detect_game_data", return_value=data),
+                  mock.patch.object(cli.runtime_setup, "newer_spice2x", return_value=newer)):
+                return self.check_setup(DIRECTX, tools=("wine",), gui=gui)
+
+        _, ok, checks = check()
+        item = next(item for item in checks.items if item["id"] == "spice_exe")
+        self.assertTrue(ok)
+        self.assertEqual((item["status"], item["action"], item["action_label"], item["update"]),
+                         ("recommended", "install-spice2x", "Update spice2x", "prerelease"))
+        self.assertIn("26-12-28 is out", item["detail"])
+        self.assertIn("--spice2x-channel prerelease", check(gui=False)[0])
+        # A version that can't run comes first, and a renamed one can't be updated.
+        self.info = self.info._replace(options={"scard": None})
+        item = next(item for item in check()[2].items if item["id"] == "spice_exe")
+        self.assertEqual(item["status"], "blocking")
+        self.assertNotIn("update", item)
+        self.info = self.info._replace(options={})
+        data = data._replace(spice_exe="spice.exe")
+        self.assertEqual(next(item for item in check()[2].items if item["id"] == "spice_exe")["status"], "ok")
+
     def test_missing_graphics_driver_blocks_games_that_use_dxvk(self):
         def check(driver, dxvk=None, topic="vulkan-amd"):
             with (mock.patch.object(cli.runtime_setup, "find_dxvk", return_value=(dxvk, "runtime")),

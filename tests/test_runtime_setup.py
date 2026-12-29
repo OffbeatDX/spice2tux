@@ -1,5 +1,6 @@
 """Offline tests for local runtime discovery, downloads and CLI wiring."""
 from contextlib import redirect_stdout
+import calendar
 import contextlib
 import hashlib
 from http.client import RemoteDisconnected
@@ -12,6 +13,7 @@ import struct
 import subprocess as sp
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest import mock
 import zipfile
@@ -750,6 +752,66 @@ class Spice2xInstallTests(RuntimeTest):
         dll.write_bytes(pe() + b"DXVK")
         (self.game.parent / "prefix/user.reg").write_text('[Software\\\\Wine\\\\DllOverrides]\n"d3d9"=""\n')
         self.assertIsNone(find())
+
+    @staticmethod
+    def built(day):
+        """A program compiled just before midnight on this day, in UTC."""
+        seconds = calendar.timegm(time.strptime(day + " 23:59", "%y-%m-%d %H:%M"))
+        return pe() + struct.pack("<HI", 0, seconds)
+
+    def test_newer_spice2x_is_offered_by_compile_date(self):
+        exe = self.game / "spice64.exe"
+
+        def offer(day, *releases):
+            write(exe, self.built(day))
+            found = setup.newer_spice2x(exe, [setup.Spice2xRelease(channel, tag, "", "") for channel, tag in releases])
+            return found and (found.channel, found.tag)
+
+        old, pre = ("stable", "26-12-07"), ("prerelease", "26-12-28")
+        self.assertEqual(offer("26-12-27", pre, old), pre)  # No stable release supports Wine yet.
+        self.assertEqual(offer("26-10-30", pre, old), pre)
+        for day in ("26-12-28", "26-12-29", "27-01-05"):
+            self.assertIsNone(offer(day, pre, old))
+        self.assertIsNone(offer("26-10-30", old))
+        stable, pre = ("stable", "27-01-02"), ("prerelease", "27-01-09")
+        self.assertEqual(offer("26-12-28", stable, pre), stable)
+        for day in ("27-01-02", "27-01-03"):  # This stable release, compiled the day after its tag at the latest.
+            self.assertIsNone(offer(day, stable, pre))
+        self.assertEqual(offer("27-01-05", stable, pre), pre)
+        self.assertIsNone(offer("27-01-09", stable, pre))
+        self.assertIsNone(offer("27-01-05", stable))
+        self.assertIsNone(offer("26-12-28"))
+        self.assertEqual(offer("00-01-01", stable, pre), stable)
+        write(exe, pe() + struct.pack("<HI", 0, 0xFFFFFFFF))  # The year 2106.
+        self.assertIsNone(setup.newer_spice2x(exe, [setup.Spice2xRelease(*stable, "", "")]))
+        for data in (b"", b"MZ", pe(), pe() + bytes(6)):
+            write(exe, data)
+            self.assertIsNone(setup.newer_spice2x(exe, [setup.Spice2xRelease(*stable, "", "")]))
+        exe.unlink()
+        self.assertIsNone(setup.newer_spice2x(exe, [setup.Spice2xRelease(*stable, "", "")]))
+
+    def test_update_chooses_the_release_again(self):
+        write(self.game / "bm2dx.dll", pe())
+        exe = write(self.game / "spice64.exe", self.built("26-12-21"))
+        # The offered pre-release has become the stable one.
+        self.published(("26-12-28", False, False))
+        with mock.patch.object(setup, "_install_spice2x_files", return_value="26-12-28") as install:
+            setup.install_spice2x(self.game, self.runtime, channel="update")
+            self.assertEqual(install.call_args.args[1][:2], ("stable", "26-12-28"))
+            install.reset_mock()
+            write(exe, self.built("26-12-28"))
+            self.published(("26-12-28", False, False))
+            with self.assertRaisesRegex(RuntimeError, "already have the newest"):
+                setup.install_spice2x(self.game, self.runtime, channel="update")
+            install.assert_not_called()
+
+    def test_update_asks_for_the_releases_once(self):
+        write(self.game / "bm2dx.dll", pe())
+        exe = write(self.game / "spice64.exe", self.built("26-12-15"))
+        self.urlopen.side_effect = self.downloads(self.archive(self.files))
+        self.assertEqual(setup.install_spice2x(self.game, self.runtime, channel="update").tag, "26-12-21")
+        self.assertEqual(exe.read_bytes(), self.files["spice64.exe"])
+        self.assertEqual(self.urlopen.call_count, 2)  # The list, then the archive.
 
     def test_versions_list_default_first_and_skip_superseded_prereleases(self):
         def versions(*releases):

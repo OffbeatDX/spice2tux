@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 
-from . import amdgpu, audio, audio_health, camera, config, diagnostics, directx, display, fonts, game, hooks, inhibit, lavfilters, lights, logs, pcsc, privacy, recorder, runtime_setup, setups, shortcuts
+from . import amdgpu, audio, audio_health, camera, config, diagnostics, directx, display, fonts, game, hooks, inhibit, lavfilters, lights, logs, pcsc, privacy, recorder, runtime_setup, setups, shortcuts, updates
 
 LAUNCH_OPTIONS = """
 Launch options:
@@ -871,6 +871,12 @@ def inspect_setup(
                        f"Updating replaces {exe_name} and spicecfg.exe, and keeps your settings." if can_change else
                        f"Replace {exe_name} with a newer spice2x."),
                    action="install-spice2x" if can_change else None, action_label="Update spice2x")
+    elif can_change and (newer := runtime_setup.newer_spice2x(game_dir / exe_name, updates.spice2x_releases())):
+        spice_adds_stubs = False
+        notes.append(f"spice2x {newer.tag} is out. Run --install-spice2x --spice2x-channel {newer.channel} to update.")
+        checks.add("spice_exe", "spice2x", "recommended",
+                   f"Version {newer.tag} is out. Updating replaces {exe_name} and spicecfg.exe, and keeps your settings.",
+                   action="install-spice2x", action_label="Update spice2x", update=newer.channel)
     else:
         spice_adds_stubs = False
         checks.add("spice_exe", "spice2x", "ok", f"{exe_name} is in the game folder.",

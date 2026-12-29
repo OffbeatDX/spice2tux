@@ -1,13 +1,14 @@
-"""Whether a newer Spice2Tux is out on GitHub. Only the launcher window asks."""
+"""Whether a newer Spice2Tux or spice2x is out on GitHub. Only the launcher window asks."""
 from contextlib import suppress
 from http.client import HTTPException
 import json
 import re
 import threading
 import time
+from typing import Callable
 import urllib.request
 
-from . import config
+from . import config, runtime_setup
 
 _API = "https://api.github.com/repos/OffbeatDX/spice2tux/releases?per_page=30"
 _RELEASE = "https://github.com/OffbeatDX/spice2tux/releases/tag/v"
@@ -39,27 +40,54 @@ def _newest() -> str:
     return ".".join(map(str, max(found, default=())))
 
 
-def newer_release(installed: str) -> str:
-    """The newest release if it's newer than `installed`, or nothing. Asks GitHub at most once an hour."""
-    # A local build has more after the release it's based on, such as ".r41.g1a2b3c4", and is newer than it.
-    current = _numbers(re.sub(r"\.r\d+\..*", "", installed))
-    if not current:
-        return ""  # A source checkout has no version.
-    path = config.release_check_file()
+def _saved(name: str) -> dict:
+    saved = config._read_json(config.release_check_file())
+    found = saved.get(name) if isinstance(saved, dict) else None
+    return found if isinstance(found, dict) else {}
+
+
+def _ask(name: str, fetch: Callable[[], object]) -> object:
+    """The newest answer from GitHub, asking at most once an hour."""
     with _lock:
-        saved = config._read_json(path)
-        saved = saved if isinstance(saved, dict) else {}
+        saved = _saved(name)
         newest, checked, now = saved.get("newest"), saved.get("checked"), time.time()
         # The clock can have been ahead during the last check.
         if not isinstance(checked, (int, float)) or not 0 <= now - checked < _INTERVAL:
             # Being offline doesn't matter here. The last answer still counts.
-            with suppress(OSError, ValueError, HTTPException):
-                newest = _newest()
+            with suppress(OSError, ValueError, RuntimeError, HTTPException):
+                newest = fetch()
+            path = config.release_check_file()
+            everything = config._read_json(path)
+            everything = everything if isinstance(everything, dict) else {}
             with suppress(OSError):
-                config._atomic_write(path, json.dumps({"checked": now, "newest": newest}) + "\n")
-    found = _numbers(newest)
+                config._atomic_write(path, json.dumps(everything | {name: {"checked": now, "newest": newest}}) + "\n")
+    return newest
+
+
+def newer_release(installed: str) -> str:
+    """The newest release if it's newer than `installed`, or nothing."""
+    # A local build has more after the release it's based on, such as ".r41.g1a2b3c4", and is newer than it.
+    current = _numbers(re.sub(r"\.r\d+\..*", "", installed))
+    if not current:
+        return ""  # A source checkout has no version.
+    found = _numbers(_ask("spice2tux", _newest))
     return ".".join(map(str, found)) if found > current else ""
 
 
 def release_url(version: str) -> str:
     return _RELEASE + version
+
+
+def check_spice2x() -> bool:
+    """Look for new spice2x releases. Returns whether the setup checks have something new to go by."""
+    before = spice2x_releases()
+    _ask("spice2x", lambda: [[release.channel, release.tag] for release in runtime_setup.spice2x_releases(timeout=10)])
+    return spice2x_releases() != before
+
+
+def spice2x_releases() -> list[runtime_setup.Spice2xRelease]:
+    """The releases found by the last check, without their downloads. Never goes online."""
+    newest = _saved("spice2x").get("newest")
+    return [runtime_setup.Spice2xRelease(*release, "", "") for release in (newest if isinstance(newest, list) else [])
+            if isinstance(release, list) and len(release) == 2 and release[0] in ("stable", "prerelease")
+            and isinstance(release[1], str) and re.fullmatch(r"\d\d-\d\d-\d\d", release[1], re.ASCII)]
