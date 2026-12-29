@@ -530,7 +530,7 @@ class GameInfo(NamedTuple):
 
     @property
     def has_subscreen(self) -> bool:
-        """Whether the game opens a second window. IIDX only has one in TDJ mode."""
+        """Whether the game has a subscreen to play on. IIDX only has one in TDJ mode."""
         disabled = {"LDJ": "iidxnosub", "KFC": "sdvxnosub", "M39": "popnnosub"}.get(self.profile)
         return (disabled is not None and disabled not in self.options
                 and (self.profile != "LDJ" or self.is_tdj))
