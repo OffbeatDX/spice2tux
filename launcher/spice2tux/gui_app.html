@@ -775,6 +775,7 @@ const fixes = {
   "install-spice2x": {cap: "can_install_spice2x", progress: "Installing spice2x"},
   "install-nvidia-stubs": {cap: "can_install_nvidia_stubs", progress: "Installing NVIDIA stubs"},
   "install-dxvk": {cap: "can_install_dxvk", progress: "Installing DXVK"},
+  "switch-dxvk": {cap: "can_install_dxvk", progress: "Switching DXVK"},
   "install-directx": {cap: "can_install_directx", progress: "Installing DirectX June 2010"},
   "install-lavfilters": {cap: "can_install_lavfilters", progress: "Installing LAV Filters"},
   "fix-card-reader": {cap: "can_fix_card_reader", progress: "Setting up your card reader"},
@@ -1726,9 +1727,9 @@ async function checkRelease() {
   $("release").hidden = false;
 }
 // This can take a while, so the setup checks don't wait for it.
-async function checkSpice2x() {
+async function checkComponents() {
   try {
-    if (!(await api("spice2x/release")).changed) return;
+    if (!(await api("components/release")).changed) return;
   } catch {
     return;
   }
@@ -2903,7 +2904,7 @@ async function holdWindow() {
 holdWindow();
 start().then(poll).catch(error => notice("Couldn’t load the library", error.message));
 checkRelease();
-checkSpice2x();
+checkComponents();
 </script>
 </body>
 </html>

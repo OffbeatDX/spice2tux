@@ -790,6 +790,39 @@ def check_setup(
     return report, ok
 
 
+def _check_dxvk(dxvk: Path, source: str, runtime: Path, old_wine: bool, lines: list[str], notes: list[str],
+                checks: diagnostics.SetupChecklist) -> None:
+    """Show which DXVK the game uses. The shared one can be updated, or switched back if a game breaks."""
+    full = runtime_setup.dxvk_version(dxvk)
+    version, newest = full.partition("-")[0], updates.dxvk_release()
+    lines.append(f"DXVK              {dxvk} ({source}{', ' + full if full else ''})")
+    where = {
+        "runtime": "Shared across your games",
+        "game folder": "Included in the game folder",
+        "Proton/Lutris cache": "Provided by Proton or Lutris",
+        "Wine prefix": "Installed in the Wine prefix",
+    }.get(source, str(dxvk))
+    detail = f"Version {version}. {where}." if version else where
+    kept, previous = runtime_setup.previous_dxvk(runtime) if source == "runtime" else (False, "")
+    # DXVK 3 doesn't run on older Wine.
+    if (source in ("runtime", "Proton/Lutris cache") and not old_wine
+            and runtime_setup.newer_dxvk(full, previous, newest)):
+        notes.append(f"DXVK {newest} is out. Run --install-dxvk to update.")
+        checks.add("dxvk", "DXVK", "recommended",
+                   f"Version {newest} is out, and you have {version}. It’s shared across your games. "
+                   "You can go back if one stops working.",
+                   action="install-dxvk", action_label="Update DXVK")
+    elif kept:
+        other = previous.partition("-")[0]
+        newer = runtime_setup.dxvk_numbers(previous) > runtime_setup.dxvk_numbers(full)
+        label = f"Use {other} Again" if newer else f"Go Back to {other}" if other else "Go Back"
+        checks.add("dxvk", "DXVK", "ok",
+                   detail if newer or not version else f"{detail} If a game stopped working after the update, go back.",
+                   action="switch-dxvk", action_label=label)
+    else:
+        checks.add("dxvk", "DXVK", "ok", detail)
+
+
 def inspect_setup(
     game_dir: Path,
     exe_name: str,
@@ -893,6 +926,7 @@ def inspect_setup(
         checks.add("avs_config", "AVS config", "recommended", detail)
 
     wine_exe = shutil.which(wine)
+    old_wine = False
     if not wine_exe and opts.get("wine"):
         errors.append(f"Cannot find {wine}. Choose another with --wine NAME, or --wine auto. "
                       "See --list-wine." + hint("wine"))
@@ -905,7 +939,8 @@ def inspect_setup(
         ver = _wine_version(wine_exe)
         lines.append(f"Wine              {wine_exe} ({ver})")
         version = runtime_setup.parse_wine_version(ver)
-        if version and version < (10, 1):
+        old_wine = bool(version and version < (10, 1))
+        if old_wine:
             notes.append(f"DXVK 3 requires Wine 10.1 or later. Upgrade {ver} or pass --wine PATH to a newer build.")
             checks.add("wine", "Wine", "recommended",
                        f"Upgrade Wine {version[0]}.{version[1]} to 10.1 or later for DXVK 3.")
@@ -949,13 +984,7 @@ def inspect_setup(
         checks.add("vulkan", "Vulkan", "ok",
                    "Graphics driver found" if driver == "ok" else "64-bit loader installed")
     if dxvk:
-        lines.append(f"DXVK              {dxvk} ({source})")
-        checks.add("dxvk", "DXVK", "ok", {
-            "runtime": "Shared across your games",
-            "game folder": "Included in the game folder",
-            "Proton/Lutris cache": "Provided by Proton or Lutris",
-            "Wine prefix": "Installed in the Wine prefix",
-        }.get(source, str(dxvk)))
+        _check_dxvk(dxvk, source, runtime, old_wine, lines, notes, checks)
     elif (game_dir / dxvk_name).exists():
         (errors if needs_dxvk else notes).append(
             f"Game {dxvk_name} is not a valid {arch} DLL and blocks DXVK overrides from --install-dxvk.")

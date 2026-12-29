@@ -82,6 +82,21 @@ class CommandTests(unittest.TestCase):
                 self.assertIn(hint, self.invoke(*args, status=1))
         self.run_game.assert_not_called()
 
+    def test_dxvk_goes_back_with_a_command(self):
+        item = {"id": "dxvk", "label": "DXVK", "status": "ok", "detail": "Version 3.2.", "action": "switch-dxvk"}
+        output = io.StringIO()
+        with redirect_stdout(output):
+            commands.show_checks({"items": [item]}, self.iidx)
+        self.assertIn("spice2tux install dxvk --previous", output.getvalue())
+        with (mock.patch.object(web_gui.runtime_setup, "switch_dxvk", return_value="3.1") as switch,
+              redirect_stdout(output)):
+            self.assertEqual(commands.install(["dxvk", "--previous"]), 0)
+            for args in (["spice2x", "--previous"], ["dxvk", "directx", "--previous"], ["dxvk", "--previous", "--stable"]):
+                with self.subTest(args=args), self.assertRaisesRegex(ValueError, "install dxvk --previous"):
+                    commands.install(args)
+        switch.assert_called_once()
+        self.assertIn("Your games now use DXVK 3.1.", output.getvalue())
+
     def test_log_prints_the_chosen_session(self):
         self.invoke("add", str(self.iidx))
         self.assertIn("No log yet", self.invoke("log", status=1))

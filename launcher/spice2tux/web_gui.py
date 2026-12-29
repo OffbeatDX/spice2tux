@@ -587,7 +587,7 @@ def _open_folder(folder: Path, contents: str = "The logs are") -> dict:
 
 
 def _action(action: str, data: dict, lock: contextlib.AbstractContextManager | None = None) -> dict:
-    if action in ("install-dxvk", "install-directx", "install-lavfilters", "install-nvidia-stubs"):
+    if action in ("install-dxvk", "switch-dxvk", "install-directx", "install-lavfilters", "install-nvidia-stubs"):
         if runtime_setup is None:
             raise RequestError(501, "This version of Spice2Tux can’t install runtime components.")
         runtime = config.runtime_dir()
@@ -597,8 +597,11 @@ def _action(action: str, data: dict, lock: contextlib.AbstractContextManager | N
             return {"ok": True, "message": f"NVIDIA stubs installed (spice2x {tag})."}
         _outside_games(runtime / "dxvk", runtime / "directx", runtime / "lavfilters")
         if action == "install-dxvk":
-            runtime_setup.install_dxvk(runtime)
-            return {"ok": True, "message": "DXVK installed."}
+            _, tag = runtime_setup.install_dxvk(runtime)
+            return {"ok": True, "message": f"DXVK {tag.removeprefix('v')} installed."}
+        if action == "switch-dxvk":
+            version = runtime_setup.switch_dxvk(runtime)
+            return {"ok": True, "message": f"Your games now use DXVK {version or 'from before the update'}."}
         if action == "install-lavfilters":
             runtime_setup.install_lavfilters(runtime)
             return {"ok": True, "message": "LAV Filters installed."}
@@ -743,10 +746,10 @@ class LauncherState:
         self.newer_release = updates.newer_release(cli.app_version())
         return {"version": self.newer_release}
 
-    def spice2x_release(self) -> dict:
-        """Look for new spice2x releases. The setup checks only use what this saves."""
+    def component_releases(self) -> dict:
+        """Look for new spice2x and DXVK releases. The setup checks only use what this saves."""
         _outside_games(config.release_check_file())
-        return {"changed": updates.check_spice2x()}
+        return {"changed": updates.check_components()}
 
     def open_release_notes(self) -> dict:
         if not self.newer_release:
@@ -1099,8 +1102,8 @@ class LauncherHandler(BaseHTTPRequestHandler):
             return _wine_versions(_path(path))
         if self.route == "/api/release":
             return self.server.state.release()
-        if self.route == "/api/spice2x/release":
-            return self.server.state.spice2x_release()
+        if self.route == "/api/components/release":
+            return self.server.state.component_releases()
         if self.route == "/api/spice2x/versions":
             return _spice2x_versions()
         raise RequestError(404, "Unknown endpoint.")

@@ -1991,8 +1991,8 @@ class ServerTests(IsolatedLibrary):
 
     def test_spice2x_release_check(self):
         for changed in (True, False):
-            with mock.patch.object(web_gui.updates, "check_spice2x", return_value=changed):
-                self.assertEqual(self.request("/api/spice2x/release"), {"changed": changed})
+            with mock.patch.object(web_gui.updates, "check_components", return_value=changed):
+                self.assertEqual(self.request("/api/components/release"), {"changed": changed})
 
     @unittest.skipUnless(NODE, "Node.js is needed to check spice2x updates")
     def test_spice2x_update_takes_one_click(self):
@@ -2006,12 +2006,12 @@ class ServerTests(IsolatedLibrary):
             fresh();
             for (const answer of [{changed: false}, null]) {
                 api = async () => { if (!answer) throw new Error("offline"); return answer; };
-                await checkSpice2x();
+                await checkComponents();
                 assert.equal(checks, 0);
                 assert.ok(!reports.get(selected.path).stale);
             }
             api = async () => ({changed: true});
-            await checkSpice2x();
+            await checkComponents();
             assert.equal(checks, 1);
             assert.ok(reports.get(selected.path).stale);
 
@@ -2843,7 +2843,7 @@ class ServerTests(IsolatedLibrary):
             popen.assert_called_once()
 
     def test_capabilities_and_all_actions_when_absent_and_present(self):
-        actions = ["install-dxvk", "install-directx", "install-lavfilters", "fix-card-reader", "create-shortcut", "add-to-steam"]
+        actions = ["install-dxvk", "switch-dxvk", "install-directx", "install-lavfilters", "fix-card-reader", "create-shortcut", "add-to-steam"]
         caps = ["can_install_dxvk", "can_install_directx", "can_install_lavfilters", "can_install_spice2x", "can_install_nvidia_stubs",
                 "can_fix_card_reader", "can_fix_lights", "can_diagnostics", "can_shortcuts", "can_choose_wine"]
         self.assertEqual(self.request("/api/state")["capabilities"],
@@ -2856,6 +2856,8 @@ class ServerTests(IsolatedLibrary):
               mock.patch.object(web_gui, "diagnostics", mock.Mock()) as diagnostics,
               mock.patch.object(web_gui, "shortcuts", mock.Mock()) as shortcuts,
               mock.patch.object(web_gui.pcsc, "inspect") as inspect):
+            runtime.install_dxvk.return_value = (Path("d3d9.dll"), "v3.2")
+            runtime.switch_dxvk.return_value = "3.1"
             diagnostics.apply_card_reader_fix.return_value = (True, "Reconnect the reader and run --check.")
             shortcuts.is_steam_running.return_value = False
             self.assertEqual(self.request("/api/state")["capabilities"],
@@ -2866,6 +2868,7 @@ class ServerTests(IsolatedLibrary):
                 self.assertTrue(result["ok"])
                 self.assertNotIn("--check", result["message"])
             runtime.install_dxvk.assert_called_once_with(config.runtime_dir())
+            runtime.switch_dxvk.assert_called_once_with(config.runtime_dir())
             runtime.install_directx.assert_called_once_with(config.runtime_dir())
             runtime.install_lavfilters.assert_called_once_with(config.runtime_dir())
             diagnostics.apply_card_reader_fix.assert_called_once_with(inspect.return_value, [])

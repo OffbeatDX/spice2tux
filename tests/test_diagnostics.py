@@ -673,6 +673,33 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         data = data._replace(spice_exe="spice.exe")
         self.assertEqual(next(item for item in check()[2].items if item["id"] == "spice_exe")["status"], "ok")
 
+    def test_dxvk_can_be_updated_and_switched_back(self):
+        def check(version, newest, previous=(False, ""), source="runtime", wine=(10, 1)):
+            self.find_dxvk.return_value = (Path("d3d9.dll"), source)
+            with (mock.patch.object(cli.runtime_setup, "dxvk_version", return_value=version),
+                  mock.patch.object(cli.runtime_setup, "previous_dxvk", return_value=previous),
+                  mock.patch.object(cli.updates, "dxvk_release", return_value=newest),
+                  mock.patch.object(cli.runtime_setup, "parse_wine_version", return_value=wine)):
+                item = {i["id"]: i for i in self.check_setup({}, ("wine",), gui=True)[2].items}["dxvk"]
+            return item["status"], item.get("action"), item.get("action_label"), item["detail"]
+
+        for source in ("runtime", "Proton/Lutris cache"):
+            status, action, label, detail = check("3.2", "3.2.1", source=source)
+            self.assertEqual((status, action, label), ("recommended", "install-dxvk", "Update DXVK"))
+            self.assertIn("Version 3.2.1 is out, and you have 3.2.", detail)
+        for args in (("3.2.1", "3.2.1"), ("3.2.1", ""), ("", "3.2.1"), ("3.2", "3.2.1", (False, ""), "game folder"),
+                     ("3.2", "3.2.1", (False, ""), "Wine prefix"), ("2.7.1", "3.2.1", (False, ""), "runtime", (9, 0))):
+            with self.subTest(args=args):
+                self.assertEqual(check(*args)[:2], ("ok", None))
+        self.assertEqual(check("3.2.1-11-gabc", "", source="Proton/Lutris cache")[3],
+                         "Version 3.2.1. Provided by Proton or Lutris.")
+        for version, previous, label in (("3.2.1", "3.1", "Go Back to 3.1"), ("3.1", "3.2.1", "Use 3.2.1 Again"),
+                                         ("3.2.1", "", "Go Back")):
+            with self.subTest(label=label):
+                self.assertEqual(check(version, "3.2.1", (True, previous))[:3], ("ok", "switch-dxvk", label))
+        self.assertEqual(check("3.1", "3.3", (True, "3.2.1"))[1], "install-dxvk")
+        self.assertEqual(check("3.1", "", (True, "3.0"), "game folder")[1], None)
+
     def test_missing_graphics_driver_blocks_games_that_use_dxvk(self):
         def check(driver, dxvk=None, topic="vulkan-amd"):
             with (mock.patch.object(cli.runtime_setup, "find_dxvk", return_value=(dxvk, "runtime")),

@@ -294,6 +294,8 @@ def _fix_command(item: dict, ref: str) -> str:
     action = item.get("action")
     if action == "install-spice2x":
         return f"spice2tux install spice2x {ref}" + (f" --{item['update']}" if item.get("update") else "")
+    if action == "switch-dxvk":
+        return "spice2tux install dxvk --previous"
     if action == "fix-card-reader":
         return "spice2tux fix-card-reader"
     if action == "fix-lights":
@@ -305,7 +307,7 @@ def show_checks(result: dict, folder: Path) -> None:
     ref = reference(folder)
     for item in result["items"]:
         print(f"{MARKS[item['status']]} {item['label']}: {_advice(item, ref)}")
-        if item["status"] != "ok" and (fix := _fix_command(item, ref)):
+        if (item["status"] != "ok" or item.get("action") == "switch-dxvk") and (fix := _fix_command(item, ref)):
             print(f"    {fix}")
 
 
@@ -781,12 +783,17 @@ def check(args: list[str]) -> int:
 
 
 def install(args: list[str]) -> int:
-    channels, names = _switches(args, "--stable", "--prerelease")
+    channels, names = _switches(args, "--stable", "--prerelease", "--previous")
     wanted = []
     while names and names[0].casefold() in INSTALLERS:
         wanted.append(names.pop(0).casefold())
     if not wanted:
         raise ValueError(f"Say what to install: {', '.join(INSTALLERS)}")
+    if "--previous" in channels:
+        if len(args) != 2 or wanted != ["dxvk"]:
+            raise ValueError("To go back to the DXVK you had before: spice2tux install dxvk --previous")
+        print(web_gui._action("switch-dxvk", {})["message"])
+        return 0
     if "spice2x" not in wanted and (names or channels):
         extra = [*names, *channels][0]
         raise ValueError(f"{extra} only goes with spice2x. You can install: {', '.join(INSTALLERS)}")
@@ -970,7 +977,7 @@ SPICE2TUX_GAME_NAME, SPICE2TUX_GAME_MODEL, SPICE2TUX_HOOK and (for post-exit) SP
     "install": Command(install, "install COMPONENT... [GAME]", "Download spice2x, DXVK, DirectX, LAV Filters or NVIDIA stubs", """
 Components:
   spice2x        Goes in the game folder, and needs a GAME. Add --stable or --prerelease to choose a version.
-  dxvk           Shared by all games
+  dxvk           Shared by all games. Add --previous to switch between the newest and the one you had before.
   directx        DirectX June 2010, shared by all games
   lavfilters     LAV Filters, for videos in 32-bit IIDX
   nvidia-stubs   Shared by all games
