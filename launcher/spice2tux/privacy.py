@@ -22,7 +22,7 @@ PRIVATE_OPTIONS = frozenset({
 
 def _options(names: Iterable[str], more: str = "") -> re.Pattern:
     return re.compile(r"(?<![\w-])(--?(?:sp2x-)?(?:" + "|".join(sorted(names, key=len, reverse=True)) +
-                      r")(?:[ \t]+|=))" + r"""("[^"\n]*"|'[^'\n]*'|\S+""" + more + ")", re.I)
+                      r")(?:[ \t]+|=))" + r"""((?:"[^"\n]*"|'[^'\n]*'|\S+)""" + more + ")", re.I)
 
 
 _OPTION = _options(name for name in PRIVATE_OPTIONS if len(name) > 1)

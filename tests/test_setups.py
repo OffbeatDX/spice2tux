@@ -636,11 +636,19 @@ class CopySetupTests(unittest.TestCase):
                 self.assertNotIn("example.test", copied)
                 self.assertIn("OWN", copied)
                 self.assertIn("example.test", shared.read_text())
+        self.save(self.old, extra_spice_args=["-w", "-cfgpath", "my.xml", "-e", str(ea3)])
         self.save(self.new, extra_spice_args=["-cfgpath", "own.xml"])
         web_gui.copy_setup(self.old, self.new, account=False)
         self.assertEqual(self.load(self.new).extra_spice_args, ["-w", "-cfgpath", "own.xml"])
         web_gui.copy_setup(self.old, self.new)
         self.assertEqual(self.load(self.new).extra_spice_args, ["-w", "-cfgpath", "my.xml", "-e", str(ea3)])
+        # Nor are they missed.
+        (self.old / "prop/theirs.xml").write_text(ea3.read_text())
+        self.controls(self.old, options='<option name="e" value="prop/theirs.xml"/>')
+        self.save(self.old, extra_spice_args=["-w"])
+        self.save(self.new)
+        self.assertNotIn("theirs.xml", web_gui.copy_setup(self.old, self.new, account=False)[1])
+        self.assertIn("theirs.xml", web_gui.copy_setup(self.old, self.new)[1])
 
     def test_backups_follow_a_moved_game(self):
         self.save(self.new, extra_spice_args=["-k", f"{self.new}/hook.dll"])

@@ -499,6 +499,8 @@ def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path
             return False
         data = path.read_bytes()
         if follow:
+            if not account:  # So files that only the account uses aren't reported as missing.
+                data = _keep_account(data, b"")
             data, options = _follow_options(data, old, new, source.model)
             values.extend(options)
             if not account:
