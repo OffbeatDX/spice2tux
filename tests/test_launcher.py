@@ -249,6 +249,29 @@ class LauncherTests(unittest.TestCase):
             self.assertNotIn("wsub", case)
         self.assertNotIn("wsubsize", args(one, sdvxwsubpos="0,0"))
 
+    def test_windows_are_placed_from_the_main_monitors_corner(self):
+        right = {"B": display.Monitor(2560, 1440, 2560, 100, 120.0), "A": display.Monitor(1920, 1080, 0, 0, 60.0)}
+
+        def args(profile, monitors=right, **options):
+            info = game.GameInfo(profile, "G", profile, Path("/m"), options | {"w": ""}, "")
+            with mock.patch.object(display, "fit_workarea", side_effect=lambda mon: mon):
+                return " ".join(cli.build_spice_args([], info, monitors))
+
+        self.assertIn("-windowpos 0,0 -iidxwsubsize 1920,1080 -iidxwsubpos -2560,-100", args("LDJ", iidxtdj=""))
+        self.assertIn("-windowpos 875,0 -sdvxwsubsize 1920,1080 -sdvxwsubpos -2560,-100", args("KFC"))
+        alone = {"B": right["B"]}
+        self.assertIn("-windowpos 875,0 -sdvxwsubsize 875,492 -sdvxwsubpos 1685,948", args("KFC", alone))
+
+    def test_kfc_stays_landscape_when_rotation_was_dropped(self):
+        info = game.GameInfo("KFC", "G", "KFC", Path("/m"), {"autoorientation": "0"}, "")
+        given = ["-autoorientation", "0"]
+        for size, rotated, landscape in (((2560, 1440), True, True), ((1440, 2560), True, False),
+                                         ((2560, 1440), False, False)):
+            monitors = {"A": display.Monitor(*size, 0, 0, 120.0)}
+            args = cli.build_spice_args(given, info, monitors, host_rotated=rotated)
+            self.assertEqual("-sdvxlandscape" in args, landscape)
+            self.assertEqual("-autoorientation" in args, not rotated)
+
     def test_non_kde_120hz_monitor_detected_via_xrandr(self):
         lm = (
             "Monitors: 1\n"
@@ -515,7 +538,7 @@ class LauncherTests(unittest.TestCase):
             return " ".join(cli.build_spice_args([], info, monitors))
 
         for model in ("MDX", "REC"):
-            self.assertIn("-windowborder 1 -windowsize 2560,1440 -windowpos 10,20", args(model))
+            self.assertIn("-windowborder 1 -windowsize 2560,1440 -windowpos 0,0", args(model))
         for flag in ("ddrsd", "o"):
             self.assertIn("-windowborder 1", args(**{flag: ""}))
             self.assertNotIn("-windowsize", args(**{flag: ""}))
@@ -1136,6 +1159,20 @@ class LaunchScriptTests(unittest.TestCase):
               self.assertRaises(RuntimeError)):
             self.launch("-autoorientation", "1", pre=False, post=False)
         self.assertTrue(build.call_args.kwargs["host_rotated"])
+
+    def test_spice2x_never_rotates_a_wayland_screen(self):
+        self.info = game.GameInfo("KFC", "F", "KFC", self.root, {"autoorientation": "0"}, "")
+
+        @contextlib.contextmanager
+        def failed(monitors, *_):
+            yield monitors, False
+
+        for env, dropped in (({"WAYLAND_DISPLAY": "wayland-0"}, True), ({}, False)):
+            with (mock.patch.dict(os.environ, env), mock.patch.object(display, "temporary_orientation", failed),
+                  mock.patch.object(cli, "build_spice_args", side_effect=RuntimeError) as build,
+                  self.assertRaises(RuntimeError)):
+                self.launch("-autoorientation", "0", pre=False, post=False)
+            self.assertEqual(build.call_args.kwargs["host_rotated"], dropped)
 
     def test_a_folder_of_other_files_never_becomes_a_prefix(self):
         documents = self.root / "Documents"

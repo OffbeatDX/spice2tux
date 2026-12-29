@@ -57,6 +57,8 @@ def parse_xrandr_monitors(listmonitors_out: str, query_out: str = "") -> dict[st
             monitors[name] = Monitor(w, h, x, y, rates.get(name, 0.0))
             if "*" in line:
                 primary = name
+    if primary is None:  # Wine then takes the one in the desktop's corner, or else the first.
+        primary = next((name for name, mon in monitors.items() if (mon.x, mon.y) == (0, 0)), None)
     if primary and primary in monitors:
         monitors = {primary: monitors[primary], **monitors}
     return monitors
@@ -478,13 +480,26 @@ def _read_output(tool: str, name: str) -> _Output:
     return _wlr_output(data)
 
 
+def _set_hyprland_output(name: str, new: _Output) -> None:
+    mode, position = f"{new.width}x{new.height}@{new.hz}", f"{new.x}x{new.y}"
+    transform = _TRANSFORMS.index(new.transform)
+    # Hyprland with a Lua config refuses the first command, and older versions don't know the second.
+    # hyprctl exits with 0 either way, so go by its answer.
+    for args in (["keyword", "monitor", f"{name},{mode},{position},{new.scale},transform,{transform}"],
+                 ["eval", f'hl.monitor({{output="{name}", mode="{mode}", position="{position}", '
+                          f'scale={new.scale}, transform={transform}}})']):
+        answer = sp.run(["hyprctl", *args], check=True, timeout=8, stdout=sp.PIPE, text=True).stdout.strip()
+        if answer == "ok":
+            return
+    raise RuntimeError(f"hyprctl: {answer}")
+
+
 def _set_output(tool: str, name: str, old: _Output, new: _Output) -> None:
     mode = f"{new.width}x{new.height}"
     if tool == "hyprctl":
-        spec = (f"{name},{mode}@{new.hz},{new.x}x{new.y},{new.scale},"
-                f"transform,{_TRANSFORMS.index(new.transform)}")
-        args = [tool, "keyword", "monitor", spec]
-    elif tool == "gdctl":
+        _set_hyprland_output(name, new)
+        return
+    if tool == "gdctl":
         args = [tool, "set", "--logical-monitor", "--primary", "--scale", str(new.scale),
                 "--transform", new.transform, *new.gdctl_args]
     else:
