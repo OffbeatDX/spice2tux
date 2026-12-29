@@ -102,21 +102,6 @@ def is_missing(game_dir: Path) -> bool:
     return not game_dir.is_dir() or game_dir.resolve() != game_dir
 
 
-def linked_game(folder: Path) -> GameEntry | None:
-    """The saved game that this folder belongs to, if it moved here and left a link in its old place."""
-    with contextlib.suppress(OSError, RuntimeError):
-        new = folder.resolve()
-        entries = load_registry()
-        if new.is_dir() and not any(entry.path == str(new) for entry in entries):
-            found = []
-            for entry in entries:
-                with contextlib.suppress(OSError, RuntimeError):
-                    if Path(entry.path).resolve() == new:
-                        found.append(entry)
-            return found[0] if len(found) == 1 else None
-    return None
-
-
 def _read_json(path: Path) -> object:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -233,6 +218,21 @@ def load_registry(path: Path | None = None) -> list[GameEntry]:
             entry.moved_from = [old for old in moved_from if _valid_string(old) and old]
         entries.append(entry)
     return entries
+
+
+def linked_game(folder: Path) -> GameEntry | None:
+    """The saved game that this folder belongs to, if it moved here and left a link in its old place."""
+    with contextlib.suppress(OSError, RuntimeError):
+        new = folder.resolve()
+        entries = load_registry()
+        if new.is_dir() and not any(entry.path == str(new) for entry in entries):
+            found = []
+            for entry in entries:
+                with contextlib.suppress(OSError, RuntimeError):
+                    if Path(entry.path).resolve() == new:
+                        found.append(entry)
+            return found[0] if len(found) == 1 else None
+    return None
 
 
 def _save_registry(entries: list[GameEntry], path: Path | None) -> None:
