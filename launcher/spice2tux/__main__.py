@@ -250,7 +250,10 @@ def window_monitors(info: game.GameInfo, monitors: dict[str, display.Monitor], p
         return None, None
     main = next(iter(monitors))
     sub = subscreen_monitor(monitors, panel)
-    if not info.has_subscreen:
+    if info.profile == "LDJ" and not info.is_tdj and len(monitors) > 1:
+        # It opens a second window here too. spice2x only moves that one in TDJ mode, so ignore a saved position.
+        sub = sub if sub != main and sub in monitors else None
+    elif not info.has_subscreen:
         sub = None
     elif position := next((value for key, value in info.options.items() if "wsubpos" in key), None):
         sub = _monitor_at(position, monitors) or display.IN_PLACE
