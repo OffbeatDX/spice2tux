@@ -1,11 +1,13 @@
 """Per-game settings, saved library and CLI integration."""
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from datetime import datetime
+import fcntl
 import io
 import json
 import os
 import shlex
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 from unittest import mock
@@ -382,6 +384,22 @@ class CliTests(GameTestCase):
         self.assertIn(entry.name, listing)
         self.assertIn(str(self.game), listing)
         self.assertFalse(self.state.exists())
+
+    def test_a_link_to_a_moved_game_uses_its_entry(self):
+        (self.game / "modules").mkdir()
+        (self.game / "modules/soundvoltex.dll").write_bytes(
+            b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0" + struct.pack("<H", 0x8664))
+        self.invoke("--game", str(self.game), "--save-config", "--add-game", "--fps")
+        new = self.root / "moved"
+        self.game.rename(new)
+        self.game.symlink_to(new)
+        with (self.state / "launch.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(ValueError, "still running"):
+                self.invoke("--game", str(self.game), "--add-game")
+        self.invoke("--game", str(self.game), "--add-game")
+        self.assertEqual([entry.path for entry in config.load_registry()], [str(new)])
+        self.assertTrue(config.load_game_config(config.game_state_dir(new)).fps)
 
     def test_reject_missing_directory(self):
         for flag in ("--add-game", "--save-config"):

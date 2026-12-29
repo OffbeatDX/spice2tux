@@ -132,6 +132,37 @@ class LightsTests(unittest.TestCase):
         self.enable("054C:0268", "1CCF:1018")
         self.assertEqual(self.wanted(), ["054C:0268", "1CCF:1018"])
 
+    def test_controls_from_before_the_lights_turn_them_off_again(self):
+        self.enable("1CCF:1018", "054C:0268")
+        lights.follow_controls(self.root, self.prefix, {"054C:0268"})
+        off = lights.turned_off(self.root)
+        self.assertEqual((lights.requested(self.root), off), (set(), {"1CCF:1018"}))
+        self.assertEqual(lights.planned_ids(self.root, self.prefix), {"054C:0268"})
+        wanted = lambda: lights.wanted_ids(lights.find(), set(), self.prefix, self.settings, off)
+        self.assertIn("1CCF:1018", wanted())  # No controls depend on it.
+        self.bind()
+        self.assertEqual(wanted(), ["054C:0268"])  # Also while it's unplugged.
+        self.plug_in(LIGHTS, BUTTONS)
+        self.assertEqual(wanted(), ["054C:0268"])
+        self.assertTrue(lights.loses_controls(lights.find()[0], self.prefix, self.settings, off))
+        for status, left in ((1, off), (0, set())):
+            with mock.patch("subprocess.run", return_value=mock.Mock(returncode=status)) as run, open(os.devnull, "w") as log:
+                cli.set_controller_lights("wine", {}, self.prefix, self.settings, self.root, self.root, log)
+            self.assertIn("054C:0268", run.call_args_list[0].args[0])
+            self.assertEqual(lights.turned_off(self.root), left)
+
+    def test_fixing_lights_wins_over_turning_them_off(self):
+        folder = self.root / "game"
+        folder.mkdir()
+        self.plug_in(LIGHTS, BUTTONS)
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "data")}):
+            state = config.game_state_dir(folder)
+            lights.request(state, set(), {"1CCF:1018", "054C:0268"})
+            with (mock.patch.object(lights, "enabled_ids", return_value=["1CCF:1018"]),
+                  mock.patch.object(lights, "is_bound", return_value=True)):
+                web_gui.turn_on_lights(folder)
+            self.assertEqual((lights.requested(state), lights.turned_off(state)), ({"1CCF:1018"}, {"054C:0268"}))
+
     @unittest.skipIf(os.geteuid() == 0, "root can open everything")
     def test_blocked_controller_never_uses_hidraw(self):
         self.plug_in(LIGHTS)

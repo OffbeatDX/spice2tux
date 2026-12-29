@@ -46,6 +46,11 @@ def _describe(entries: list[config.GameEntry]) -> str:
 
 
 def find_game(query: str | None) -> Path:
+    """The folder of the game someone means, also after it moved and left a link in its old place."""
+    return web_gui.follow_link(_find_game(query))
+
+
+def _find_game(query: str | None) -> Path:
     entries = config.load_registry()
     if query is None:
         here = Path.cwd().resolve()
@@ -79,8 +84,8 @@ def find_game(query: str | None) -> Path:
     return Path(entry.path)
 
 
-def _saved_game(query: str | None) -> config.GameEntry:
-    folder = find_game(query)
+def _saved_game(query: str | None, *, follow: bool = True) -> config.GameEntry:
+    folder = find_game(query) if follow else _find_game(query)
     for entry in config.load_registry():
         if entry.path == str(folder):
             return entry
@@ -704,7 +709,7 @@ def remove(args: list[str]) -> int:
     if not args:
         raise ValueError("Usage: spice2tux remove GAME")
     query = _one_game(args)
-    entry = _entry_at(query) or _saved_game(query)
+    entry = _entry_at(query) or _saved_game(query, follow=False)
     config.remove_game(Path(entry.path))
     print(f"Removed {entry.name} from your library. The game folder, settings and Wine prefix are still there.")
     return 0
@@ -714,7 +719,7 @@ def locate(args: list[str]) -> int:
     _switches(args)
     if len(args) != 2:
         raise ValueError("Usage: spice2tux locate GAME FOLDER")
-    entry = _entry_at(args[0]) or _saved_game(args[0])
+    entry = _entry_at(args[0]) or _saved_game(args[0], follow=False)
     updated, steam = web_gui._locate(Path(entry.path), locate_game(args[1]))
     print(f"{updated['name']} is now in {updated['path']}. Its settings and Wine prefix came with it.")
     if steam:

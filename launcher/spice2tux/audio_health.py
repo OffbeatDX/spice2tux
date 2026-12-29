@@ -248,6 +248,17 @@ def advice(state_dir: Path, profile: str | None, saved: config.GameConfig) -> di
     return _advice([session for session in _sessions(data) if session.ended > since], size, current)
 
 
+def advice_with_frames(state_dir: Path, profile: str | None, saved: config.GameConfig) -> dict | None:
+    """The advice with the size it would really use ("frames") and the one in use ("now"), for the player."""
+    if not (found := advice(state_dir, profile, saved)):
+        return None
+    size = _sizes(state_dir, profile)
+    new, now = size(found["preset"]), size(saved.audio_preset)
+    # A size set in a terminal stays, and then only the other one changes.
+    changed = 0 if new[1] == now[1] else 1
+    return found | {"frames": new[changed], "now": now[changed]}
+
+
 def try_next(state_dir: Path, profile: str | None, saved: config.GameConfig) -> None:
     """Use the suggested buffer for the next launch, from any launcher."""
     found = advice(state_dir, profile, saved)

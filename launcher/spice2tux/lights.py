@@ -6,6 +6,7 @@ lists the controller.
 """
 import os
 import re
+from collections.abc import Collection
 from pathlib import Path
 from typing import NamedTuple
 
@@ -141,48 +142,74 @@ def enabled_ids(prefix: Path) -> list[str]:
     return []
 
 
-def is_bound(controller: Controller, settings: Path) -> bool:
+def is_bound(controller_id: str, settings: Path) -> bool:
     """Whether spicecfg has anything set up for this controller."""
     try:
         text = settings.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    return re.search(rf"VID_{controller.vid:04X}&amp;PID_{controller.pid:04X}\b", text, re.I) is not None
+    vid, _, pid = controller_id.partition(":")
+    return re.search(rf"VID_{re.escape(vid)}&amp;PID_{re.escape(pid)}\b", text, re.I) is not None
 
 
-def loses_controls(controller: Controller, prefix: Path, settings: Path) -> bool:
+def loses_controls(controller: Controller, prefix: Path, settings: Path, off: Collection[str] = ()) -> bool:
     """Whether turning on the lights means setting up the controls again.
 
-    The controller gets another name in spicecfg, and its buttons can be in a different order.
+    The controller gets another name in spicecfg, and its buttons can be in a different order. `off` has the
+    controllers that the next launch turns off.
     """
-    return controller.needs_hidraw and controller.id not in enabled_ids(prefix) and is_bound(controller, settings)
+    enabled = controller.id in enabled_ids(prefix) and controller.id not in off
+    return controller.needs_hidraw and not enabled and is_bound(controller.id, settings)
 
 
-def requested(state_dir: Path) -> set[str]:
-    """Controllers whose lights were asked for in this game, even though their controls need a new setup."""
+def _requests(state_dir: Path) -> set[str]:
     try:
         return set((state_dir / REQUEST).read_text(encoding="utf-8").split())
     except (OSError, UnicodeError):
         return set()
 
 
-def request(state_dir: Path, ids: set[str]) -> None:
+def requested(state_dir: Path) -> set[str]:
+    """Controllers whose lights were asked for in this game, even though their controls need a new setup."""
+    return {item for item in _requests(state_dir) if not item.startswith("-")}
+
+
+def turned_off(state_dir: Path) -> set[str]:
+    """Controllers that this game's controls need without lights, because they were set up that way."""
+    return {item[1:] for item in _requests(state_dir) if item.startswith("-")}
+
+
+def planned_ids(state_dir: Path, prefix: Path) -> set[str]:
+    """The controllers in Wine's setting once the next launch has changed it."""
+    return set(enabled_ids(prefix)) - turned_off(state_dir) | requested(state_dir)
+
+
+def follow_controls(state_dir: Path, prefix: Path, ids: set[str]) -> None:
+    """Use lights on the next launch the way they were when these controls were set up."""
+    enabled = set(enabled_ids(prefix))
+    request(state_dir, ids - enabled, enabled - ids)
+
+
+def request(state_dir: Path, ids: set[str], off: Collection[str] = ()) -> None:
     """Remember this until the next launch, which is when Wine's setting changes."""
-    if ids:
+    if ids or off:
         state_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
-        (state_dir / REQUEST).write_text("\n".join(sorted(ids)) + "\n", encoding="utf-8")
+        lines = sorted(ids) + [f"-{i}" for i in sorted(off)]
+        (state_dir / REQUEST).write_text("\n".join(lines) + "\n", encoding="utf-8")
     else:
         (state_dir / REQUEST).unlink(missing_ok=True)
 
 
-def wanted_ids(controllers: list[Controller], asked: set[str], prefix: Path, settings: Path) -> list[str]:
+def wanted_ids(controllers: list[Controller], asked: set[str], prefix: Path, settings: Path,
+               off: Collection[str] = ()) -> list[str]:
     """What EnableHidraw should be. Other controllers that someone added themselves stay."""
     controllers = [c for c in controllers if c.needs_hidraw]
-    ids = [i for i in enabled_ids(prefix) if i not in {c.id for c in controllers}]
+    ids = [i for i in enabled_ids(prefix)
+           if i not in {c.id for c in controllers} and not (i in off and is_bound(i, settings))]
     for controller in controllers:
         # Without access, Wine would hide the whole controller and not just its lights.
         if controller.accessible and (
-                controller.id in asked or not loses_controls(controller, prefix, settings)):
+                controller.id in asked or not loses_controls(controller, prefix, settings, off)):
             ids.append(controller.id)
     return ids
 

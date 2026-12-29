@@ -643,16 +643,18 @@ def set_controller_lights(wine: str, env: dict[str, str], prefix: Path, settings
                           game_dir: Path, log) -> None:
     """Have Wine read controllers with lights through hidraw. See lights.py."""
     current = lights.enabled_ids(prefix)
-    asked = lights.requested(state_dir)
-    wanted = lights.wanted_ids(lights.find(), asked, prefix, settings)
+    asked, off = lights.requested(state_dir), lights.turned_off(state_dir)
+    wanted = lights.wanted_ids(lights.find(), asked, prefix, settings, off)
     if sorted(wanted) == sorted(current):
+        if off:
+            lights.request(state_dir, asked)
         return
     key = r"HKLM\System\CurrentControlSet\Services\winebus"
     command = (["add", key, "/v", "EnableHidraw", "/t", "REG_MULTI_SZ", "/d", r"\0".join(wanted), "/f"] if wanted
                else ["delete", key, "/v", "EnableHidraw", "/f"])
     print(f"Controller lights: {', '.join(wanted) or 'off'}", file=log, flush=True)
     result = sp.run([wine, "reg", *command], cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT, check=False)
-    if asked and result.returncode == 0:
+    if (asked or off) and result.returncode == 0:
         lights.request(state_dir, asked - set(wanted))
     # Wine only reads this when it starts.
     server = _wineserver(wine, env)
@@ -1322,13 +1324,13 @@ def inspect_setup(
                      else "For card readers, start your system's pcscd service.")
 
     controllers = lights.find()
-    asked = lights.requested(state_dir)
+    asked, off = lights.requested(state_dir), lights.turned_off(state_dir)
     settings = game.spicecfg_path(game_dir, prefix, info.options.get("cfgpath"))
-    checks.controller_lights(controllers, asked, prefix, settings)
+    checks.controller_lights(controllers, asked, prefix, settings, off)
     for controller in controllers:
         state = ("blocked by Linux permissions" if not controller.accessible
                  else "off until its controls are set up again"
-                 if controller.id not in asked and lights.loses_controls(controller, prefix, settings) else "ready")
+                 if controller.id not in asked and lights.loses_controls(controller, prefix, settings, off) else "ready")
         lines.append(f"Controller lights {controller.name} ({controller.id}): {state}")
     if any(item["id"] == "controller_lights" and item["status"] != "ok" for item in checks.items):
         notes.append("Run `spice2tux fix-lights` to use your controller's lights.")
@@ -1409,6 +1411,9 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         entry = config.find_registered_game(opts["game"]) or config.find_registered_game(str(game_dir))
         if entry:
             game_dir = Path(entry.path).resolve()
+    if config.linked_game(game_dir):
+        from . import web_gui
+        game_dir = web_gui.follow_link(game_dir)
     if opts.get("spice2x-channel") and not opts.get("install-spice2x"):
         raise ValueError("--spice2x-channel needs --install-spice2x")
     components = {"install-dxvk": "dxvk", "install-directx": "directx", "install-lavfilters": "lavfilters",

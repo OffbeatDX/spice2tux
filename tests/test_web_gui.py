@@ -2086,8 +2086,7 @@ class ServerTests(IsolatedLibrary):
             };
             playable();
             capabilities.can_fix_lights = true;
-            Object.assign(selected, {has_spice_exe: true, audio_advice: {kind: "try", preset: "steady", sessions: 2}});
-            $("settings").elements.audio_preset.options = [{value: "steady", text: "Steady (64 frames, 1.3 ms)"}];
+            Object.assign(selected, {has_spice_exe: true, audio_advice: {kind: "try", preset: "steady", sessions: 2, frames: 64, now: 32}});
             assert.equal(show({...lights, status: "ok", action: undefined}), "audio-advice");
             assert.equal(show(lights), "lights-offer");  // One message at a time.
             assert.equal($("lights-text").textContent, "Your A has lights.");
@@ -2553,11 +2552,12 @@ class ServerTests(IsolatedLibrary):
             for _ in range(2):
                 audio_health.record(self.state, audio_health.Session(1.0, "PipeWire", "", 32, 32, 600, 9))
             shown = self.request("/api/state")["games"][0]
-            self.assertEqual(shown["audio_advice"], {"kind": "try", "preset": "balanced", "sessions": 2})
+            self.assertEqual(shown["audio_advice"], {"kind": "try", "preset": "balanced", "sessions": 2,
+                                                     "frames": 64, "now": 32})
             self.request("/api/actions/dismiss-audio-advice", {"path": str(self.root / "other")}, status=400)
             self.request("/api/actions/try-audio-advice", {"path": self.path})
             shown = self.request("/api/state")["games"][0]
-            self.assertEqual(shown["audio_advice"], {"kind": "next", "preset": "balanced"})
+            self.assertEqual(shown["audio_advice"], {"kind": "next", "preset": "balanced", "frames": 64, "now": 32})
             self.request("/api/actions/dismiss-audio-advice", {"path": self.path})  # Cancels it.
             self.assertEqual(self.request("/api/state")["games"][0]["audio_advice"]["kind"], "try")
             self.request("/api/actions/dismiss-audio-advice", {"path": self.path})
@@ -2677,8 +2677,8 @@ class ServerTests(IsolatedLibrary):
             playable();
             const advise = advice => { selected.audio_advice = advice; updateStatus(); };
             assert.equal($("audio-advice").hidden, true);
-            selected.default_audio_buffer = "32";
-            advise({kind: "try", preset: "balanced", sessions: 2});
+            const sizes = {preset: "balanced", frames: 64, now: 32};
+            advise({kind: "try", sessions: 2, ...sizes});
             assert.equal($("audio-advice").hidden, false);
             assert.match($("audio-advice-text").textContent, /in 2 recent sessions. A larger audio buffer, 64 frames instead of 32,/);
             running.add(selected.path);
@@ -2693,10 +2693,10 @@ class ServerTests(IsolatedLibrary):
             assert.equal($("audio-try").disabled, false);
             assert.equal($("play").disabled, false);
             assert.deepEqual(calls.splice(0), [["actions/try-audio-advice", {path: selected.path}], ["refresh", selected.path]]);
-            advise({kind: "next", preset: "balanced"});
+            advise({kind: "next", ...sizes});
             assert.match($("audio-advice-title").textContent, /next launch uses/);
             assert.deepEqual([$("audio-try").hidden, $("audio-keep").hidden, $("audio-dismiss").textContent], [true, true, "Cancel"]);
-            advise({kind: "keep", preset: "balanced"});
+            advise({kind: "keep", ...sizes});
             assert.equal(visible("audio-try", "audio-keep"), "audio-keep");
             assert.equal($("audio-dismiss").textContent, "Go Back to 32");
             $("audio-keep").onclick();
@@ -2705,7 +2705,7 @@ class ServerTests(IsolatedLibrary):
             $("audio-dismiss").onclick();
             await tick();
             assert.deepEqual(calls, [["actions/dismiss-audio-advice", {path: selected.path}], ["refresh", selected.path]]);
-            advise({kind: "keep", preset: "gone"});
+            advise(null);
             assert.equal($("audio-advice").hidden, true);
         """)
 
