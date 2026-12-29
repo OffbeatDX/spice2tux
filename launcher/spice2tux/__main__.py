@@ -1675,20 +1675,24 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         with contextlib.suppress(OSError):
             if time.time() - turned_back.stat().st_mtime < 15:  # The last game's screen only just turned back.
                 finish_idle_wine(wine, boot_env, log)
-        if orient is not None or request_refresh:
+        scaled = "cfg" not in info.options and display.scaled_xwayland()
+        if orient is not None or request_refresh or scaled:
             owns_display = stack.enter_context(display.claim(config.data_root() / "display.lock", log))
             request_refresh = request_refresh and owns_display
-            if orient is not None:
-                if owns_display:
-                    before = monitors
-                    turned = contextlib.ExitStack()
-                    stack.push(turned)
+            if owns_display and (orient is not None or scaled):
+                before = monitors
+                turned = contextlib.ExitStack()
+                stack.push(turned)
+                if scaled:
+                    monitors = stack.enter_context(display.unscaled_xwayland(monitors, display.list_monitors, log))
+                if orient is not None:
                     monitors, host_rotated = stack.enter_context(
                         display.temporary_orientation(monitors, orient, display.list_monitors, log)
                     )
-                    if monitors != before:
-                        turned.callback(_touch, turned_back)  # Runs after the screen is back.
-                        finish_idle_wine(wine, boot_env, log)
+                if monitors != before:
+                    turned.callback(_touch, turned_back)  # Runs after the screen is back.
+                    finish_idle_wine(wine, boot_env, log)
+            if orient is not None:
                 # spice2x mustn't turn a screen another game is using. Wine also can't rotate one
                 # whose modes it emulates or one on Wayland, and spice2x stops if it asks.
                 host_rotated = (host_rotated or not owns_display or not info.profile

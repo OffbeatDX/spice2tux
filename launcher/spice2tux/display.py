@@ -179,9 +179,17 @@ def _wayland_monitors(raw: str, parse_output: Callable) -> dict[str, Monitor]:
     return {primary: monitors[primary], **monitors} if primary else monitors
 
 
-def parse_hyprland_monitors(raw: str) -> dict[str, Monitor]:
+def parse_hyprland_monitors(raw: str, unscaled: bool = False) -> dict[str, Monitor]:
     """Parse hyprctl monitors -j, in the order XWayland lists them."""
-    return _wayland_monitors(raw, _hyprland_output)
+    return _wayland_monitors(raw, lambda data: replace(_hyprland_output(data), **({"scale": 1.0} if unscaled else {})))
+
+
+def _hyprland_monitors(raw: str) -> dict[str, Monitor]:
+    unscaled = False
+    if any(output.get("scale", 1) != 1 for output in json.loads(raw)):
+        with contextlib.suppress(*_DISPLAY_ERRORS):
+            unscaled = _xwayland_unscaled()
+    return parse_hyprland_monitors(raw, unscaled)
 
 
 def parse_wlr_randr_monitors(raw: str) -> dict[str, Monitor]:
@@ -325,7 +333,7 @@ def list_monitors() -> dict[str, Monitor]:
         except _DISPLAY_ERRORS:
             pass
 
-    parsers = {"hyprctl": parse_hyprland_monitors, "wlr-randr": parse_wlr_randr_monitors,
+    parsers = {"hyprctl": _hyprland_monitors, "wlr-randr": parse_wlr_randr_monitors,
                "kscreen-doctor": _kde_monitors, "gdctl": _gnome_monitors}
     for tool in (*_wayland_tools(), "kscreen-doctor", "gdctl"):
         if tool == "gdctl" and not os.getenv("WAYLAND_DISPLAY"):
@@ -496,11 +504,14 @@ def _set_hyprland_outputs(outputs: dict[str, _Output]) -> None:
         keywords.append(f"{name},{mode},{position},{new.scale},transform,{transform}")
         lua.append(f'hl.monitor({{output="{name}", mode="{mode}", position="{position}", '
                    f'scale={new.scale}, transform={transform}}})')
-    keyword = (["keyword", "monitor", *keywords] if len(keywords) == 1
-               else ["--batch", " ; ".join(f"keyword monitor {spec}" for spec in keywords)])
+    _hyprctl(["keyword", "monitor", *keywords] if len(keywords) == 1
+             else ["--batch", " ; ".join(f"keyword monitor {spec}" for spec in keywords)], " ".join(lua))
+
+
+def _hyprctl(keyword: list[str], lua: str) -> None:
     # Hyprland with a Lua config refuses the first command, and older versions don't know the second.
     # hyprctl exits with 0 either way, so go by its answers.
-    for args in (keyword, ["eval", " ".join(lua)]):
+    for args in (keyword, ["eval", lua]):
         out = sp.run(["hyprctl", *args], check=True, timeout=8, stdout=sp.PIPE, text=True).stdout
         answers = {line.strip() for line in out.splitlines() if line.strip()}
         if answers == {"ok"}:
@@ -513,6 +524,58 @@ def _set_hyprland_outputs(outputs: dict[str, _Output]) -> None:
 def _hyprland_layout() -> dict[str, _Output]:
     return {data["name"]: _hyprland_output(data) for data in json.loads(_query("hyprctl"))
             if not data.get("disabled") and data.get("mirrorOf") in (None, "none", "")}
+
+
+def _xwayland_unscaled() -> bool:
+    option = json.loads(sp.check_output(["hyprctl", "getoption", "xwayland:force_zero_scaling", "-j"],
+                                        text=True, timeout=5, stderr=sp.PIPE))
+    return bool(option.get("bool", option.get("int")))
+
+
+def scaled_xwayland() -> bool:
+    """Whether Hyprland gives games a smaller screen than the monitor has, and stretches the result."""
+    if not os.getenv("HYPRLAND_INSTANCE_SIGNATURE") or not shutil.which("hyprctl"):
+        return False
+    try:
+        return any(output.scale != 1 for output in _hyprland_layout().values()) and not _xwayland_unscaled()
+    except _DISPLAY_ERRORS:
+        return False
+
+
+def _set_xwayland_unscaled(unscaled: bool) -> None:
+    value = "true" if unscaled else "false"
+    _hyprctl(["keyword", "xwayland:force_zero_scaling", value],
+             f"hl.config({{xwayland={{force_zero_scaling={value}}}}})")
+    # XWayland only finds out when a monitor's settings change.
+    name, output = next((name, output) for name, output in _hyprland_layout().items() if output.scale != 1)
+    _set_hyprland_outputs({name: _nudge_rate(output)})
+    time.sleep(0.2)
+    _set_hyprland_outputs({name: output})
+
+
+@contextlib.contextmanager
+def unscaled_xwayland(monitors: dict[str, Monitor], refresh_monitors, log):
+    """Give games the monitors' real resolution, and yield the monitors.
+
+    With a scaled monitor, Hyprland tells them that the screen is smaller. A full screen game stops when that
+    leaves less than the resolution it needs.
+    """
+    try:
+        try:
+            _set_xwayland_unscaled(True)
+            for _ in range(20):
+                time.sleep(0.1)
+                if (updated := refresh_monitors()) and updated != monitors:
+                    monitors = updated
+                    break
+        except _DISPLAY_ERRORS as err:
+            print(f"Could not turn off display scaling for the game ({err}).", file=log or sys.stderr, flush=True)
+        yield monitors
+    finally:
+        try:
+            _set_xwayland_unscaled(False)
+        except _DISPLAY_ERRORS as err:
+            print(f"Could not restore display scaling ({err}).", file=log or sys.stderr, flush=True)
 
 
 def _set_hyprland_layout(before: dict[str, _Output], after: dict[str, _Output]) -> None:
@@ -627,13 +690,15 @@ def _set_and_verify(change: _Change, old, new):
     raise RuntimeError("display did not apply the requested settings")
 
 
-def _nudge_rate(change: _Change):
-    def nudge(output: _Output) -> _Output:
-        return replace(output, hz=round(output.hz + 0.001, 3))
+def _nudge_rate(output: _Output) -> _Output:
+    """A rate that's a hair off, which picks the same mode."""
+    return replace(output, hz=round(output.hz + 0.001, 3))
 
+
+def _nudge_back(change: _Change):
     if isinstance(change.before, _Output):
-        return nudge(change.before)
-    return {name: nudge(output) if output.transform != change.after[name].transform else output
+        return _nudge_rate(change.before)
+    return {name: _nudge_rate(output) if output.transform != change.after[name].transform else output
             for name, output in change.before.items()}
 
 
@@ -658,8 +723,7 @@ def _restore(change: _Change, applied, log) -> None:
     previous = change.after
     if change.wake_xwayland:
         # Hyprland leaves XWayland thinking that the screen is still turned until another setting changes.
-        # Go back through a rate that's a hair off, which picks the same mode.
-        previous = _nudge_rate(change)
+        previous = _nudge_back(change)
         with contextlib.suppress(*_DISPLAY_ERRORS):
             _set_and_verify(change, change.after, previous)
     _set_and_verify(change, previous, change.before)

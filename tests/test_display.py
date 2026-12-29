@@ -193,7 +193,7 @@ class DisplayTests(unittest.TestCase):
             with self.subTest(tool=tool):
                 self.desktop(tool, ROTATE[tool][0])
                 self.assertEqual(display.list_monitors(), LANDSCAPE)
-                self.assertEqual(self.query.call_args.args[0], cmd)
+                self.assertIn(cmd, [call.args[0] for call in self.query.call_args_list])
 
     def test_xrandr_preferred_then_empty_falls_back_to_native(self):
         self.desktop("hyprctl", hypr())
@@ -532,6 +532,45 @@ class DisplayTests(unittest.TestCase):
             self.assertIn("1920x1080@59.941", nudge)
             self.assertIn("1920x1080@59.94", back)
             self.assertNotIn("DP-2", back)
+
+    def test_hyprland_scaling_is_off_while_a_game_runs(self):
+        small, full = LANDSCAPE, {"DP-1": display.Monitor(2560, 1440, 0, 0, 59.94)}
+        for lua in (False, True):
+            self.desktop("hyprctl", "")
+            state = {"unscaled": False, "seen": False}
+
+            def query(args, **_):
+                if args[1] == "getoption":
+                    return json.dumps({"option": args[2], "bool": state["unscaled"]})
+                return json.dumps([dict(json.loads(hypr())[0], width=2560, height=1440, scale=1.333333)])
+
+            def apply(args, **_):
+                if lua and args[1] != "eval":
+                    return subprocess.CompletedProcess(args, 0, stdout="unknown request\n")
+                if "force_zero_scaling" in str(args):
+                    state["unscaled"] = "true" in str(args)
+                else:  # XWayland only looks at the option when a monitor changes.
+                    state["seen"] = state["unscaled"]
+                return subprocess.CompletedProcess(args, 0, stdout="ok\n")
+
+            self.query.side_effect, self.run.side_effect = query, apply
+            self.assertTrue(display.scaled_xwayland())
+            self.assertEqual(display.list_monitors()["DP-1"].width, 1921)
+            with display.unscaled_xwayland(small, lambda: full if state["seen"] else small, self.log) as monitors:
+                self.assertEqual(monitors, full)
+                self.assertFalse(display.scaled_xwayland())
+                self.assertEqual(display.list_monitors(), full)
+            self.assertEqual(state, {"unscaled": False, "seen": False})
+            self.assertIn("2560x1440@59.94,0x0,1.333333" if not lua else 'mode="2560x1440@59.94"', self.writes()[-1][-1])
+
+    def test_hyprland_keeps_scaling_it_cannot_change(self):
+        self.desktop("hyprctl", json.dumps([dict(json.loads(hypr())[0], scale=1.5)]))
+        self.run.side_effect = lambda args, **_: subprocess.CompletedProcess(args, 0, stdout="unknown request\n")
+        with display.unscaled_xwayland(LANDSCAPE, lambda: LANDSCAPE, self.log) as monitors:
+            self.assertEqual(monitors, LANDSCAPE)
+        self.assertIn("Could not turn off display scaling", self.log.getvalue())
+        self.desktop("hyprctl", hypr())
+        self.assertFalse(display.scaled_xwayland())  # Nothing is scaled.
 
     def test_hyprland_window_rules_last_as_long_as_the_game(self):
         self.desktop("hyprctl", hypr())
