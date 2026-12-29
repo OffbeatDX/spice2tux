@@ -186,7 +186,10 @@ def parse_hyprland_monitors(raw: str) -> dict[str, Monitor]:
 
 def parse_wlr_randr_monitors(raw: str) -> dict[str, Monitor]:
     """Parse wlr-randr --json, ignoring disabled outputs and inactive modes."""
-    return _corner_first(_wayland_monitors(raw, _wlr_output))
+    monitors = _wayland_monitors(raw, _wlr_output)
+    if any(output.get("primary") for output in json.loads(raw)):
+        return monitors
+    return _corner_first(monitors)
 
 
 def _gnome_output(raw: str) -> tuple[str, _Output]:

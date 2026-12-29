@@ -89,6 +89,9 @@ class ParserTests(unittest.TestCase):
         monitors = display.parse_wlr_randr_monitors(json.dumps(outputs))
         self.assertEqual(list(monitors), ["DP-1", "DP-2"])
         self.assertEqual(monitors["DP-1"], display.Monitor(1080, 1920, 12, -800, 59.94))
+        outputs[0]["position"] = {"x": 0, "y": 0}
+        self.assertEqual(next(iter(display.parse_wlr_randr_monitors(json.dumps(outputs)))), "DP-1")
+        outputs[0]["position"] = main["position"]
         for output in outputs[::2]:
             del output["primary"]
         self.assertEqual(next(iter(display.parse_wlr_randr_monitors(json.dumps(outputs)))), "DP-2")
