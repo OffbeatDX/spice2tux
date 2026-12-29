@@ -144,6 +144,9 @@ class RegistryTests(GameTestCase):
         for query in (str(self.game).upper(), "game folder", "CUSTOM LABEL"):
             self.assertEqual(config.find_registered_game(query), entry)
         self.assertIsNone(config.find_registered_game("game"))
+        config.register_game(self.game, "Cabinet 33 Newest")
+        self.assertEqual(config.find_registered_game("cabinet").path, str(self.game))  # Its name before versions were added.
+        self.assertIsNone(config.find_registered_game("cab"))
         self.assertTrue((config.data_root() / "games.json").is_file())
 
     def test_corrupt_registry_and_invalid_entries(self):

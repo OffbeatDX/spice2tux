@@ -19,7 +19,9 @@ archive="ffmpeg-$ver.tar.xz"
 sha256="8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac"
 
 mkdir -p "$build_dir/packages" "$out_dir"
+out_dir=$(cd "$out_dir" && pwd)
 cd "$build_dir"
+build_dir=$PWD
 
 if [[ ! -f "packages/$archive" ]]; then
     curl -fsSL --retry 2 "https://ffmpeg.org/releases/$archive" -o "packages/$archive.part"

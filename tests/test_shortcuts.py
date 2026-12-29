@@ -10,7 +10,7 @@ from unittest import mock
 import xml.etree.ElementTree as ET
 
 from spice2tux import __main__ as cli
-from spice2tux import shortcuts
+from spice2tux import config, shortcuts
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -425,6 +425,8 @@ class ShortcutTests(unittest.TestCase):
 
     def test_cli_writes_both_without_launch_and_forwards_spice_args(self):
         self.user.mkdir(parents=True)
+        config.save_game_config(config.game_state_dir(self.game), config.GameConfig(
+            name="My Cabinet", extra_spice_args=["-card0", "private"]))  # These are added when it starts.
         args = ["--game", str(self.game), "--create-shortcut", "--add-to-steam", "--", "-w", "--check"]
         with mock.patch("sys.stdout", new_callable=io.StringIO) as stdout:
             self.assertEqual(cli.run(*cli.parse_cli(args)), 0)
@@ -432,7 +434,7 @@ class ShortcutTests(unittest.TestCase):
         self.assertEqual(steam, self.vdf)
         self.assertIn(f'--game "{self.game}" -- -w --check\n', desktop.read_text())
         entry = shortcuts.parse_binary_vdf(steam.read_bytes())["shortcuts"]["0"]
-        self.assertEqual(entry["AppName"], self.game.name)
+        self.assertEqual(entry["AppName"], "My Cabinet")
         self.assertEqual(shlex.split(entry["LaunchOptions"]), ["--game", str(self.game), "--", "-w", "--check"])
         self.assertEqual(list(self.game.iterdir()), [])
 
@@ -445,8 +447,11 @@ class ShortcutTests(unittest.TestCase):
                 if custom_root:
                     install_root = self.root / "custom install"
                     env["SPICE2TUX_HOME"] = str(install_root)
+                install_root.mkdir(parents=True, exist_ok=True)
+                (install_root / "VERSION").write_text("2026.1.1")  # From an older release.
                 subprocess.run(["bash", ROOT / "install.sh"], env=env, check=True, capture_output=True)
                 self.assertEqual(self.launcher.resolve(), install_root / "bin/spice2tux")
+                self.assertEqual((install_root / "VERSION").exists(), (ROOT / "VERSION").exists())
                 lines = (self.share / "applications/spice2tux.desktop").read_text().splitlines()
                 for line in ("[Desktop Entry]", "Type=Application", "Name=Spice2Tux",
                              "Comment=Run spice2x arcade games on Linux", f'Exec="{self.launcher}"',

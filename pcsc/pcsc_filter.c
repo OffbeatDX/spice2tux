@@ -46,11 +46,16 @@ pcsc_long SCardListReaders(pcsc_long context, const char *groups, char *readers,
         status = real_list(context, groups, (char *)&buf, &raw_len);
     } else {
         // Even a perfectly sized Wine buffer may be too small for the raw list.
-        status = real_list(context, groups, NULL, &raw_len);
-        if (status == SCARD_S_SUCCESS && raw_len) {
+        // A reader plugged in between the two calls makes the list longer again.
+        for (int tries = 0; tries < 5; ++tries) {
+            free(buf);
+            buf = NULL;
+            status = real_list(context, groups, NULL, &raw_len);
+            if (status != SCARD_S_SUCCESS || !raw_len) break;
             buf = malloc(raw_len);
             if (!buf) return SCARD_E_NO_MEMORY;
             status = real_list(context, groups, buf, &raw_len);
+            if (status != SCARD_E_INSUFFICIENT_BUFFER) break;
         }
     }
     if (status != SCARD_S_SUCCESS) {

@@ -11,6 +11,7 @@
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mferror.h>
+#include <atomic>
 #include <cstring>
 #include <mutex>
 
@@ -27,7 +28,8 @@ namespace play_video {
 
         std::mutex hook_mutex;
         bool hooks_installed = false;
-        bool aac_registered = false;
+        std::mutex aac_mutex;
+        std::atomic<bool> aac_registered = false;
         MFStartup_t MFStartup_orig = nullptr;
         MFTEnumEx_t MFTEnumEx_orig = nullptr;
         MFCreateMPEG4MediaSink_t MFCreateMPEG4MediaSink_orig = nullptr;
@@ -83,6 +85,7 @@ namespace play_video {
         }
 
         void ensure_aac_registered() {
+            std::lock_guard lock(aac_mutex);
             if (!aac_registered && SUCCEEDED(SpiceRegisterAAC())) {
                 aac_registered = true;
             }

@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest import mock
 
-from spice2tux import __main__ as cli, commands, config, game, setups, web_gui
+from spice2tux import __main__ as cli, commands, config, game, lights, setups, web_gui
 
 PE64 = b"MZ" + bytes(58) + struct.pack("<I", 64) + b"PE\0\0" + struct.pack("<H", 0x8664)
 
@@ -332,6 +332,23 @@ class CopySetupTests(unittest.TestCase):
         web_gui.restore_setup(self.new, backup["id"], cards=True)
         self.assertFalse(self.data(self.new)["has_setup"])
         self.assertFalse(list(self.roaming(self.new).rglob("*card_manager.json")))
+
+    def test_options_are_read_despite_a_strange_device_name(self):
+        path = self.controls(self.old, "PLACE", '<option name="iidxtdj" value="/ENABLED"/>')
+        path.write_bytes(path.read_bytes().replace(b"PLACE", b"Pad \x80"))
+        self.assertEqual(game.saved_options(path, "LDJ"), {"iidxtdj": "/ENABLED"})
+
+    def test_controller_lights_come_with_the_controls(self):
+        self.controls(self.old)
+        old, new = (config.game_state_dir(folder) for folder in (self.old, self.new))
+        (old / "prefix/system.reg").write_text(
+            '[System\\\\ControlSet001\\\\Services\\\\winebus] 1\n"EnableHidraw"=str(7):"1CCF:8048\\0"\n')
+        self.assertEqual(lights.enabled_ids(old / "prefix"), ["1CCF:8048"])
+        _, _, copied = web_gui.copy_setup(self.old, self.new)
+        self.assertEqual(lights.requested(new), {"1CCF:8048"})
+        # Other controls can need the controller without its lights.
+        web_gui.restore_setup(self.new, copied.undo, cards=False)
+        self.assertEqual(lights.requested(new), set())
 
     def test_only_a_few_different_backups_are_kept(self):
         self.controls(self.new, "copied over")

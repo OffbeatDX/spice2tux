@@ -147,11 +147,11 @@ static HRESULT STDMETHODCALLTYPE open_stream(IWMReaderAdvanced2 *self, IStream *
     if (!game || FAILED(self->QueryInterface(__uuidof(IWMReader), reinterpret_cast<void **>(&reader))))
         return real_open(self, stream, game, context);
     auto *callback = new Callback(reader, game);
-    HRESULT hr = real_open(self, stream, callback, context);
-    if (SUCCEEDED(hr)) {
-        std::lock_guard guard(readers_mutex);
+    {
+        std::lock_guard guard(readers_mutex);  // Wine calls back from another thread, even before this returns.
         readers[reader] = callback;
     }
+    HRESULT hr = real_open(self, stream, callback, context);
     callback->Release();
     reader->Release();
     return hr;
@@ -271,7 +271,8 @@ static void add_touch() {
         if (process != GetCurrentProcessId())
             continue;
         // Wine says this worked, but doesn't do it. Leave touch to Wine once it does.
-        if (RegisterTouchWindow(window, 0) && IsTouchWindow(window, nullptr))
+        RegisterTouchWindow(window, 0);  // Can fail from this thread, but then the game's own one counts.
+        if (IsTouchWindow(window, nullptr))
             return;
         if (!replace_get_touch() || !SetWindowsHookExW(WH_GETMESSAGE, read_message, nullptr, thread))
             std::fputs("SpiceREC: couldn't turn on touch\n", stderr);

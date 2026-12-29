@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, suppress
 import hashlib
+from http.client import HTTPException
 import io
 import json
 import os
@@ -209,13 +210,16 @@ def find_dxvk(game_dir: Path, runtime: Path, name: str = "d3d9.dll", *, arch: st
 
 def _download(url: str, dest: BinaryIO, limit: int, timeout: int) -> None:
     request = urllib.request.Request(url, headers={"User-Agent": "spice2tux"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        remaining = limit
-        while chunk := response.read(min(64 * 1024, remaining + 1)):
-            remaining -= len(chunk)
-            if remaining < 0:
-                raise RuntimeError(f"Download exceeds {limit // _MIB} MiB limit")
-            dest.write(chunk)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            remaining = limit
+            while chunk := response.read(min(64 * 1024, remaining + 1)):
+                remaining -= len(chunk)
+                if remaining < 0:
+                    raise RuntimeError(f"Download exceeds {limit // _MIB} MiB limit")
+                dest.write(chunk)
+    except HTTPException as err:
+        raise OSError(f"The download was interrupted ({type(err).__name__}). Try again.") from err
 
 
 def _download_verified(url: str, sha256: str, name: str, timeout: int) -> io.BytesIO:

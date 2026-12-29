@@ -1,10 +1,12 @@
 """Multi-DE display detection, refresh probing, and optional temporary rotation."""
 import contextlib
 from dataclasses import dataclass, field, replace
+import fcntl
 from itertools import combinations
 import json
 import math
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess as sp
@@ -597,6 +599,30 @@ def _temporary_change(change: _Change, log):
             _restore(change, applied, log)
         except _DISPLAY_ERRORS as err:
             print(f"Could not restore display settings ({err}).", file=log or sys.stderr, flush=True)
+
+
+@contextlib.contextmanager
+def claim(lock_path: Path, log=None):
+    """Yield whether this game may change the display.
+
+    Two games that both do would each put back what the other one set, so the first one keeps it to itself.
+    """
+    try:
+        lock = lock_path.open("a")
+    except OSError:
+        yield True
+        return
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            owned = True
+        except BlockingIOError:
+            print("Another game is changing the display settings, so they stay as they are.",
+                  file=log or sys.stderr, flush=True)
+            owned = False
+        except OSError:
+            owned = True
+        yield owned
 
 
 @contextlib.contextmanager

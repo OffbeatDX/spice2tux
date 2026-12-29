@@ -313,7 +313,7 @@ namespace {
             return streams[first + i].QueryInterface(IID_PPV_ARGS(out));
         }
         STDMETHODIMP GetStreamSinkById(DWORD id, IMFStreamSink **out) override {
-            return id < first ? MF_E_INVALIDSTREAMNUMBER : GetStreamSinkByIndex(id - first, out);
+            return id < first || id - first >= stream_count ? MF_E_INVALIDSTREAMNUMBER : GetStreamSinkByIndex(id - first, out);
         }
         STDMETHODIMP SetPresentationClock(IMFPresentationClock *c) override {
             std::lock_guard lock(guard);

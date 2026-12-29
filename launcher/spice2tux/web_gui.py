@@ -1,6 +1,7 @@
 """Loopback-only desktop launcher. All game launches go through the normal CLI."""
 from dataclasses import asdict, replace
 from functools import lru_cache
+import contextlib
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -229,7 +230,8 @@ def _edit_config(saved: config.GameConfig, changes: dict) -> None:
             if not isinstance(value, str) or "\0" in value:
                 raise ValueError(f"Check the value for {key.replace('_', ' ')}.")
             value = value.strip()
-            if value:
+            # A saved script can be on a drive that isn't connected. That shouldn't block other changes.
+            if value and value != getattr(saved, key):
                 hooks.parse_command(value, hooks.LABELS[key.replace("_", "-")])
         elif (not isinstance(value, type(getattr(saved, key)))
               or isinstance(value, str) and "\0" in value
@@ -254,12 +256,12 @@ def _has_spicecfg(folder: Path, state_dir: Path, prefix: Path, model: str, args:
     if not _state_file(path, folder, prefix, state_dir.resolve()):
         return False
     try:
-        title = game.GAMES.get(game.series(model))
+        title = game.settings_name(model)
         if not title:
             return path.stat().st_size > 0
         # A shared prefix may contain settings for other titles, or only bindings.
-        root = ET.parse(path).getroot()
-        return any(node.get("name") == title.settings_name for node in root.findall("game"))
+        root = game.read_spicecfg(path)
+        return any(node.get("name") == title for node in root.findall("game"))
     except (OSError, ET.ParseError, ValueError, LookupError):
         return False
 
@@ -337,7 +339,7 @@ def _fingerprint(folder: Path) -> str:
     files = [
         folder / "spice64.exe", folder / "spice.exe", folder / "d3d9.dll",
         prefix / "user.reg", prefix / "system.reg", game.spicecfg_path(folder, prefix, options.get("cfgpath")),
-        state_dir / lights.REQUEST, *(state_dir / name for name in ("audio.json", *config.SIZES)),
+        state_dir / "config.json", state_dir / lights.REQUEST, *(state_dir / name for name in ("audio.json", *config.SIZES)),
         runtime / "dxvk/d3d9.dll", runtime / "dxvk/d3d11.dll",
     ]
     if saved.exe:
@@ -370,20 +372,27 @@ def _hidraw_devices() -> list[tuple[str, int]]:
         return []
 
 
-def turn_on_lights(folder: Path, approved: list[str] | None = None) -> tuple[bool, str, dict | None]:
-    """Get access to the controller, then use its lights in this game even if its controls need a new setup."""
+def turn_on_lights(folder: Path, approved: list[str] | None = None, *,
+                   lock: contextlib.AbstractContextManager | None = None) -> tuple[bool, str, dict | None]:
+    """Get access to the controller, then use its lights in this game even if its controls need a new setup.
+
+    `lock` is the launcher's, for a game that has to be in the library still once access is granted.
+    """
     controllers = lights.find()
     ok, message = diagnostics.apply_lights_fix(controllers, approved)
     if not ok:
         return False, message, None
-    state_dir = config.game_state_dir(folder)
-    saved = config.load_game_config(state_dir)
-    prefix = _prefix(state_dir, saved)
-    settings = game.spicecfg_path(folder, prefix, game.parse_spice_args(saved.extra_spice_args).get("cfgpath"))
-    if reset := {c.id for c in controllers if lights.loses_controls(c, prefix, settings)}:
-        lights.request(state_dir, lights.requested(state_dir) | reset)
-        message = "Your lights are ready. Now set up your controls again in spicecfg, and choose what lights up under Lights."
-    return True, message, _register(folder)
+    with lock or contextlib.nullcontext():
+        if lock:
+            _require_registered_game(folder, status=404)
+        state_dir = config.game_state_dir(folder)
+        saved = config.load_game_config(state_dir)
+        prefix = _prefix(state_dir, saved)
+        settings = game.spicecfg_path(folder, prefix, game.parse_spice_args(saved.extra_spice_args).get("cfgpath"))
+        if reset := {c.id for c in controllers if lights.loses_controls(c, prefix, settings)}:
+            lights.request(state_dir, lights.requested(state_dir) | reset)
+            message = "Your lights are ready. Now set up your controls again in spicecfg, and choose what lights up under Lights."
+        return True, message, _register(folder)
 
 
 def _register(folder: Path, changes: dict | None = None, *, refresh: bool = False) -> dict:
@@ -577,7 +586,7 @@ def _open_folder(folder: Path, contents: str = "The logs are") -> dict:
     return {"ok": False, "message": f"Couldn’t open a file manager. {contents} in {folder}"}
 
 
-def _action(action: str, data: dict) -> dict:
+def _action(action: str, data: dict, lock: contextlib.AbstractContextManager | None = None) -> dict:
     if action in ("install-dxvk", "install-directx", "install-lavfilters", "install-nvidia-stubs"):
         if runtime_setup is None:
             raise RequestError(501, "This version of Spice2Tux can’t install runtime components.")
@@ -607,7 +616,7 @@ def _action(action: str, data: dict) -> dict:
             raise RequestError(501, "This version of Spice2Tux can’t set up controller lights.")
         folder = _path(data.get("path"))
         _require_registered_game(folder)
-        ok, message, entry = turn_on_lights(folder, data.get("approved") or [])
+        ok, message, entry = turn_on_lights(folder, data.get("approved") or [], lock=lock)
         return {"ok": ok, "message": message} | ({"game": entry} if entry else {})
     if action in ("try-audio-advice", "dismiss-audio-advice"):
         folder = _path(data.get("path"))
@@ -750,11 +759,11 @@ class LauncherState:
             for name, m in display.list_monitors().items()
         ]
         with self.lock:
-            running = [str(path) for path, proc in self.processes.items() if proc.poll() is None]
+            running = {str(path): self.launched.get(path, (0, "play"))[1] for path, proc in self.processes.items() if proc.poll() is None}
         return {
             "version": cli.app_version(), "capabilities": capabilities(),
             "has_amdgpu": amdgpu.has_amdgpu(),
-            "games": [_game_data(entry) for entry in entries], "monitors": monitors, "running": running,
+            "games": [_game_data(entry) for entry in entries], "monitors": monitors, "running": running,  # With "play" or "cfg".
             "selected": str(self.initial_game or _last_played(entries)),
         }
 
@@ -893,7 +902,7 @@ class LauncherState:
             with self.lock:  # The game's folder could be moving.
                 return _action(route.removeprefix("/api/actions/"), data)
         if route.startswith("/api/actions/"):
-            return _action(route.removeprefix("/api/actions/"), data)
+            return _action(route.removeprefix("/api/actions/"), data, self.lock)
         if route in ("/api/games/diagnostics", "/api/games/save-diagnostics"):
             return self._share(route, data)
         if route == "/api/games/pick-folder":
@@ -936,6 +945,7 @@ class LauncherState:
             if route == "/api/games/config":
                 if not isinstance(data.get("config"), dict):
                     raise ValueError("Expected a settings object.")
+                _require_registered_game(folder, status=404)  # Another window can have removed it.
                 return _register(folder, data["config"])
             if route == "/api/games/hide-hint":
                 if data.get("hint") not in HINTS:
@@ -986,6 +996,8 @@ class LauncherState:
 class LauncherServer(ThreadingHTTPServer):
     def __init__(self, initial_game: Path | None = None):
         self.state = LauncherState(initial_game)
+        # An update can replace the file while this is open, and the two versions wouldn't match.
+        self.page = Path(__file__).with_name("gui_app.html").read_text(encoding="utf-8")
         super().__init__(("127.0.0.1", 0), LauncherHandler)
         self.host = f"127.0.0.1:{self.server_port}"
 
@@ -1130,9 +1142,8 @@ class LauncherHandler(BaseHTTPRequestHandler):
                     return
                 raise RequestError(404, "Icon not found.")
             if self.command == "GET" and self.route == "/":
-                page = Path(__file__).with_name("gui_app.html").read_text(encoding="utf-8")
                 self.nonce = secrets.token_urlsafe(18)
-                page = page.replace("__SPICE2TUX_NONCE__", self.nonce)
+                page = self.server.page.replace("__SPICE2TUX_NONCE__", self.nonce)
                 page = page.replace("__SPICE2TUX_TOKEN__", json.dumps(self.server.state.token))
                 width = config.sidebar_width()
                 # Set before the page is drawn, so the sidebar doesn't jump.
@@ -1144,7 +1155,10 @@ class LauncherHandler(BaseHTTPRequestHandler):
                 return
             self._json(self._get() if self.command == "GET" else self._post())
             if self.route == "/api/shutdown":
-                self.server.shutdown()  # Send the response before the main thread exits.
+                # The response is out. An install or a save must still finish before the main thread exits.
+                while self.server.state.requests:
+                    time.sleep(0.05)
+                self.server.shutdown()
         except RequestError as err:
             self._json({"error": str(err)}, err.status)
         except (BrokenPipeError, ConnectionResetError):

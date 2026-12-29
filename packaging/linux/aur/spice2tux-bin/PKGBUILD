@@ -46,7 +46,7 @@ package() {
     install -d "$root/launcher/spice2tux"
     cp -a launcher/spice2tux/. "$root/launcher/spice2tux/"
     find "$root/launcher/spice2tux" -name '__pycache__' -exec rm -rf {} +
-    python -m compileall -q -f -d /usr/lib/spice2tux/launcher "$root/launcher/spice2tux"
+    python -m compileall -q -f -d /usr/lib/spice2tux/launcher/spice2tux "$root/launcher/spice2tux"
 
     install -Dm755 runtime/bin/spice2tux-pipewire "$root/runtime/bin/spice2tux-pipewire"
     install -Dm755 runtime/bin/spice2tux-encoder "$root/runtime/bin/spice2tux-encoder"

@@ -570,7 +570,7 @@ class ServerTests(IsolatedLibrary):
             assert.ok(checks.every(options => options.silent));
             flags.label = null;  // Without the message from before.
             flags.setSelectionRange = () => {};
-            await applyPickedScript(flags, "/a/script.sh");
+            await applyPickedScript(flags, "/a/script.sh", selected);
             assert.equal(flags.label?.children[0].children.at(-1).textContent, "Saved");  // Next to what changed.
             writes.pop();
 
@@ -863,7 +863,7 @@ class ServerTests(IsolatedLibrary):
         self.request("/api/state?token=" + self.server.state.token, status=403, auth=False)
         state = self.request("/api/state", Origin="http://" + self.server.host)
         self.assertEqual(state["games"], [])
-        self.assertEqual(state["running"], [])
+        self.assertEqual(state["running"], {})
         self.assertEqual(state["version"], cli.app_version())
         self.assertEqual(state["monitors"][1], {"name": "HDMI-1", "width": 1280, "height": 720, "refresh_hz": 60})
 
@@ -917,6 +917,7 @@ class ServerTests(IsolatedLibrary):
                 self.assertFalse(amdgpu.has_amdgpu())
 
     def test_settings_metadata_uses_detected_audio_profile(self):
+        self.post_game("add")
         generic = self.post_game("config", config={"extra_spice_args": "-ea"})
         self.assertEqual(generic["default_audio_buffer"], "")
         self.assertEqual((generic["auto_refresh"], generic["has_subscreen"]), (None, False))
@@ -969,6 +970,7 @@ class ServerTests(IsolatedLibrary):
         self.assertEqual(snapshot(), original)
 
     def test_invalid_settings_do_not_overwrite_saved_data(self):
+        self.post_game("add")
         original = self.post_game("config", config={"fps": True, "extra_spice_args": ["-scard"]})
         for invalid in (
             None, [], {"unexpected": True}, {"audio": "invalid"}, {"audio_preset": "fast"},
@@ -1051,7 +1053,7 @@ class ServerTests(IsolatedLibrary):
         code = page[page.index("function parseFlags("):page.index("const wineLabel")]
         result = sp.run([NODE, "--input-type=module"], input="""
             import assert from "node:assert/strict";
-            const nodes = {}, selected = {model: "KFC"};
+            const nodes = {}, selected = {model: "KFC", series: "KFC", config: {}};
             const $ = id => nodes[id] ??= {value: "", checked: false, hidden: false, querySelector: () => null, closest: () => ({})};
             $("own-prefix").hidden = true;
             $("settings").elements = {
@@ -1234,6 +1236,7 @@ class ServerTests(IsolatedLibrary):
     def test_fingerprint_uses_wine_prefix_and_spicecfg_override(self):
         prefix = self.root / "shared"
         (prefix / "dosdevices/c:").mkdir(parents=True)
+        self.post_game("add")
         self.post_game("config", config={"extra_spice_args": ["-cfgpath", r"C:\custom.xml"]})
         route = "/api/games/fingerprint?" + urlencode({"path": self.path})
         with mock.patch.dict(os.environ, {"WINEPREFIX": str(prefix)}):
@@ -1265,6 +1268,7 @@ class ServerTests(IsolatedLibrary):
         for name in ("spice64.exe", "bm2dx.dll", "libaio.dll"):
             (self.game / name).touch()
         before = {p: p.read_bytes() if p.is_file() else None for p in self.game.rglob("*")}
+        self.post_game("add")
         initial = self.post_game("config", config={"name": "Cabinet"})
         self.assertEqual((initial["model"], initial["profile"]), ("LDJ", "LDJ"))
         self.assertFalse(initial["has_spicecfg"])
@@ -1393,6 +1397,7 @@ class ServerTests(IsolatedLibrary):
             self.assertEqual(self.post_game("pick-folder"), {"path": ""})
 
     def test_check_uses_cli_saved_flags_and_optional_report(self):
+        self.post_game("add")
         self.post_game("config", config={"audio_preset": "safe", "guest": True, "extra_spice_args": "-scard"})
         checks = diagnostics.SetupChecklist("debian")
         checks.add("wine", "Wine runtime", "blocking", "Install Wine.", package="wine")
@@ -1547,13 +1552,140 @@ class ServerTests(IsolatedLibrary):
                 popen.assert_not_called()
                 self.assertFalse(self.log()["running"])
                 self.request("/api/games/launch", {"path": str(other)})
-                self.assertEqual(self.request("/api/state")["running"], [str(other)])
+                self.assertEqual(self.request("/api/state")["running"], {str(other): "play"})
             finally:
                 finish.set()
             self.assertEqual(result.result()["error"], "download failed")
             installer.assert_called_once()
             # A failed install must not leave the game blocked.
             self.post_game("launch")
+
+    def test_a_removed_game_stays_removed(self):
+        self.post_game("add")
+        self.post_game("remove")
+        self.post_game("config", status=404, config={"fps": True})  # From another window.
+        with mock.patch.object(web_gui, "diagnostics") as diagnostics, mock.patch.object(web_gui.lights, "find", return_value=[]):
+            diagnostics.apply_lights_fix.return_value = True, "Done"
+            with self.assertRaisesRegex(web_gui.RequestError, "library"):
+                web_gui.turn_on_lights(self.game, lock=self.server.state.lock)
+        self.assertEqual(config.load_registry(), [])
+
+    def test_a_script_that_is_gone_does_not_block_other_changes(self):
+        self.post_game("add")
+        state = config.game_state_dir(self.game)
+        config.save_game_config(state, config.GameConfig(pre_launch="/gone/it's.sh"))
+        self.assertTrue(self.post_game("config", config={"fps": True, "pre_launch": "/gone/it's.sh"})["config"]["fps"])
+        self.post_game("config", status=400, config={"pre_launch": "~nobody-by-this-name/hook.sh"})
+
+    def test_settings_from_elsewhere_change_the_fingerprint(self):
+        self.post_game("add")
+        route = "/api/games/fingerprint?" + urlencode({"path": self.path})
+        before = self.request(route)
+        config.save_game_config(config.game_state_dir(self.game), config.GameConfig(fps=True))
+        self.assertNotEqual(self.request(route), before)
+
+    def test_quitting_waits_for_an_install(self):
+        started, finish = threading.Event(), threading.Event()
+
+        def install(*args):
+            started.set()
+            self.assertTrue(finish.wait(10))
+            return {"ok": True}
+
+        with mock.patch.object(web_gui, "_action", side_effect=install), ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(self.request, "/api/actions/install-dxvk", {})
+            try:
+                self.assertTrue(started.wait(10))
+                self.assertEqual(self.request("/api/shutdown", {}), {"ok": True})
+                self.thread.join(timeout=0.4)
+                self.assertTrue(self.thread.is_alive())
+            finally:
+                finish.set()
+            self.assertEqual(result.result(), {"ok": True})
+            self.thread.join(timeout=3)
+            self.assertFalse(self.thread.is_alive())
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the page")
+    def test_answers_that_come_after_choosing_another_game(self):
+        self.run_gui_script("""
+            const first = selected, other = {path: "/other", name: "Other", config: {}, model: "KFC"};
+            let answer;
+            api = () => new Promise(resolve => { answer = resolve; });
+            const picking = pickScript($("pre-launch"), "");
+            selected = other;
+            answer({path: "/a/script.sh"});
+            await picking;
+            assert.ok(!$("pre-launch").value);
+            assert.equal(dirty, false);
+
+            // Installing spice2x for one game leaves the others alone. Shared parts can't.
+            fixProgress = "Installing"; fixGame = first; fixing = "install-spice2x";
+            assert.equal(fixBusy(), false);
+            fixing = "install-dxvk";
+            assert.equal(fixBusy(), true);
+            selected = first;
+            fixing = "install-spice2x";
+            assert.equal(fixBusy(), true);
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the page")
+    def test_a_failed_save_can_be_discarded_when_leaving(self):
+        self.run_gui_script("""
+            let answer = false, asked = 0;
+            globalThis.confirm = () => { asked++; return answer; };
+            api = async () => { throw new Error("No room"); };
+            dirty = true;
+            assert.equal(await flushSettings(), false);
+            assert.equal(asked, 0);
+            assert.equal(await flushSettings({leaving: true}), false);
+            assert.equal(dirty, true);
+            answer = true;
+            assert.equal(await flushSettings({leaving: true}), true);
+            assert.equal(dirty, false);
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the page")
+    def test_settings_from_elsewhere_show_up_without_replacing_an_edit(self):
+        self.run_gui_script("""
+            const shown = [];
+            showSettings = game => shown.push(game.config.fps);
+            let fps = true;
+            api = async () => ({config: {fps}, flags: ""});
+            await refreshGame(selected);
+            await refreshGame(selected);
+            assert.deepEqual(shown, [true]);
+            fps = false;
+            dirty = true;
+            await refreshGame(selected);
+            assert.deepEqual(shown, [true]);
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the page")
+    def test_an_unedited_old_command_is_replaced_by_new_settings(self):
+        self.run_gui_script("""
+            const field = {name: "pre_launch", value: "/it's/hook.sh"};
+            invalidCommandField = () => field.value === selected.config.pre_launch ? null : {input: field};
+            showSettings = game => { field.value = game.config.pre_launch; };
+            selected.config = {pre_launch: field.value};
+            api = async () => ({config: {pre_launch: ""}, flags: ""});
+            await refreshGame(selected);
+            assert.equal(field.value, "");
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the page")
+    def test_add_game_opens_the_picker_after_a_failed_save(self):
+        self.run_gui_script("""
+            const calls = [];
+            api = async url => {
+                calls.push(url);
+                if (url === "games/config") throw new Error("No room");
+                return {path: ""};
+            };
+            dirty = true;
+            await pickFolder();
+            assert.deepEqual(calls, ["games/config", "games/pick-folder"]);
+            assert.equal(dirty, true);  // Adding a game asks about it.
+        """)
 
     def test_spice2x_version_choice(self):
         release = runtime_setup.Spice2xRelease
@@ -1604,6 +1736,7 @@ class ServerTests(IsolatedLibrary):
     def test_install_spice2x_x86_is_used_for_checks_and_play(self):
         self.mock_spice2x_download()
         (self.game / "popn19.dll").write_bytes(PE86)
+        self.post_game("add")
         original = self.post_game("config", config={"fps": True, "name": "Cabinet"})
         self.assertEqual(original["detected_arch"], "x86")
         self.assertEqual(original["detected_spice_exe"], "spice.exe")
@@ -2054,6 +2187,7 @@ class ServerTests(IsolatedLibrary):
         self.assertEqual(copy(log="launcher.1.log").strip(), "card [hidden]")
         self.assertEqual(copy(log="missing.log"), "")
         # The log only has the server's name, because spice2x masks the option.
+        self.post_game("add")
         self.post_game("config", config={"extra_spice_args": "-url other.example.test:8083"})
         advice = "  dxvk detected\n      advice\n      more\n"
         (folder / "launcher.log").write_text("line\n" * 50 + advice + "line\n" * 97 + "timeout: other.example.test\n")
@@ -2330,7 +2464,7 @@ class ServerTests(IsolatedLibrary):
             self.assertEqual(popen.call_args.args[0], command)
             self.assertTrue(popen.call_args.kwargs["start_new_session"])
             self.assertFalse(popen.call_args.kwargs.get("shell"))
-            self.assertEqual(self.request("/api/state")["running"], [self.path])
+            self.assertEqual(self.request("/api/state")["running"], {self.path: "play"})
             self.assertTrue(self.log()["running"])
             self.assertFalse(self.log()["has_prefix"])
             self.prefix.mkdir(parents=True)
@@ -2343,7 +2477,7 @@ class ServerTests(IsolatedLibrary):
             proc.terminate.assert_called_once()
             proc.poll.return_value = 143
             self.assertEqual(self.log(), {"running": False, "exit_code": 143, "log": "", "logs": []})
-            self.assertEqual(self.request("/api/state")["running"], [])
+            self.assertEqual(self.request("/api/state")["running"], {})
             self.post_game("stop")
             proc.terminate.assert_called_once()
             self.post_game("launch", mode="cfg")
@@ -2671,6 +2805,7 @@ class ServerTests(IsolatedLibrary):
                          dict.fromkeys(caps, False))
         for action in actions + ["install-spice2x", "install-nvidia-stubs", "fix-lights"]:
             self.request("/api/actions/" + action, {}, status=501)
+        self.post_game("add")
         self.post_game("config", config={"name": "My Cabinet"})
         with (mock.patch.object(web_gui, "runtime_setup", mock.Mock()) as runtime,
               mock.patch.object(web_gui, "diagnostics", mock.Mock()) as diagnostics,
@@ -2800,6 +2935,7 @@ class EntryPointTests(IsolatedLibrary):
 
     def test_explicit_gui_by_saved_name_and_passthrough(self):
         self.assertEqual(cli.parse_cli(["--gui", "--", "--gui"]), ({"gui": True}, ["--gui"]))
+        self.assertEqual(cli.parse_cli(["--setup"]), ({"setup": True}, []))
         self.assertIn("--gui", cli.FLAGS_HELP)
         self.assertEqual(cli.main(["--gui"]), 0)
         self.serve.assert_called_once_with(initial_game=None)

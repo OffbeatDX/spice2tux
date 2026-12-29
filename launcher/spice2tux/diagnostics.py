@@ -259,6 +259,11 @@ def check_gstreamer_wma(*, pro: bool) -> tuple[bool, list[str]]:
                             "WMA Pro" if pro else "WMA")
 
 
+def _has_systemd() -> bool:
+    """Whether systemd is running, like its own sd_booted()."""
+    return Path("/run/systemd/system").is_dir()
+
+
 def card_reader_fix_commands(sc: pcsc.PcscStatus) -> list[str]:
     """Build a root script from fixed commands only, never from device names or paths."""
     commands = []
@@ -267,9 +272,14 @@ def card_reader_fix_commands(sc: pcsc.PcscStatus) -> list[str]:
             'printf "blacklist pn533\\nblacklist pn533_usb\\nblacklist nfc\\n" > /etc/modprobe.d/blacklist-pn533.conf',
             "modprobe -r pn533_usb pn533 nfc",
         ])
-    if not sc.socket_present:
+    if not sc.socket_present and _has_systemd():
         commands.append("systemctl enable --now pcscd.socket")
     return commands
+
+
+def pcscd_needs_starting(sc: pcsc.PcscStatus) -> bool:
+    """Whether the player has to start the service, because only systemd is supported here."""
+    return not sc.socket_present and not _has_systemd()
 
 
 def _as_sudo(commands: list[str]) -> list[str]:
@@ -291,7 +301,7 @@ def card_reader_admin(sc: pcsc.PcscStatus) -> dict | None:
     undo = []
     if sc.pn533_conflict:
         undo.append("sudo rm /etc/modprobe.d/blacklist-pn533.conf")
-    if not sc.socket_present:
+    if not sc.socket_present and _has_systemd():
         undo.append("sudo systemctl disable --now pcscd.socket")
     return _admin_request("Linux needs to use its smart card service for your reader. This affects every app.",
                           card_reader_fix_commands(sc), {
@@ -358,8 +368,9 @@ class SetupChecklist:
         elif sc.acr122u_missing_acsccid:
             self.add("card_reader", label, "recommended",
                      "Install the ACS driver so your ACR122U can read FeliCa cards reliably.", package="acsccid")
-        elif not sc.socket_present and self.family == "void":
-            self.add("card_reader", label, "recommended", "Enable the pcscd service with runit.")
+        elif not sc.socket_present and not card_reader_fix_commands(sc):
+            self.add("card_reader", label, "recommended", "Enable the pcscd service with runit." if self.family == "void"
+                     else "Start your system’s pcscd service.")
         elif card_reader_fix_commands(sc):
             detail = ("Your ACR122U is using the NFC driver. Switch to PC/SC to read cards." if sc.pn533_conflict
                       else "Start the PC/SC service to use your reader.")
@@ -431,11 +442,15 @@ def apply_card_reader_fix(sc: pcsc.PcscStatus, approved: list[str] | None = None
     """`approved` is what the player was shown. Never run anything else as root."""
     commands = card_reader_fix_commands(sc)
     if not commands:
+        if pcscd_needs_starting(sc):
+            return False, "Start your system’s pcscd service to use your reader."
         return True, "PC/SC card reader setup already looks good."
     if approved is not None and approved != commands:
         return False, _CHANGED
     if problem := _run_as_root(commands, "PC/SC repair", "the PC/SC card reader"):
         return False, problem
+    if pcscd_needs_starting(sc):
+        return True, "PC/SC setup updated. Start your system’s pcscd service, reconnect the reader and run --check."
     return True, "PC/SC setup updated. Reconnect the reader and run --check."
 
 

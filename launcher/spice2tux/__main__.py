@@ -72,6 +72,7 @@ Options:
   --install-lavfilters    Download LAV Filters, which 32-bit IIDX needs for its videos, into the runtime and exit
   --check                 Print detected setup and diagnostics without launching
   --gui                   Open the desktop launcher (default with no arguments on a desktop)
+  --setup                 Same as --gui, for shortcuts from the first release
   --diagnostics           Print setup, desktop details and full logs with private details hidden
   --fix-card-reader       Fix ACR122U driver conflicts and enable pcscd.socket (requires root)
   --create-shortcut       Add this game to the desktop applications menu
@@ -91,7 +92,7 @@ BOOL_FLAGS = {
     "--refresh-120", "--keep-refresh", "--wine-effects", "--wine-keysounds",
     "--software-recorder", "--guest", "--fps", "--install-dxvk", "--install-directx", "--install-lavfilters",
     "--install-spice2x", "--install-nvidia-stubs",
-    "--no-profile", "--check", "--diagnostics", "--fix-card-reader", "--gui",
+    "--no-profile", "--check", "--diagnostics", "--fix-card-reader", "--gui", "--setup",
     "--create-shortcut", "--add-to-steam", "--version", "--help",
 }
 
@@ -396,12 +397,14 @@ def _link_prefix_dlls(prefix: Path, dlls: dict[str, Path], log, arch: str = "x64
             if target.is_symlink() and target.resolve() == src.resolve():
                 linked.append(name)
                 continue
-            if target.is_symlink():
+            # A link can be Proton's own, or left from another copy of Spice2Tux.
+            ours = target.is_symlink() and (not target.exists() or "spice2tux" in str(target.resolve()).lower())
+            if ours:
                 target.unlink()
-            elif target.exists():
-                # Preserve non-symlink system32 DLLs by moving to .wine-orig once.
+            elif os.path.lexists(target):
+                # Preserve the prefix's own system32 DLLs by moving to .wine-orig once.
                 backup = sys32 / f"{name}.dll.wine-orig"
-                if not backup.exists():
+                if not os.path.lexists(backup):
                     target.rename(backup)
                 else:
                     target.unlink()
@@ -1196,11 +1199,11 @@ def inspect_setup(
                      + ("" if gui else "; optional for -scard"))
         if missing_pcscd:
             notes.append("For card readers, install pcscd and the CCID driver." + hint("pcsc"))
-    if sc.pn533_conflict or not sc.socket_present:
-        if distro.family == "void" and not sc.socket_present:
-            notes.append("On Void, enable the pcscd service with runit.")
-        else:
-            notes.append("Run spice2tux --fix-card-reader to configure PC/SC for -scard.")
+    if diagnostics.card_reader_fix_commands(sc):
+        notes.append("Run spice2tux --fix-card-reader to configure PC/SC for -scard.")
+    if diagnostics.pcscd_needs_starting(sc):
+        notes.append("On Void, enable the pcscd service with runit." if distro.family == "void"
+                     else "For card readers, start your system's pcscd service.")
 
     controllers = lights.find()
     asked = lights.requested(state_dir)
@@ -1283,12 +1286,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         return 0
     if opts.get("fix-card-reader"):
         from . import commands
-        reader = pcsc.inspect()
-        if request := diagnostics.card_reader_admin(reader):
-            commands.show_admin(request)
-        ok, message = diagnostics.apply_card_reader_fix(reader, request["commands"] if request else [])
-        print(message)
-        return 0 if ok else 1
+        return commands.fix_card_reader([])
 
     game_dir = Path(opts.get("game") or ".").expanduser().resolve()
     if opts.get("game") and not game_dir.is_dir():
@@ -1336,7 +1334,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             print("Downloading LAV Filters...", flush=True)
             print(f"Installed LAV Filters {lavfilters.VERSION} at {runtime_setup.install_lavfilters(runtime)}")
         return 0
-    if opts.get("gui"):
+    if opts.get("gui") or opts.get("setup"):
         from . import web_gui
         return web_gui.serve_gui(initial_game=game_dir if opts.get("game") else None)
     registering = opts.get("add-game") or opts.get("save-config")
@@ -1345,7 +1343,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
 
     state_dir = config.game_state_dir(game_dir)
     saved = config.load_game_config(state_dir)
-    explicit_opts = set(opts)
+    explicit_opts, explicit_args = set(opts), spice_args
     opts = merge_config_opts(saved, opts)
     spice_args = merge_spice_args(saved.extra_spice_args, spice_args)
     exe_name = opts.get("exe") or game.default_exe(game_dir)
@@ -1374,8 +1372,9 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
     info = game.resolve_game(game_dir, prefix, spice_args, use_profiles=not opts.get("no-profile"))
     if opts.get("create-shortcut") or opts.get("add-to-steam"):
         launcher = Path(__file__).resolve().parents[2] / "bin/spice2tux"
-        name = info.display_name if info.model else game_dir.name
-        extra_args = ["--", *spice_args] if spice_args else []
+        name = saved.name or (info.display_name if info.model else game_dir.name)
+        # Saved flags are added when the game starts. They can be private, and may change later.
+        extra_args = ["--", *explicit_args] if explicit_args else []
         if opts.get("create-shortcut"):
             print(shortcuts.create_desktop_shortcut(game_dir, name, launcher, extra_args=extra_args))
         if opts.get("add-to-steam"):
@@ -1521,6 +1520,8 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         boot_env["WINEPREFIX"] = str(prefix)
         boot_env.setdefault("WINEDEBUG", "-all")
         boot_env["WINEDLLOVERRIDES"] = "winemenubuilder.exe=d;mscoree,mshtml="
+        if prefix != default_prefix and not (prefix / "drive_c").is_dir():
+            check_own_prefix(prefix, game_dir)
         finish_previous_wine(wine, boot_env, prefix, log)
         share_user_folder(prefix, log)
         prepare_prefix(wine, boot_env, prefix, default_prefix,
@@ -1579,17 +1580,21 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
 
         tuned = bool(info.profile) and "cfg" not in info.options
         host_rotated = False
-        if "cfg" not in info.options:
-            orient = display.requested_orientation(info.options)
-            if orient is not None:
-                monitors, host_rotated = stack.enter_context(
-                    display.temporary_orientation(monitors, orient, display.list_monitors, log)
-                )
-                # Wine can't rotate a screen whose modes it emulates, and spice2x stops if it asks.
-                host_rotated = host_rotated or not info.profile
-
         refresh_hz = None if "cfg" in info.options else main_refresh(opts, info)
         request_refresh = bool(refresh_hz) and not opts.get("keep-refresh")
+        orient = None if "cfg" in info.options else display.requested_orientation(info.options)
+        if orient is not None or request_refresh:
+            owns_display = stack.enter_context(display.claim(config.data_root() / "display.lock", log))
+            request_refresh = request_refresh and owns_display
+            if orient is not None:
+                if owns_display:
+                    monitors, host_rotated = stack.enter_context(
+                        display.temporary_orientation(monitors, orient, display.list_monitors, log)
+                    )
+                # spice2x mustn't turn a screen another game is using. Wine also can't rotate one
+                # whose modes it emulates, and spice2x stops if it asks.
+                host_rotated = host_rotated or not owns_display or not info.profile
+
         synced_refresh = bool(refresh_hz) and stack.enter_context(
             display.temporary_refresh(monitors, request_refresh, log=log, hz=refresh_hz)
         )
@@ -1775,12 +1780,19 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
     return rc if rc >= 0 else 128 - rc
 
 
+_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+
 def _on_signal(signum, _frame):
+    # Closing a terminal sends more than one. Another one must not interrupt restoring the display.
+    # Unlike SIG_IGN, programs started from here don't inherit this.
+    for sig in _SIGNALS:
+        signal.signal(sig, lambda *_: None)
     raise SystemExit(128 + signum)
 
 
 def main(argv: list[str] | None = None) -> int:
-    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+    for sig in _SIGNALS:
         signal.signal(sig, _on_signal)
     argv = sys.argv[1:] if argv is None else argv
     if not argv:

@@ -39,6 +39,10 @@ fi
 mkdir -p "$install_root/bin" "$install_root/launcher" "$runtime_dir/bin" "$runtime_dir/lib" \
          "$runtime_dir/plugins/record" "$runtime_dir/plugins/x32" "$runtime_dir/dxvk" \
          "$runtime_dir/directx" "$runtime_dir/stubs64" "$bin_dir"
+# The command and the menu entry need full paths.
+install_root=$(cd "$install_root" && pwd)
+runtime_dir="$install_root/runtime"
+bin_dir=$(cd "$bin_dir" && pwd)
 
 # Copy Python launcher package & CLI entry point
 install -m 755 "$src_dir/bin/spice2tux" "$install_root/bin/spice2tux"
@@ -47,6 +51,8 @@ cp -a "$src_dir/launcher/spice2tux" "$install_root/launcher/spice2tux"
 find "$install_root/launcher/spice2tux" -name '__pycache__' -exec rm -rf {} + 2>/dev/null || true
 if [[ -f "$src_dir/VERSION" ]]; then
     install -m 644 "$src_dir/VERSION" "$install_root/VERSION"
+else
+    rm -f "$install_root/VERSION"  # From a release that was here before.
 fi
 
 # Copy runtime binaries & DLLs (supports release `runtime/` or source `out/` layout)

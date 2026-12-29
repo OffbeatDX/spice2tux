@@ -8,7 +8,10 @@ LABELS = {"pre-launch": "Pre-launch script", "post-exit": "Post-exit script"}
 
 
 def resolve_script(value: str) -> Path:
-    return Path(value).expanduser().resolve()
+    try:
+        return Path(value).expanduser().resolve()
+    except RuntimeError:  # There's no such user.
+        raise ValueError(f"Can't find the home folder in {value}.") from None
 
 
 def _check_executable(path: Path, label: str) -> Path:
@@ -54,7 +57,8 @@ def validate_command(value: str, label: str = "Script") -> tuple[Path, list[str]
 
 
 def format_command(path: Path, args: list[str] | tuple[str, ...] = ()) -> str:
-    return shlex.join([str(path), *args]) if args else str(path)
+    # Without arguments, only a path that shlex.split can't read needs quotes.
+    return shlex.join([str(path), *args]) if args or any(c in str(path) for c in "'\"\\") else str(path)
 
 
 def script_path(value: str) -> Path | None:

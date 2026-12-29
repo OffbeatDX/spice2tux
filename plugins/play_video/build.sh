@@ -31,7 +31,9 @@ ff_tar="ffmpeg-${ff_ver}.tar.xz"
 ff_sha="8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac"
 
 mkdir -p "$build_dir/packages" "$out_dir"
+out_dir=$(cd "$out_dir" && pwd)
 cd "$build_dir"
+build_dir=$PWD
 
 fetch() {
     local file="packages/$1" sha="$2" url="$3"

@@ -16,7 +16,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from . import audio_health, config, game, hooks
+from . import audio_health, config, game, hooks, lights
 
 # spice2x's own files next to spicetools.xml. Patches aren't here, because they belong to one version of a game.
 _EXTRAS = ("spicetools_presets.xml", "spicetools_screen_resize.json", "spicetools_camera_control.json")
@@ -63,7 +63,7 @@ def _follow_options(data: bytes, old: Path, new: Path, model: str) -> tuple[byte
 
     Everything else stays exactly as spice2x wrote it, including device names that aren't valid UTF-8.
     """
-    title = game.GAMES.get(game.series(model))
+    title = game.settings_name(model)
     values = []
 
     def follow(match: re.Match) -> str:
@@ -78,7 +78,7 @@ def _follow_options(data: bytes, old: Path, new: Path, model: str) -> tuple[byte
         text = re.sub(r'(<option\b[^>]*?\svalue=")([^"]*)(")', follow, match[0])
         name = re.match(r'<game\b[^>]*?\sname="([^"]*)"', match[0])
         # The file has settings for every game, so ignore files that only the others use.
-        if title and not (name and html.unescape(name[1]) == title.settings_name):
+        if title and not (name and html.unescape(name[1]) == title):
             values = others
         return text
 
@@ -382,6 +382,8 @@ def restore(entry: config.GameEntry, backup_id: str, *, cards: bool = False) -> 
         prune(state_dir, undo)
         with contextlib.suppress(OSError):
             audio_health.settings_changed(state_dir, entry.profile, change.saved)
+            if "controls" in change.parts:
+                lights.request(state_dir, set())  # It was for the controls that this replaced.
         return change, undo
 
 
@@ -500,4 +502,7 @@ def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path
     # The copy itself worked, so don't fail over the rest.
     with contextlib.suppress(OSError):
         audio_health.settings_changed(target_state, target.profile, saved)
+        if result.controls:
+            # A controller with lights has other names and buttons in spicecfg, so both have to move together.
+            lights.request(target_state, set(lights.enabled_ids(source_prefix)) - set(lights.enabled_ids(target_prefix)))
     return result
