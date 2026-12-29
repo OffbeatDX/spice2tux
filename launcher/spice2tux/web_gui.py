@@ -395,7 +395,9 @@ def turn_on_lights(folder: Path, approved: list[str] | None = None, *,
         prefix = _prefix(state_dir, saved)
         settings = game.spicecfg_path(folder, prefix, game.parse_spice_args(saved.extra_spice_args).get("cfgpath"))
         off = lights.turned_off(state_dir)
-        if reset := {c.id for c in controllers if lights.loses_controls(c, prefix, settings, off)}:
+        ready = lights.requested(state_dir) - lights.new_setups(state_dir)  # Controls that came with their lights.
+        if reset := {c.id for c in controllers
+                     if c.id not in ready and lights.loses_controls(c, prefix, settings, off)}:
             lights.request(state_dir, lights.requested(state_dir) | reset, off - reset,
                            lights.new_setups(state_dir) | reset)
             message = "Your lights are ready. Now set up your controls again in spicecfg, and choose what lights up under Lights."

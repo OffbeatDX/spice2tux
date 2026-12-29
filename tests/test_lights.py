@@ -163,6 +163,12 @@ class LightsTests(unittest.TestCase):
                 web_gui.turn_on_lights(folder)
             self.assertEqual((lights.requested(state), lights.turned_off(state)), ({"1CCF:1018"}, {"054C:0268"}))
             self.assertEqual(lights.new_setups(state), {"1CCF:1018"})
+            # Copied controls that were set up with the lights on don't need a new setup.
+            for new in (set(), {"1CCF:1018"}):
+                lights.request(state, {"1CCF:1018"}, new=new)
+                with mock.patch.object(lights, "is_bound", return_value=True):
+                    message = web_gui.turn_on_lights(folder)[1]
+                self.assertEqual((lights.new_setups(state), "again" in message), (new, bool(new)))
 
     def test_a_request_that_was_already_met_is_forgotten(self):
         self.enable("1CCF:1018")
