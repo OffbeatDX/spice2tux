@@ -279,7 +279,10 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(pick(), ("A", "B"))
         self.assertEqual(pick("MDX"), ("A", None))
         self.assertEqual(pick(sdvxnosub=""), ("A", None))
-        self.assertEqual(pick(sdvxwsubpos="0,0"), ("A", None))
+        self.assertEqual(pick(sdvxwsubpos="0,0"), ("A", display.IN_PLACE))
+        self.assertEqual(pick(sdvxwsubpos="1920,100"), ("A", "B"))
+        self.assertEqual(pick(sdvxwsubpos="nonsense"), ("A", display.IN_PLACE))
+        self.assertEqual(pick(sdvxwsubborderless=""), ("A", "B"))
         self.assertEqual(pick(windowpos="0,0"), (None, "B"))
         self.assertEqual(pick(panel="A"), ("A", None))
         self.assertEqual(pick(cfg=""), (None, None))
@@ -287,6 +290,7 @@ class LauncherTests(unittest.TestCase):
         one = {"A": two["A"]}
         self.assertEqual(pick(monitors=one), ("A", display.HIDDEN))
         self.assertEqual(pick(monitors=one, args=["-sdvxwsubpos", "0,0"]), ("A", display.IN_PLACE))
+        self.assertEqual(pick(monitors=one, sdvxwsubsize="640,360"), ("A", display.IN_PLACE))
         self.assertEqual(pick(monitors=one, sdvxnosub=""), ("A", None))
 
     def test_kfc_stays_landscape_when_rotation_was_dropped(self):

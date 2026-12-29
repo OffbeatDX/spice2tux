@@ -170,6 +170,7 @@ def plan(purge: bool, root: Path | None, bin_dir: Path | None) -> tuple[list[Ste
 
     if purge:
         saved = _present([data / "games.json", config.window_file(), config.release_check_file(), data / "display.lock",
+                          data / "display-turned-back",
                           *state_dirs(), data / "runtime"])
         _check_purge(saved)
 

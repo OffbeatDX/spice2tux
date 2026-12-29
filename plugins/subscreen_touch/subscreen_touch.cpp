@@ -45,7 +45,7 @@ static Sdk sdk;
 static bool iidx, sdvx;
 static bool full_screen;
 static HWND main_window, sub_window;
-static bool mouse_down;
+static bool mouse_down, button_down;  // On the subscreen, and anywhere.
 static uint32_t fingers[10];
 static POINT mouse_at;
 static RECT monitors[8], desktop;
@@ -177,7 +177,7 @@ static LRESULT CALLBACK read_message(int code, WPARAM removed, LPARAM data) {
         return CallNextHookEx(nullptr, code, removed, data);
     // Wine also turns a finger into a mouse, in the wrong place when it emulates the screen mode. pop'n music
     // reads both and would see a second touch there.
-    if (!mouse_down && message.message >= WM_MOUSEFIRST && message.message <= WM_LBUTTONDBLCLK && finger_active())
+    if (!button_down && message.message >= WM_MOUSEFIRST && message.message <= WM_LBUTTONDBLCLK && finger_active())
         message.message = WM_NULL;
     const POINT at{static_cast<SHORT>(LOWORD(message.lParam)), static_cast<SHORT>(HIWORD(message.lParam))};
     const bool on_sub = message.hwnd == sub_window;
@@ -194,6 +194,7 @@ static LRESULT CALLBACK read_message(int code, WPARAM removed, LPARAM data) {
         break;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK:
+        button_down = true;
         if (!on_sub)
             break;
         mouse_down = true;
@@ -210,7 +211,7 @@ static LRESULT CALLBACK read_message(int code, WPARAM removed, LPARAM data) {
             // spice2x moves the cursor to where the game sees the touch.
             SetCursorPos(mouse_at.x, mouse_at.y);
         }
-        mouse_down = false;
+        mouse_down = button_down = false;
         break;
     }
     return CallNextHookEx(nullptr, code, removed, data);

@@ -547,10 +547,12 @@ def _set_xwayland_unscaled(unscaled: bool) -> None:
     _hyprctl(["keyword", "xwayland:force_zero_scaling", value],
              f"hl.config({{xwayland={{force_zero_scaling={value}}}}})")
     # XWayland only finds out when a monitor's settings change.
-    name, output = next((name, output) for name, output in _hyprland_layout().items() if output.scale != 1)
-    _set_hyprland_outputs({name: _nudge_rate(output)})
-    time.sleep(0.2)
-    _set_hyprland_outputs({name: output})
+    for name, output in _hyprland_layout().items():
+        if output.scale != 1:
+            _set_hyprland_outputs({name: _nudge_rate(output)})
+            time.sleep(0.2)
+            _set_hyprland_outputs({name: output})
+            break
 
 
 @contextlib.contextmanager
@@ -573,7 +575,8 @@ def unscaled_xwayland(monitors: dict[str, Monitor], refresh_monitors, log):
         yield monitors
     finally:
         try:
-            _set_xwayland_unscaled(False)
+            if _xwayland_unscaled():
+                _set_xwayland_unscaled(False)
         except _DISPLAY_ERRORS as err:
             print(f"Could not restore display scaling ({err}).", file=log or sys.stderr, flush=True)
 
@@ -723,9 +726,10 @@ def _restore(change: _Change, applied, log) -> None:
     previous = change.after
     if change.wake_xwayland:
         # Hyprland leaves XWayland thinking that the screen is still turned until another setting changes.
-        previous = _nudge_back(change)
+        nudged = _nudge_back(change)
         with contextlib.suppress(*_DISPLAY_ERRORS):
-            _set_and_verify(change, change.after, previous)
+            _set_and_verify(change, change.after, nudged)
+            previous = nudged
     _set_and_verify(change, previous, change.before)
     if log is not None:
         print("Restored previous display settings.", file=log, flush=True)
@@ -759,12 +763,13 @@ def place_windows(exe_name: str, main: str | None, sub: str | None):
     rules = []
     # Hyprland matches the whole class and title.
     match = f"class={json.dumps(re.escape(exe_name.lower()))}"
+    title = ".*[Ss]ub( [Ss]creen)?"
     if main:
-        rules.append(("main", match, f'monitor="{main}"'))
-    if sub is not None:  # After the main one, which matches both.
+        rules.append(("main", f'{match}, title="negative:{title}"', f'monitor="{main}"'))
+    if sub is not None:
         where = ('workspace="special:spice2tux silent", ' if sub == HIDDEN
                  else "" if sub == IN_PLACE else f'monitor="{sub}", ')
-        rules.append(("sub", match + ', title=".*[Ss]ub( [Ss]creen)?"',
+        rules.append(("sub", f'{match}, title="{title}"',
                       where + "float=true, no_initial_focus=true"))
 
     def apply(enabled: str) -> None:

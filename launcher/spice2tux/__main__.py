@@ -230,6 +230,18 @@ def subscreen_monitor(monitors: dict[str, display.Monitor], panel: str | None) -
     return panel or next(iter(list(monitors)[1:]), None)
 
 
+def _monitor_at(position: str, monitors: dict[str, display.Monitor]) -> str | None:
+    """The other monitor that has this "x,y" on it, counted from the main one's corner."""
+    try:
+        x, y = map(int, position.split(","))
+    except ValueError:
+        return None
+    main, *others = monitors
+    x, y = x + monitors[main].x, y + monitors[main].y
+    return next((name for name in others if 0 <= x - monitors[name].x < monitors[name].width
+                 and 0 <= y - monitors[name].y < monitors[name].height), None)
+
+
 def window_monitors(info: game.GameInfo, monitors: dict[str, display.Monitor], panel: str | None,
                     final_args: list[str]) -> tuple[str | None, str | None]:
     """The monitors for the game and its subscreen, or None where the player chose or there's no choice."""
@@ -238,11 +250,13 @@ def window_monitors(info: game.GameInfo, monitors: dict[str, display.Monitor], p
         return None, None
     main = next(iter(monitors))
     sub = subscreen_monitor(monitors, panel)
-    if not info.has_subscreen or any("wsub" in key for key in given):
+    if not info.has_subscreen:
         sub = None
+    elif position := next((value for key, value in info.options.items() if "wsubpos" in key), None):
+        sub = _monitor_at(position, monitors) or display.IN_PLACE
     elif len(monitors) == 1:
         # Full screen has spice2x's own subscreen overlay. In a window, it may fit beside the game.
-        sub = display.IN_PLACE if any("wsub" in arg for arg in final_args) else display.HIDDEN
+        sub = display.IN_PLACE if any("wsub" in arg for arg in (*given, *final_args)) else display.HIDDEN
     elif sub == main or sub not in monitors:
         sub = None
     return (main if given.isdisjoint({"monitor", "mainmonitor", "windowpos"}) else None), sub
