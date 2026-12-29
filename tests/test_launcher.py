@@ -272,8 +272,9 @@ class LauncherTests(unittest.TestCase):
     def test_windows_go_to_their_monitors_unless_the_player_chose(self):
         two = {"A": display.Monitor(1920, 1080, 0, 0, 60.0), "B": display.Monitor(1920, 1080, 1920, 0, 60.0)}
 
-        def pick(model="KFC", monitors=two, panel=None, args=(), **options):
-            info = game.GameInfo(model, "G", model if model in ("KFC", "LDJ") else None, Path("/m"), options, "")
+        def pick(model="KFC", monitors=two, panel=None, args=(), generic=False, **options):
+            profile = model if model in ("KFC", "LDJ") and not generic else None
+            info = game.GameInfo(model, "G", profile, Path("/m"), options, "")
             return cli.window_monitors(info, monitors, panel, list(args))
 
         self.assertEqual(pick(), ("A", "B"))
@@ -295,10 +296,15 @@ class LauncherTests(unittest.TestCase):
         # Outside TDJ mode, LDJ still opens a second window when there are two monitors.
         self.assertEqual(pick("LDJ"), ("A", "B"))
         self.assertEqual(pick("LDJ", iidxwsubpos="0,0"), ("A", "B"))
-        self.assertEqual(pick("LDJ", panel="A"), ("A", None))
+        self.assertEqual(pick("LDJ", panel="A"), ("A", "B"))
+        self.assertEqual(pick("LDJ", panel="unplugged"), ("A", "B"))
+        three = two | {"C": display.Monitor(1920, 1080, 3840, 0, 60.0)}
+        self.assertEqual(pick("LDJ", monitors=three, panel="C"), ("A", "C"))
+        self.assertEqual(pick("LDJ", generic=True), ("A", None))
         self.assertEqual(pick("LDJ", monitors=one), ("A", None))
         self.assertEqual(pick("LDJ", iidxtdj=""), ("A", "B"))
         self.assertEqual(pick("LDJ", iidxtdj="", iidxnosub=""), ("A", None))
+        self.assertEqual(pick("LDJ", iidxtdj="", iidxwsubpos="0,0"), ("A", display.IN_PLACE))
 
     def test_kfc_stays_landscape_when_rotation_was_dropped(self):
         info = game.GameInfo("KFC", "G", "KFC", Path("/m"), {"autoorientation": "0"}, "")
