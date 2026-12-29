@@ -647,12 +647,12 @@ def install_dxvk(runtime: Path, *, api_url: str = _DXVK_API, timeout: int = 30,
 
 def switch_dxvk(runtime: Path) -> str:
     """Swap the current and previous DXVK. Returns the version now in use, if it's known."""
-    if not previous_dxvk(runtime)[0]:
-        raise RuntimeError("There’s no other DXVK version to switch to. One is kept each time you update.")
     with _dxvk_lock(runtime) as folder:
         previous = _saved_dxvk(runtime, previous=True)
+        if ("x64", "d3d9.dll") not in previous:
+            raise RuntimeError("There’s no other DXVK version to switch to. One is kept each time you update.")
         _write_dxvk(runtime, folder, {True: _saved_dxvk(runtime, previous=False), False: previous})
-    return dxvk_version(dxvk_path(runtime, "x64", "d3d9.dll")).partition("-")[0]
+        return dxvk_version(dxvk_path(runtime, "x64", "d3d9.dll")).partition("-")[0]
 
 
 def install_directx(runtime: Path, *, url: str = _DIRECTX_URL, timeout: int = 60) -> dict[str, Path]:
