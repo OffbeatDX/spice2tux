@@ -20,10 +20,11 @@
 
 Spice2Tux is a Linux launcher and runtime for official [spice2x](https://github.com/spice2x/spice2x.github.io).
 
-- **Guided setup:** installs spice2x, DXVK, DirectX, LAV Filters and NVIDIA stubs when a game needs them.
+- **Guided setup:** installs spice2x, DXVK, DirectX, LAV Filters and NVIDIA stubs when a game needs them, and tells you when spice2x or DXVK has an update.
 - **Low-latency sound:** supported games play straight to PipeWire, down to 16-frame buffers.
 - **Stay awake:** keeps the screen from sleeping, blanking or locking while a game is running.
 - **Per-game setup:** choose a Wine or Proton version, add pre-launch and post-exit scripts, or create menu and Steam shortcuts.
+- **Setup backups:** backs up your controls and settings before you change them in spicecfg, so you can go back.
 - **Clean game folders:** only adds spice2x to your game folders.
 
 ## Built-in Linux & Wine fixes
@@ -36,7 +37,7 @@ Spice2Tux is a Linux launcher and runtime for official [spice2x](https://github.
 
 ## Install
 
-You need Python 3.10 or later, Wine 10.1 or later (or a recent Proton), PipeWire, and Vulkan drivers for your graphics card. The launcher checks for the rest, and usually gives you the command to install what's missing.
+You need Python 3.10 or later, Wine 10.1 or later (or a recent Proton), PipeWire, and Vulkan drivers for your graphics card. The launcher checks for the rest, and usually gives you the command to install what's missing. On Hyprland, use version 0.57 or later with a Lua config.
 
 **Arch Linux:** install [`spice2tux-bin`](https://aur.archlinux.org/packages/spice2tux-bin) from the AUR.
 
@@ -52,7 +53,7 @@ To update, do the same with the new version. When one is out, an icon shows up n
 
 ## Add a game
 
-1. Open **Spice2Tux**, click **Add Game** and choose the game's folder.
+1. Open **Spice2Tux**, click **Add Game** and choose the game's folder, or a folder with several games in it.
 2. Install what the launcher says is missing.
 3. Click **Configure** to set up your controls, card reader and patches in spicecfg.
 4. Click **Play**.
@@ -68,6 +69,8 @@ To update, do the same with the new version. When one is out, an icon shows up n
 - If you use a 60 Hz patch, set the **Screen refresh rate** to 60 Hz.
 - Under **Add a shortcut to**, you can add a game to your applications menu, desktop or Steam.
 - Installed a newer version of a game? **Import** brings over the setup from your other one, without its patches.
+- Changed something by mistake? **Restore** brings back an earlier setup.
+- Moved a game? Select it and click **Locate Folder** to keep its settings.
 
 ## Fix a problem
 
@@ -75,7 +78,7 @@ These settings are in the launcher, some of them under **Advanced**.
 
 | Problem | Try this |
 | --- | --- |
-| The sound crackles | Set **Audio buffer** to Balanced or Safe. |
+| The sound crackles | Set **Audio buffer** to Balanced or Safe. After repeated dropouts, Spice2Tux suggests a size to try. |
 | Notes or sound effects are missing | Try **Use Wine’s sound effects** or **Use Wine’s music decoder**. |
 | An Xbox or PlayStation controller doesn't work | Set **Controller type** to Gamepad. |
 | Your arcade controller's lights don't work | Click **Fix Lights** on the game's page. If you closed that message, it's also under **Ready to play**. |
