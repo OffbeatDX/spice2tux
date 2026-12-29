@@ -34,6 +34,8 @@ class HideTests(unittest.TestCase):
             "Running post-exit script: '/a b/x.sh' --password -Secret123": "Running post-exit script: '/a b/x.sh' [hidden]",
             "Pre-launch script /x.sh '--password=a b c'\nPost-exit script  /y.sh": "Pre-launch script /x.sh [hidden]\nPost-exit script  /y.sh",
             "Launching: wine spice64.exe -apipass='my' secret pass -w -obspass \"a\" b": "Launching: wine spice64.exe -apipass=[hidden] -w -obspass [hidden]",
+            "Launching: wine spice64.exe -apipass=\"my\"secret pass -obspass=''secret pass -p \"a\"b c -w":
+                "Launching: wine spice64.exe -apipass=[hidden] -obspass=[hidden] -p [hidden] -w",
             "Pre-launch script '/x.sh a secret": "Pre-launch script [hidden]",
             "Launching: wine spice64.exe -apipass -my secret words -w -p A B": "Launching: wine spice64.exe -apipass [hidden] -w -p [hidden]",
             '{"access_token": "abc.def", "n": 1}': '{"access_token": "[hidden]", "n": 1}',

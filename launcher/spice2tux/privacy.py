@@ -30,7 +30,7 @@ _OPTION = _options(name for name in PRIVATE_OPTIONS if len(name) > 1)
 _LAUNCH_LINE = re.compile(r"^Launching:.*", re.M)
 _LAUNCH_OPTION = _options(name for name in PRIVATE_OPTIONS if len(name) == 1)
 # It has no quotes, so a value with spaces goes on until the next option.
-_LAUNCH_VALUE = _options(PRIVATE_OPTIONS, r"(?:[ \t]+(?!-)\S+)*")
+_LAUNCH_VALUE = _options(PRIVATE_OPTIONS, r"\S*(?:[ \t]+(?!-)\S+)*")
 # A player's own script, in the setup and in the log. Its arguments can be anything, so only the path is safe to show.
 _SCRIPT_LINE = re.compile(
     r"^(Running (?:pre-launch|post-exit) script:[ \t]+|(?:Pre-launch|Post-exit) script[ \t]+)"
