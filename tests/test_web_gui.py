@@ -1660,6 +1660,33 @@ class ServerTests(IsolatedLibrary):
             assert.deepEqual(shown, [true]);
         """)
 
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the page")
+    def test_an_unedited_old_command_is_replaced_by_new_settings(self):
+        self.run_gui_script("""
+            const field = {name: "pre_launch", value: "/it's/hook.sh"};
+            invalidCommandField = () => field.value === selected.config.pre_launch ? null : {input: field};
+            showSettings = game => { field.value = game.config.pre_launch; };
+            selected.config = {pre_launch: field.value};
+            api = async () => ({config: {pre_launch: ""}, flags: ""});
+            await refreshGame(selected);
+            assert.equal(field.value, "");
+        """)
+
+    @unittest.skipUnless(NODE, "Node.js is needed to exercise the page")
+    def test_add_game_opens_the_picker_after_a_failed_save(self):
+        self.run_gui_script("""
+            const calls = [];
+            api = async url => {
+                calls.push(url);
+                if (url === "games/config") throw new Error("No room");
+                return {path: ""};
+            };
+            dirty = true;
+            await pickFolder();
+            assert.deepEqual(calls, ["games/config", "games/pick-folder"]);
+            assert.equal(dirty, true);  // Adding a game asks about it.
+        """)
+
     def test_spice2x_version_choice(self):
         release = runtime_setup.Spice2xRelease
         found = [release("prerelease", "26-12-21", "", ""), release("stable", "26-12-07", "", "")]

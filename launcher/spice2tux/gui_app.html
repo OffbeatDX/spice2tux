@@ -1613,9 +1613,12 @@ function showSettings(game) {
   updateSettings(game);
 }
 
-// Show new settings from somewhere else, unless that would replace an edit.
-function showSavedSettings(game) {
-  if (dirty || game.saving || invalidCommandField()) updateSettings(game);
+// Take over settings from somewhere else, and show them unless that would replace an edit.
+function takeSettings(game, updated) {
+  const editing = dirty || game.saving || invalidCommandField();  // Compares with the old settings.
+  Object.assign(game, updated);
+  if (game !== selected) return;
+  if (editing) updateSettings(game);
   else showSettings(game);
 }
 
@@ -1908,8 +1911,8 @@ onClick("locate", async () => {
 });
 
 async function pickFolder(game = null) {
-  // Opening the picker can be cancelled. Ask about unfinished quotes only on Add.
-  if (!game && !invalidCommandField() && !await flushSettings()) return;
+  // Opening the picker can be cancelled. Ask about unsaved changes only on Add.
+  if (!game && !invalidCommandField()) await flushSettings();
   const result = await api("games/pick-folder", {});
   if (result.path && game) return locateGame(game, result.path);
   if (result.unsupported) {
@@ -2227,16 +2230,17 @@ async function refreshGame(game) {
   if (game.saving || game.config !== config || !games.includes(game)) return false;
   const returned = game.folder_missing && !updated.folder_missing;
   if (game.hidden_hints !== hidden_hints) delete updated.hidden_hints;  // One was hidden in the meantime.
-  Object.assign(game, updated);
+  // Another window or a command can change these too.
+  const {config: newConfig = config, flags: newFlags = flags} = updated;
+  if (JSON.stringify([config, flags]) !== JSON.stringify([newConfig, newFlags])) takeSettings(game, updated);
+  else Object.assign(game, updated);
   renderLibrary();
   if (returned) {
     reports.delete(game.path);  // It may have changed while it was away.
   }
   if (game === selected) {
     showTitle(game);
-    // Another window or a command can change these too.
-    if (JSON.stringify([config, flags]) !== JSON.stringify([game.config, game.flags])) showSavedSettings(game);
-    else updateSettings(game);
+    updateSettings(game);
     updateStatus();
   }
   return true;
@@ -2447,13 +2451,10 @@ async function runFixes(actions) {
       const result = await api("actions/" + action, {path: game.path, channel, approved});
       if (!result.ok) throw new Error(result.message);
       if (result.game) {
-        Object.assign(game, result.game);
+        takeSettings(game, result.game);
         invalidateHealth(game.path);
         if (result.stubs_installed || action === "fix-lights") sharedChanged = true;
-        if (game === selected) {
-          showTitle(game);
-          showSavedSettings(game);
-        }
+        if (game === selected) showTitle(game);
         renderLibrary();
       } else {
         sharedChanged = true;
