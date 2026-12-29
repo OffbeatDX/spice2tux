@@ -7,8 +7,11 @@
 // SPICE_TOUCH_MONITORS ("x,y,width,height;..." from the main monitor's corner) to undo that.
 //
 // A moving finger also makes more messages than the games read per frame. They pile up, and pop'n music's song
-// list ends up seconds behind, so only the newest position is kept. That is all this does in a window, where the
-// launcher gives no monitors.
+// list ends up seconds behind, so only the newest position is kept. Without monitors from the launcher, such as in a
+// window, that is all this does with touches, and only for pop'n music.
+//
+// spice2x ignores closing the subscreen. A touch gives it the focus, so a shortcut that closes the focused window
+// would do nothing. This closes the game instead.
 #include <windows.h>
 
 #include <cstdint>

@@ -761,7 +761,7 @@ def _open_on(monitor: str) -> str:
     try:
         shown = next(data["activeWorkspace"] for data in json.loads(_query("hyprctl")) if data["name"] == monitor)
         name = str(shown["id"]) if shown["id"] > 0 else f'name:{shown["name"]}'
-        return f"workspace={json.dumps(name + ' silent')}, "
+        return f"workspace={json.dumps(name + ' silent', ensure_ascii=False)}, "
     except _DISPLAY_ERRORS:
         return f'monitor="{monitor}", '
 
@@ -774,6 +774,9 @@ def place_windows(exe_name: str, main: str | None, sub: str | None, game: bool =
     it also puts the subscreen on top of a full screen game. It draws its own border and round corners
     around borderless windows too.
     """
+    if not os.getenv("HYPRLAND_INSTANCE_SIGNATURE") or not shutil.which("hyprctl"):
+        yield
+        return
     rules = []
     # Hyprland matches the whole class and title.
     match = f"class={json.dumps(re.escape(exe_name.lower()))}"
@@ -795,7 +798,7 @@ def place_windows(exe_name: str, main: str | None, sub: str | None, game: bool =
                 f'hl.window_rule({{name="spice2tux-{os.getpid()}-{name}", match={{{which}}}, {effects}, enabled={enabled}}})'
                 for name, which, effects in rules)], timeout=8, check=False, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
 
-    if not rules or not os.getenv("HYPRLAND_INSTANCE_SIGNATURE") or not shutil.which("hyprctl"):
+    if not rules:
         yield
         return
     try:

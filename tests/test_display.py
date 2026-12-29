@@ -618,16 +618,18 @@ class DisplayTests(unittest.TestCase):
         self.run.assert_not_called()
         with display.place_windows("spice64.exe", None, None):
             self.assertIn("rounding=0", self.writes()[-1][2])
-        for shown, workspace in (({"id": 5, "name": "5"}, "5"), ({"id": -1337, "name": "arcade"}, "name:arcade")):
+        for shown, workspace in (({"id": 5, "name": "5"}, "5"), ({"id": -1337, "name": "音ゲー"}, "name:音ゲー")):
             # The monitor rule would take the focus and the cursor to the subscreen.
             self.desktop("hyprctl", json.dumps([dict(json.loads(hypr())[0], name="DP-2", activeWorkspace=shown)]))
             with display.place_windows("spice64.exe", "DP-1", "DP-2"):
                 self.assertIn(f'"}}, workspace="{workspace} silent", float=true', self.writes()[-1][2])
         self.run.reset_mock()
         self.desktop("xrandr", xrandr())
+        self.query.reset_mock()
         with display.place_windows("spice64.exe", "DP-1", "DP-2"):
             pass
         self.run.assert_not_called()
+        self.query.assert_not_called()
 
     def test_hyprland_refusing_both_commands_is_a_failure(self):
         self.desktop("hyprctl", hypr())
