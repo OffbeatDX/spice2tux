@@ -415,6 +415,18 @@ def _link_prefix_dlls(prefix: Path, dlls: dict[str, Path], log, arch: str = "x64
     return linked
 
 
+def _restore_missing_dll(prefix: Path, name: str, arch: str) -> None:
+    """Bring back Wine's own DLL when the file its link points to is gone, such as Proton's DXVK."""
+    target = runtime_setup.system_dir(prefix, arch) / name
+    if target.is_symlink() and not target.exists():
+        original = target.with_name(name + ".wine-orig")
+        with contextlib.suppress(OSError):
+            if original.is_file():
+                original.replace(target)
+            else:
+                target.unlink()
+
+
 def _dsdmo_path(runtime: Path, arch: str) -> Path | None:
     return config.runtime_file(runtime, "plugins", *(["x32"] if arch == "x86" else []), "dsdmo.dll")
 
@@ -803,7 +815,7 @@ def _check_dxvk(dxvk: Path, source: str, runtime: Path, old_wine: bool, lines: l
         "Wine prefix": "Installed in the Wine prefix",
     }.get(source, str(dxvk))
     detail = f"Version {version}. {where}." if version else where
-    kept, previous = runtime_setup.previous_dxvk(runtime) if source == "runtime" else (False, "")
+    kept, previous = runtime_setup.previous_dxvk(runtime)
     # DXVK 3 doesn't run on older Wine.
     if (source in ("runtime", "Proton/Lutris cache") and not old_wine
             and runtime_setup.newer_dxvk(full, previous, newest)):
@@ -812,12 +824,12 @@ def _check_dxvk(dxvk: Path, source: str, runtime: Path, old_wine: bool, lines: l
                    f"Version {newest} is out, and you have {version}. It’s shared across your games. "
                    "You can go back if one stops working.",
                    action="install-dxvk", action_label="Update DXVK")
-    elif kept:
+    elif kept and source == "runtime":
         other = previous.partition("-")[0]
         newer = runtime_setup.dxvk_numbers(previous) > runtime_setup.dxvk_numbers(full)
-        label = f"Use {other} Again" if newer else f"Go Back to {other}" if other else "Go Back"
-        checks.add("dxvk", "DXVK", "ok",
-                   detail if newer or not version else f"{detail} If a game stopped working after the update, go back.",
+        label = f"Use {other} Again" if newer else f"Go Back to {other}" if other not in ("", version) else "Go Back"
+        checks.add("dxvk", "DXVK", "ok", f"{detail.removesuffix('.')}. " + (
+            f"You went back from {other}." if newer else "If a game stopped working after the update, go back."),
                    action="switch-dxvk", action_label=label)
     else:
         checks.add("dxvk", "DXVK", "ok", detail)
@@ -1578,6 +1590,8 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             dxvk, _ = runtime_setup.find_dxvk(game_dir, runtime, name, arch=arch)
             if dxvk and not (game_dir / name).exists():
                 prefix_dlls[name.removesuffix(".dll")] = dxvk
+            elif not dxvk:
+                _restore_missing_dll(prefix, name, arch)
         dsdmo = _dsdmo_path(runtime, arch)
         if not opts.get("wine-effects") and dsdmo:
             prefix_dlls["dsdmo"] = dsdmo

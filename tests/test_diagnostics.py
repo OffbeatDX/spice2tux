@@ -694,10 +694,13 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.assertEqual(check("3.2.1-11-gabc", "", source="Proton/Lutris cache")[3],
                          "Version 3.2.1. Provided by Proton or Lutris.")
         for version, previous, label in (("3.2.1", "3.1", "Go Back to 3.1"), ("3.1", "3.2.1", "Use 3.2.1 Again"),
-                                         ("3.2.1", "", "Go Back")):
+                                         ("3.2.1", "", "Go Back"), ("3.2.1", "3.2.1-11-gabc", "Go Back")):
             with self.subTest(label=label):
                 self.assertEqual(check(version, "3.2.1", (True, previous))[:3], ("ok", "switch-dxvk", label))
+        self.assertIn("You went back from 3.2.1.", check("3.1", "3.2.1", (True, "3.2.1"))[3])
         self.assertEqual(check("3.1", "3.3", (True, "3.2.1"))[1], "install-dxvk")
+        # A 32-bit game can still use Proton's, but the player already left this version.
+        self.assertEqual(check("3.1", "3.2.1", (True, "3.2.1"), "Proton/Lutris cache")[:2], ("ok", None))
         self.assertEqual(check("3.1", "", (True, "3.0"), "game folder")[1], None)
 
     def test_missing_graphics_driver_blocks_games_that_use_dxvk(self):

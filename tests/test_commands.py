@@ -395,6 +395,12 @@ class CommandTests(unittest.TestCase):
             fix.assert_called_once_with("install-dxvk", self.iidx, True)
         self.run_game.assert_not_called()
 
+    def test_setup_yes_updates_dxvk_and_keeps_the_new_one(self):
+        with (self.checks([("dxvk", "recommended", "install-dxvk")], [("dxvk", "ok", "switch-dxvk")]),
+              mock.patch.object(commands, "run_fix", return_value=True) as fix):
+            self.invoke("setup", "--yes", str(self.iidx))
+        fix.assert_called_once_with("install-dxvk", self.iidx, True)
+
     def test_setup_yes_leaves_system_changes_to_the_player(self):
         reader = [("card_reader", "recommended", "fix-card-reader")]
         with self.checks(reader), mock.patch.object(commands, "run_fix") as fix:

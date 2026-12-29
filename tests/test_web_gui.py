@@ -1994,6 +1994,22 @@ class ServerTests(IsolatedLibrary):
             with mock.patch.object(web_gui.updates, "check_components", return_value=changed):
                 self.assertEqual(self.request("/api/components/release"), {"changed": changed})
 
+    @unittest.skipUnless(NODE, "Node.js is needed to check DXVK updates")
+    def test_switching_dxvk_rechecks_every_game(self):
+        self.run_gui_script("""
+            const item = {id: "dxvk", label: "DXVK", status: "ok", detail: "", action: "switch-dxvk", action_label: "Go Back to 3.1"};
+            capabilities = {can_install_dxvk: true};
+            assert.ok(canFix(item));
+            refreshHealth = () => {};
+            flushSettings = async () => true;
+            const sent = [];
+            api = async url => { sent.push(url); return {ok: true, message: "Done"}; };
+            for (const path of [selected.path, "/other"]) reports.set(path, {result: {status: "ready", items: [item]}});
+            await runFixes(["switch-dxvk"]);
+            assert.deepEqual(sent, ["actions/switch-dxvk"]);
+            assert.ok(reports.get(selected.path).stale && reports.get("/other").stale);
+        """)
+
     @unittest.skipUnless(NODE, "Node.js is needed to check spice2x updates")
     def test_spice2x_update_takes_one_click(self):
         self.run_gui_script("""
