@@ -37,7 +37,7 @@ Spice2Tux is a Linux launcher and runtime for official [spice2x](https://github.
 
 ## Install
 
-You need Python 3.10 or later, Wine 10.1 or later (or a recent Proton), PipeWire, and Vulkan drivers for your graphics card. The launcher checks for the rest, and usually gives you the command to install what's missing. On Hyprland, use version 0.57 or later.
+You need Python 3.10 or later, Wine 10.1 or later (or a recent Proton), PipeWire, and Vulkan drivers for your graphics card. The launcher checks for the rest, and usually gives you the command to install what's missing. On Hyprland, use version 0.57 or later with a Lua config.
 
 **Arch Linux:** install [`spice2tux-bin`](https://aur.archlinux.org/packages/spice2tux-bin) from the AUR.
 
