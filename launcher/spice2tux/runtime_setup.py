@@ -13,6 +13,7 @@ import stat
 import subprocess as sp
 import tarfile
 import tempfile
+import time
 from typing import BinaryIO, NamedTuple
 from urllib.parse import urlsplit
 import urllib.request
@@ -310,6 +311,27 @@ def _spice2x_release(channel: str | None, api_url: str, timeout: int) -> Spice2x
     raise RuntimeError("No stable spice2x release found on GitHub")
 
 
+def newer_spice2x(exe: Path, releases: list[Spice2xRelease]) -> Spice2xRelease | None:
+    """The release to offer in place of `exe`, if any. Pre-releases only go to players who already use them,
+    or when no stable release supports Wine.
+
+    Releases are compiled on the date in their tag or the day after, so the same one never looks newer.
+    """
+    built = game.build_time(exe)
+    if not built:
+        return None
+
+    def date(seconds: int) -> str:
+        return time.strftime("%y-%m-%d", time.gmtime(seconds))
+
+    found = {release.channel: release for release in releases if release.supports_wine}
+    offer = found.get("stable")
+    # A stable release compiled the day after its tag isn't a pre-release.
+    if offer is None or date(built - 24 * 60 * 60) > offer.tag:
+        offer = found.get("prerelease")
+    return offer if offer and offer.tag > date(built) else None
+
+
 def supports_wine(exe: Path) -> bool:
     """Whether this spice2x checks for Wine at run time. Unreadable files get the benefit of the doubt."""
     try:
@@ -488,6 +510,11 @@ def install_spice2x(game_dir: Path, runtime: Path, *, include_nvidia_stubs: bool
     stubs = _stub_targets(runtime, game_dir) if include_nvidia_stubs else {}
     exe = game_dir / detected.spice_exe
     cfg = game_dir / "spicecfg.exe"
+    if channel == "update":  # The offer can be old by now, so choose again.
+        release = newer_spice2x(exe, spice2x_releases(api_url=api_url, timeout=timeout))
+        if release is None:
+            raise RuntimeError("You already have the newest spice2x.")
+        channel = release.channel
     tag = _install_spice2x_files({exe.name: exe, cfg.name: cfg, **stubs}, channel, api_url, timeout)
     return Spice2xInstallResult(tag, exe, cfg, stubs, detected)
 

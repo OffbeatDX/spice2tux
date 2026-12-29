@@ -386,6 +386,19 @@ class CommandTests(unittest.TestCase):
             self.assertIn("spice2tux fix-card-reader", self.invoke("setup", "--yes", str(self.iidx)))
             fix.assert_not_called()
 
+    def test_spice2x_updates_need_an_answer(self):
+        item = {"id": "spice_exe", "label": "spice2x", "status": "recommended", "detail": "Version 26-12-28 is out.",
+                "action": "install-spice2x", "action_label": "Update spice2x", "update": "prerelease"}
+        result = {"ok": True, "summary": "", "items": [item]}
+        with (mock.patch.object(web_gui, "_check", return_value=result),
+              mock.patch.object(commands, "install_spice2x") as install):
+            self.assertIn("spice2tux install spice2x iidx-main --prerelease",
+                          self.invoke("setup", "--yes", str(self.iidx)))
+            install.assert_not_called()
+            with redirect_stdout(io.StringIO()), mock.patch("builtins.input", side_effect=["y"]):
+                commands.fix_problems(self.iidx, False, set())
+            install.assert_called_once_with(self.iidx, "update")
+
     def test_setup_walks_through_everything(self):
         self.stdin.isatty.return_value = True
         missing, done = [("dxvk", "blocking", "install-dxvk")], [("dxvk", "ok", None)]

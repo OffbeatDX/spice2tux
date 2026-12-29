@@ -62,9 +62,10 @@ class UpdateTests(unittest.TestCase):
         self.now -= 1  # The clock was ahead.
         updates.newer_release("2026.12.24.1")
         self.assertEqual(self.urlopen.call_count, 3)
-        config.release_check_file().write_text(json.dumps({"checked": self.now, "newest": "v2026.12.27.1"}))
+        config.release_check_file().write_text(json.dumps(
+            {"spice2tux": {"checked": self.now, "newest": "v2026.12.27.1"}}))
         self.assertEqual(updates.newer_release("2026.12.24.1"), "2026.12.27.1")
-        config.release_check_file().write_text('{"checked": "x", "newest": 3}')
+        config.release_check_file().write_text('{"spice2tux": {"checked": "x", "newest": 3}, "spice2x": 3}')
         self.assertEqual(updates.newer_release("2026.12.24.1"), "2026.12.27.1")
 
     def test_failures_stay_quiet_and_keep_the_last_answer(self):
@@ -81,6 +82,39 @@ class UpdateTests(unittest.TestCase):
                 self.assertEqual(self.later(), "2026.12.27.1")
         with mock.patch.object(config, "_atomic_write", side_effect=OSError):
             self.assertEqual(self.later(), "2026.12.27.1")
+
+    def test_spice2x_releases_are_remembered_for_the_setup_checks(self):
+        def release(tag, pre):
+            return {"tag_name": tag, "prerelease": pre, "assets": [{
+                "name": f"spice2x-{tag}.zip", "browser_download_url": f"https://github.com/{tag}",
+                "digest": "sha256:" + "a" * 64}]}
+
+        def saved():
+            return [(r.channel, r.tag) for r in updates.spice2x_releases()]
+
+        self.assertEqual(saved(), [])
+        self.answer = OSError("offline")
+        self.assertFalse(updates.check_spice2x())
+        self.now += updates._INTERVAL
+        self.answer = [release("26-12-07", False), release("26-12-28", True)]
+        self.assertTrue(updates.check_spice2x())
+        found = [("prerelease", "26-12-28"), ("stable", "26-12-07")]
+        self.assertEqual(saved(), found)
+        calls = self.urlopen.call_count
+        self.assertFalse(updates.check_spice2x())
+        self.assertEqual(self.urlopen.call_count, calls)
+        # The two checks don't replace each other's answers.
+        self.answer = [{"tag_name": "v2026.12.27.1"}]
+        self.assertEqual(updates.newer_release("2026.12.24.1"), "2026.12.27.1")
+        self.assertEqual(saved(), found)
+        for answer in (OSError("offline"), [], b"<html>"):
+            self.now += updates._INTERVAL
+            self.answer = answer
+            self.assertFalse(updates.check_spice2x())
+            self.assertEqual(saved(), found)
+        for newest in (3, [3, ["stable"], ["nightly", "26-12-28"], ["stable", 3], ["stable", "../"]]):
+            config.release_check_file().write_text(json.dumps({"spice2x": {"newest": newest}}))
+            self.assertEqual(saved(), [])
 
 
 if __name__ == "__main__":

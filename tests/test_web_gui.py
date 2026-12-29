@@ -1984,6 +1984,46 @@ class ServerTests(IsolatedLibrary):
             with mock.patch.object(web_gui, "_xdg_open", return_value=False):
                 self.assertIn("releases/tag/v2026.12.27.1", self.request("/api/release/notes", {})["message"])
 
+    def test_spice2x_release_check(self):
+        for changed in (True, False):
+            with mock.patch.object(web_gui.updates, "check_spice2x", return_value=changed):
+                self.assertEqual(self.request("/api/spice2x/release"), {"changed": changed})
+
+    @unittest.skipUnless(NODE, "Node.js is needed to check spice2x updates")
+    def test_spice2x_update_takes_one_click(self):
+        self.run_gui_script("""
+            const update = {id: "spice_exe", label: "spice2x", status: "recommended", detail: "", update: "prerelease",
+                            action: "install-spice2x", action_label: "Update spice2x"};
+            selected.has_spice_exe = true;
+            let checks = 0, asked = 0;
+            refreshHealth = () => { checks++; };
+            const fresh = () => reports.set(selected.path, {result: {status: "recommended", items: [update]}});
+            fresh();
+            for (const answer of [{changed: false}, null]) {
+                api = async () => { if (!answer) throw new Error("offline"); return answer; };
+                await checkSpice2x();
+                assert.equal(checks, 0);
+                assert.ok(!reports.get(selected.path).stale);
+            }
+            api = async () => ({changed: true});
+            await checkSpice2x();
+            assert.equal(checks, 1);
+            assert.ok(reports.get(selected.path).stale);
+
+            const sent = [];
+            api = async (url, data) => { sent.push([url, data.channel]); return {ok: true, message: "Done"}; };
+            flushSettings = async () => true;
+            chooseVersion = async () => { asked++; return "stable"; };
+            fresh();
+            await runFixes(["install-spice2x"]);
+            assert.deepEqual(sent.pop(), ["actions/install-spice2x", "update"]);
+            assert.equal(asked, 0);
+            reports.set(selected.path, {result: {status: "ready", items: [{...update, status: "ok", update: undefined}]}});
+            await runFixes(["install-spice2x"]);
+            assert.deepEqual(sent.pop(), ["actions/install-spice2x", "stable"]);
+            assert.equal(asked, 1);
+        """)
+
     @unittest.skipUnless(NODE, "Node.js is needed to check the release icon")
     def test_icon_for_a_newer_release(self):
         self.run_gui_script("""

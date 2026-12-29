@@ -743,6 +743,11 @@ class LauncherState:
         self.newer_release = updates.newer_release(cli.app_version())
         return {"version": self.newer_release}
 
+    def spice2x_release(self) -> dict:
+        """Look for new spice2x releases. The setup checks only use what this saves."""
+        _outside_games(config.release_check_file())
+        return {"changed": updates.check_spice2x()}
+
     def open_release_notes(self) -> dict:
         if not self.newer_release:
             raise ValueError("You already have the newest version.")
@@ -861,7 +866,7 @@ class LauncherState:
             raise RequestError(501, "This version of Spice2Tux can’t install spice2x.")
         folder = _path(data.get("path"))
         channel = data.get("channel")
-        if channel not in (None, "stable", "prerelease"):
+        if channel not in (None, "stable", "prerelease", "update"):
             raise ValueError("Choose the stable or pre-release version.")
         runtime = config.runtime_dir()
         state_dir = config.game_state_dir(folder)
@@ -1094,6 +1099,8 @@ class LauncherHandler(BaseHTTPRequestHandler):
             return _wine_versions(_path(path))
         if self.route == "/api/release":
             return self.server.state.release()
+        if self.route == "/api/spice2x/release":
+            return self.server.state.spice2x_release()
         if self.route == "/api/spice2x/versions":
             return _spice2x_versions()
         raise RequestError(404, "Unknown endpoint.")

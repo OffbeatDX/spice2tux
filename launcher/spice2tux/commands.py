@@ -293,7 +293,7 @@ def _advice(item: dict, ref: str) -> str:
 def _fix_command(item: dict, ref: str) -> str:
     action = item.get("action")
     if action == "install-spice2x":
-        return f"spice2tux install spice2x {ref}"
+        return f"spice2tux install spice2x {ref}" + (f" --{item['update']}" if item.get("update") else "")
     if action == "fix-card-reader":
         return "spice2tux fix-card-reader"
     if action == "fix-lights":
@@ -365,9 +365,10 @@ def _approve(request: dict | None) -> list[str] | None:
     return request["commands"] if confirm("Continue?") else None
 
 
-def run_fix(action: str, folder: Path, yes: bool, approved: list[str] | None = None) -> bool:
+def run_fix(action: str, folder: Path, yes: bool, approved: list[str] | None = None,
+            update: bool = False) -> bool:
     if action == "install-spice2x":
-        install_spice2x(folder, choose_channel(yes))
+        install_spice2x(folder, "update" if update else choose_channel(yes))
         return True
     if action == "fix-card-reader":
         ok, message = diagnostics.apply_card_reader_fix(pcsc.inspect(), approved or [])
@@ -450,14 +451,17 @@ def fix_problems(folder: Path, yes: bool, skipped: set[str]) -> dict:
             skipped.add(item["id"])  # Don't ask again if it's declined or doesn't help.
             print(f"\n{MARKS[item['status']]} {item['label']}: {_advice(item, reference(folder))}")
             # These change system files, and lights can reset the controls, so they always need an answer.
-            automatic = yes and item["action"] not in ("fix-card-reader", "fix-lights")
+            # An update could replace a spice2x the player built.
+            automatic = yes and item["action"] not in ("fix-card-reader", "fix-lights") and not item.get("update")
             if item.get("admin") and not yes:
                 show_admin(item["admin"])
             if not automatic and (yes or not confirm(item["action_label"] + "?")):
                 continue
             try:
-                approved = {"approved": item["admin"]["commands"]} if item.get("admin") else {}
-                fixed |= run_fix(item["action"], folder, yes, **approved)
+                extra = {"approved": item["admin"]["commands"]} if item.get("admin") else {}
+                if item.get("update"):
+                    extra["update"] = True
+                fixed |= run_fix(item["action"], folder, yes, **extra)
             except (OSError, ValueError, RuntimeError, sp.SubprocessError) as err:
                 print(f"That didn't work: {err}")
         if fixed:
