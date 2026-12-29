@@ -398,6 +398,15 @@ class CommandTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()), mock.patch("builtins.input", side_effect=["y"]):
                 commands.fix_problems(self.iidx, False, set())
             install.assert_called_once_with(self.iidx, "update")
+            # Turning on a card reader later can make a declined update required.
+            install.reset_mock()
+            skipped = set()
+            with redirect_stdout(io.StringIO()), mock.patch("builtins.input", side_effect=["n", "y"]):
+                commands.fix_problems(self.iidx, False, skipped)
+                install.assert_not_called()
+                item.update(status="blocking")
+                commands.fix_problems(self.iidx, False, skipped)
+            install.assert_called_once()
 
     def test_setup_walks_through_everything(self):
         self.stdin.isatty.return_value = True

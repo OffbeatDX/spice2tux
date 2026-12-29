@@ -781,6 +781,9 @@ class Spice2xInstallTests(RuntimeTest):
         self.assertIsNone(offer("27-01-09", stable, pre))
         self.assertIsNone(offer("27-01-05", stable))
         self.assertIsNone(offer("26-12-28"))
+        self.assertEqual(offer("00-01-01", stable, pre), stable)
+        write(exe, pe() + struct.pack("<HI", 0, 0xFFFFFFFF))  # The year 2106.
+        self.assertIsNone(setup.newer_spice2x(exe, [setup.Spice2xRelease(*stable, "", "")]))
         for data in (b"", b"MZ", pe(), pe() + bytes(6)):
             write(exe, data)
             self.assertIsNone(setup.newer_spice2x(exe, [setup.Spice2xRelease(*stable, "", "")]))
@@ -794,13 +797,21 @@ class Spice2xInstallTests(RuntimeTest):
         self.published(("26-12-28", False, False))
         with mock.patch.object(setup, "_install_spice2x_files", return_value="26-12-28") as install:
             setup.install_spice2x(self.game, self.runtime, channel="update")
-            self.assertEqual(install.call_args.args[1], "stable")
+            self.assertEqual(install.call_args.args[1][:2], ("stable", "26-12-28"))
             install.reset_mock()
             write(exe, self.built("26-12-28"))
             self.published(("26-12-28", False, False))
             with self.assertRaisesRegex(RuntimeError, "already have the newest"):
                 setup.install_spice2x(self.game, self.runtime, channel="update")
             install.assert_not_called()
+
+    def test_update_asks_for_the_releases_once(self):
+        write(self.game / "bm2dx.dll", pe())
+        exe = write(self.game / "spice64.exe", self.built("26-12-15"))
+        self.urlopen.side_effect = self.downloads(self.archive(self.files))
+        self.assertEqual(setup.install_spice2x(self.game, self.runtime, channel="update").tag, "26-12-21")
+        self.assertEqual(exe.read_bytes(), self.files["spice64.exe"])
+        self.assertEqual(self.urlopen.call_count, 2)  # The list, then the archive.
 
     def test_versions_list_default_first_and_skip_superseded_prereleases(self):
         def versions(*releases):

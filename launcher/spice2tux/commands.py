@@ -437,18 +437,21 @@ def _pick_setup_game() -> Path:
                 print(err)
 
 
-def fix_problems(folder: Path, yes: bool, skipped: set[str]) -> dict:
-    """Offer each available fix once, then recheck until nothing is left to try."""
+def fix_problems(folder: Path, yes: bool, skipped: set[tuple[str, str]]) -> dict:
+    """Offer each available fix once, then recheck until nothing is left to try.
+
+    `skipped` has IDs with their status, because something optional can become required later.
+    """
     while True:
         result = web_gui._check(folder)
-        problems = [i for i in result["items"] if i["status"] != "ok" and i["id"] not in skipped]
+        problems = [i for i in result["items"] if i["status"] != "ok" and (i["id"], i["status"]) not in skipped]
         if not problems:
             return result
         fixed = False
         for item in problems:
             if not item.get("action"):
                 continue
-            skipped.add(item["id"])  # Don't ask again if it's declined or doesn't help.
+            skipped.add((item["id"], item["status"]))  # Don't ask again if it's declined or doesn't help.
             print(f"\n{MARKS[item['status']]} {item['label']}: {_advice(item, reference(folder))}")
             # These change system files, and lights can reset the controls, so they always need an answer.
             # An update could replace a spice2x the player built.
@@ -467,14 +470,14 @@ def fix_problems(folder: Path, yes: bool, skipped: set[str]) -> dict:
         if fixed:
             continue
         manual = [i for i in problems if not i.get("action")]
-        skipped.update(i["id"] for i in manual)
+        skipped.update((i["id"], i["status"]) for i in manual)
         if not manual:
             return result
         print("\nSpice2Tux can't fix these for you:")
         show_checks({"items": manual}, folder)
         if yes or not confirm("Check again? Do this after you've fixed them.", False):
             return result
-        skipped.difference_update(i["id"] for i in manual)
+        skipped.difference_update((i["id"], i["status"]) for i in manual)
 
 
 def _ask_settings(folder: Path) -> None:
@@ -531,7 +534,7 @@ def setup(args: list[str], yes: bool = False) -> int:
     ref = reference(folder)
 
     print("\nChecking what this game needs…", flush=True)
-    skipped: set[str] = set()
+    skipped: set[tuple[str, str]] = set()
     result = fix_problems(folder, yes, skipped)
     print()
     show_checks(result, folder)

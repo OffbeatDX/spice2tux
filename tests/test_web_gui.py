@@ -1701,6 +1701,11 @@ class ServerTests(IsolatedLibrary):
             for channel in ("nightly", ["stable"], 1):
                 self.request("/api/actions/install-spice2x", {"path": self.path, "channel": channel}, status=400)
             install.assert_not_called()
+            (self.game / "bm2dx.dll").write_bytes(PE64)
+            self.post_game("add")
+            install.side_effect = RuntimeError("Reached")
+            self.request("/api/actions/install-spice2x", {"path": self.path, "channel": "update"}, status=500)
+            self.assertEqual(install.call_args.kwargs["channel"], "update")
 
     def test_install_spice2x_x64_and_shared_stubs_refreshes_game(self):
         self.mock_spice2x_download()

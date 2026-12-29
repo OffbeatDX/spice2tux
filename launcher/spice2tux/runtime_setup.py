@@ -322,14 +322,14 @@ def newer_spice2x(exe: Path, releases: list[Spice2xRelease]) -> Spice2xRelease |
         return None
 
     def date(seconds: int) -> str:
-        return time.strftime("%y-%m-%d", time.gmtime(seconds))
+        return time.strftime("%Y-%m-%d", time.gmtime(seconds))
 
     found = {release.channel: release for release in releases if release.supports_wine}
     offer = found.get("stable")
     # A stable release compiled the day after its tag isn't a pre-release.
-    if offer is None or date(built - 24 * 60 * 60) > offer.tag:
+    if offer is None or date(built - 24 * 60 * 60) > "20" + offer.tag:
         offer = found.get("prerelease")
-    return offer if offer and offer.tag > date(built) else None
+    return offer if offer and "20" + offer.tag > date(built) else None
 
 
 def supports_wine(exe: Path) -> bool:
@@ -455,13 +455,15 @@ def _read_spice2x(archive: BinaryIO, names: list[str]) -> dict[str, bytes]:
     return files
 
 
-def _install_spice2x_files(targets: dict[str, Path], channel: str | None, api_url: str, timeout: int) -> str:
+def _install_spice2x_files(targets: dict[str, Path], wanted: Spice2xRelease | str | None, api_url: str,
+                           timeout: int) -> str:
+    """`wanted` is a release, a channel, or nothing for the default."""
     folders = {target.parent: target.parent.resolve() for target in targets.values()}
     for target in targets.values():
         if target.is_symlink() or (target.exists() and not target.is_file()):
             raise ValueError(f"Refusing to replace a symlink or non-file at {target}")
 
-    release = _spice2x_release(channel, api_url, timeout)
+    release = wanted if isinstance(wanted, Spice2xRelease) else _spice2x_release(wanted, api_url, timeout)
     with _download_verified(release.url, release.sha256, f"spice2x {release.tag}", timeout) as archive:
         files = _read_spice2x(archive, list(targets))
 
@@ -510,12 +512,12 @@ def install_spice2x(game_dir: Path, runtime: Path, *, include_nvidia_stubs: bool
     stubs = _stub_targets(runtime, game_dir) if include_nvidia_stubs else {}
     exe = game_dir / detected.spice_exe
     cfg = game_dir / "spicecfg.exe"
+    wanted: Spice2xRelease | str | None = channel
     if channel == "update":  # The offer can be old by now, so choose again.
-        release = newer_spice2x(exe, spice2x_releases(api_url=api_url, timeout=timeout))
-        if release is None:
+        wanted = newer_spice2x(exe, spice2x_releases(api_url=api_url, timeout=timeout))
+        if wanted is None:
             raise RuntimeError("You already have the newest spice2x.")
-        channel = release.channel
-    tag = _install_spice2x_files({exe.name: exe, cfg.name: cfg, **stubs}, channel, api_url, timeout)
+    tag = _install_spice2x_files({exe.name: exe, cfg.name: cfg, **stubs}, wanted, api_url, timeout)
     return Spice2xInstallResult(tag, exe, cfg, stubs, detected)
 
 
