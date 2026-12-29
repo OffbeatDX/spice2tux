@@ -34,6 +34,12 @@ class Monitor(NamedTuple):
     refresh_hz: float = 0.0
 
 
+def _corner_first(monitors: dict[str, Monitor]) -> dict[str, Monitor]:
+    """Without a primary monitor, Wine takes the one in the desktop's corner, or else the first."""
+    main = next((name for name, mon in monitors.items() if (mon.x, mon.y) == (0, 0)), None)
+    return {main: monitors[main], **monitors} if main else monitors
+
+
 def parse_xrandr_monitors(listmonitors_out: str, query_out: str = "") -> dict[str, Monitor]:
     """Parse `xrandr --listmonitors` and optionally enrich with active refresh from `xrandr --query`."""
     rates: dict[str, float] = {}
@@ -57,11 +63,9 @@ def parse_xrandr_monitors(listmonitors_out: str, query_out: str = "") -> dict[st
             monitors[name] = Monitor(w, h, x, y, rates.get(name, 0.0))
             if "*" in line:
                 primary = name
-    if primary is None:  # Wine then takes the one in the desktop's corner, or else the first.
-        primary = next((name for name, mon in monitors.items() if (mon.x, mon.y) == (0, 0)), None)
     if primary and primary in monitors:
-        monitors = {primary: monitors[primary], **monitors}
-    return monitors
+        return {primary: monitors[primary], **monitors}
+    return _corner_first(monitors)
 
 
 @dataclass(frozen=True)
@@ -168,7 +172,7 @@ def _wayland_monitors(raw: str, parse_output: Callable) -> dict[str, Monitor]:
         try:
             name = output["name"]
             monitors[name] = parse_output(output).monitor()
-            if output.get("focused") or output.get("primary"):
+            if output.get("primary"):
                 primary = name
         except _DISPLAY_ERRORS:
             continue
@@ -176,13 +180,13 @@ def _wayland_monitors(raw: str, parse_output: Callable) -> dict[str, Monitor]:
 
 
 def parse_hyprland_monitors(raw: str) -> dict[str, Monitor]:
-    """Parse hyprctl monitors -j, listing the focused output first."""
+    """Parse hyprctl monitors -j, in the order XWayland lists them."""
     return _wayland_monitors(raw, _hyprland_output)
 
 
 def parse_wlr_randr_monitors(raw: str) -> dict[str, Monitor]:
     """Parse wlr-randr --json, ignoring disabled outputs and inactive modes."""
-    return _wayland_monitors(raw, _wlr_output)
+    return _corner_first(_wayland_monitors(raw, _wlr_output))
 
 
 def _gnome_output(raw: str) -> tuple[str, _Output]:
@@ -491,6 +495,8 @@ def _set_hyprland_output(name: str, new: _Output) -> None:
         answer = sp.run(["hyprctl", *args], check=True, timeout=8, stdout=sp.PIPE, text=True).stdout.strip()
         if answer == "ok":
             return
+        if answer != "unknown request":
+            break
     raise RuntimeError(f"hyprctl: {answer}")
 
 

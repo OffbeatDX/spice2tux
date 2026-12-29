@@ -259,6 +259,10 @@ class LauncherTests(unittest.TestCase):
 
         self.assertIn("-windowpos 0,0 -iidxwsubsize 1920,1080 -iidxwsubpos -2560,-100", args("LDJ", iidxtdj=""))
         self.assertIn("-windowpos 875,0 -sdvxwsubsize 1920,1080 -sdvxwsubpos -2560,-100", args("KFC"))
+        with mock.patch.object(display, "fit_workarea",  # A 40-pixel panel at the top.
+                               side_effect=lambda mon: mon._replace(y=mon.y + 40, height=mon.height - 40)):
+            info = game.GameInfo("KFC", "G", "KFC", Path("/m"), {"w": ""}, "")
+            self.assertIn("-windowpos 886,40", " ".join(cli.build_spice_args([], info, right)))
         alone = {"B": right["B"]}
         self.assertIn("-windowpos 875,0 -sdvxwsubsize 875,492 -sdvxwsubpos 1685,948", args("KFC", alone))
 
@@ -1159,6 +1163,18 @@ class LaunchScriptTests(unittest.TestCase):
               self.assertRaises(RuntimeError)):
             self.launch("-autoorientation", "1", pre=False, post=False)
         self.assertTrue(build.call_args.kwargs["host_rotated"])
+
+    def test_idle_wine_closes_after_the_screen_turned(self):
+        @contextlib.contextmanager
+        def turned(monitors, *_):
+            yield {"A": display.Monitor(1080, 1920, 0, 0, 60.0)}, True
+
+        with mock.patch.object(cli, "finish_idle_wine") as finish:
+            self.launch(pre=False, post=False)
+            finish.assert_not_called()  # The screen was already the right way up.
+            with mock.patch.object(display, "temporary_orientation", turned):
+                self.launch(pre=False, post=False)
+            finish.assert_called_once()
 
     def test_spice2x_never_rotates_a_wayland_screen(self):
         self.info = game.GameInfo("KFC", "F", "KFC", self.root, {"autoorientation": "0"}, "")

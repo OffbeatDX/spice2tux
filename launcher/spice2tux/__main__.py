@@ -551,6 +551,10 @@ def build_environment(
     return env
 
 
+def _wineserver(wine: str, env: dict[str, str]) -> str:
+    return env.get("WINESERVER") or str(Path(wine).with_name("wineserver"))
+
+
 def set_controller_mode(wine: str, env: dict[str, str], mode: str, game_dir: Path, log) -> None:
     value = "0" if mode == "raw" else "1"
     sp.run(
@@ -558,12 +562,22 @@ def set_controller_mode(wine: str, env: dict[str, str], mode: str, game_dir: Pat
          "/v", "Map Controllers", "/t", "REG_DWORD", "/d", value, "/f"],
         cwd=game_dir, env=env, stdout=log, stderr=sp.STDOUT, check=True,
     )
-    server = env.get("WINESERVER") or str(Path(wine).with_name("wineserver"))
+    server = _wineserver(wine, env)
     with contextlib.suppress(OSError, sp.SubprocessError):
         sp.run([server, "-w"], env=env, stdout=log, stderr=sp.STDOUT, timeout=6, check=True)
 
 
 LAST_WINE = ".spice2tux-wine"
+
+
+def finish_idle_wine(wine: str, env: dict[str, str], log) -> None:
+    """Let an idle Wine close after the screen turned.
+
+    For a few seconds after its last program closes, Wine doesn't notice screen changes. A game started
+    then sees the old layout and can't open its window. A Wine that's in use does notice them.
+    """
+    with contextlib.suppress(OSError, sp.SubprocessError):
+        sp.run([_wineserver(wine, env), "-w"], env=env, stdout=log, stderr=sp.STDOUT, timeout=15)
 
 
 def finish_previous_wine(wine: str, env: dict[str, str], prefix: Path, log) -> None:
@@ -572,7 +586,7 @@ def finish_previous_wine(wine: str, env: dict[str, str], prefix: Path, log) -> N
         previous = (prefix / LAST_WINE).read_text(encoding="utf-8")
     except (OSError, UnicodeError):
         previous = ""
-    server = env.get("WINESERVER") or str(Path(wine).with_name("wineserver"))
+    server = _wineserver(wine, env)
     if previous and previous != wine and os.access(server, os.X_OK):
         print(f"Wine changed from {previous} to {wine}", file=log, flush=True)
         try:
@@ -601,7 +615,7 @@ def set_controller_lights(wine: str, env: dict[str, str], prefix: Path, settings
     if asked and result.returncode == 0:
         lights.request(state_dir, asked - set(wanted))
     # Wine only reads this when it starts.
-    server = env.get("WINESERVER") or str(Path(wine).with_name("wineserver"))
+    server = _wineserver(wine, env)
     with contextlib.suppress(OSError, sp.SubprocessError):
         sp.run([server, "-w"], env=env, stdout=log, stderr=sp.STDOUT, timeout=30)
 
@@ -1639,9 +1653,12 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             request_refresh = request_refresh and owns_display
             if orient is not None:
                 if owns_display:
+                    before = monitors
                     monitors, host_rotated = stack.enter_context(
                         display.temporary_orientation(monitors, orient, display.list_monitors, log)
                     )
+                    if monitors != before:
+                        finish_idle_wine(wine, boot_env, log)
                 # spice2x mustn't turn a screen another game is using. Wine also can't rotate one
                 # whose modes it emulates or one on Wayland, and spice2x stops if it asks.
                 host_rotated = (host_rotated or not owns_display or not info.profile
