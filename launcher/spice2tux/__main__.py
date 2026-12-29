@@ -230,15 +230,20 @@ def subscreen_monitor(monitors: dict[str, display.Monitor], panel: str | None) -
     return panel or next(iter(list(monitors)[1:]), None)
 
 
-def window_monitors(info: game.GameInfo, monitors: dict[str, display.Monitor],
-                    panel: str | None) -> tuple[str | None, str | None]:
+def window_monitors(info: game.GameInfo, monitors: dict[str, display.Monitor], panel: str | None,
+                    final_args: list[str]) -> tuple[str | None, str | None]:
     """The monitors for the game and its subscreen, or None where the player chose or there's no choice."""
     given = info.options.keys()
-    if "cfg" in given or len(monitors) < 2:
+    if "cfg" in given or not monitors:
         return None, None
     main = next(iter(monitors))
     sub = subscreen_monitor(monitors, panel)
-    if not info.has_subscreen or sub == main or sub not in monitors or any("wsub" in key for key in given):
+    if not info.has_subscreen or any("wsub" in key for key in given):
+        sub = None
+    elif len(monitors) == 1:
+        # Full screen has spice2x's own subscreen overlay. In a window, it may fit beside the game.
+        sub = display.IN_PLACE if any("wsub" in arg for arg in final_args) else display.HIDDEN
+    elif sub == main or sub not in monitors:
         sub = None
     return (main if given.isdisjoint({"monitor", "mainmonitor", "windowpos"}) else None), sub
 
@@ -1842,7 +1847,8 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
 
         if info.model == "LDJ" and "cfg" not in info.options:
             stack.enter_context(watch_iidx_mode(log_path))
-        stack.enter_context(display.place_windows(exe_name, *window_monitors(info, monitors, opts.get("panel"))))
+        stack.enter_context(display.place_windows(exe_name, *window_monitors(
+            info, monitors, opts.get("panel"), final_args)))
         audio_started = time.monotonic()
         for attempts_left in (2, 1, 0):
             rc = 0

@@ -543,6 +543,11 @@ class DisplayTests(unittest.TestCase):
             self.assertIn('title=".*[Ss]ub( [Ss]creen)?"}, monitor="DP-2", float=true', sub)
         self.assertEqual(self.writes()[1][2], lua.replace("enabled=true", "enabled=false"))
         self.run.reset_mock()
+        for where, effect in ((display.HIDDEN, '}, workspace="special:spice2tux silent", float'),
+                              (display.IN_PLACE, '}, float')):
+            with display.place_windows("spice64.exe", "DP-1", where):
+                self.assertIn(effect, self.writes()[-1][2])
+        self.run.reset_mock()
         with display.place_windows("spice64.exe", None, None):
             pass
         self.desktop("xrandr", xrandr())

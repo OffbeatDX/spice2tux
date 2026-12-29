@@ -682,20 +682,26 @@ def _temporary_change(change: _Change, log):
             print(f"Could not restore display settings ({err}).", file=log or sys.stderr, flush=True)
 
 
+HIDDEN, IN_PLACE = "", "."  # Not on any monitor, and where the game puts it.
+
+
 @contextlib.contextmanager
 def place_windows(exe_name: str, main: str | None, sub: str | None):
-    """Open the game on the main monitor and its subscreen on the other one, for as long as it runs.
+    """Open the game on the main monitor and its subscreen on the given one, for as long as it runs.
 
-    Hyprland opens them on the focused monitor instead, whatever position they ask for.
+    Hyprland opens them on the focused monitor instead, whatever position they ask for. With one monitor
+    it also puts the subscreen on top of a full screen game.
     """
     rules = []
     # Hyprland matches the whole class and title.
     match = f"class={json.dumps(re.escape(exe_name.lower()))}"
     if main:
         rules.append(("main", match, f'monitor="{main}"'))
-    if sub:  # After the main one, which matches both.
+    if sub is not None:  # After the main one, which matches both.
+        where = ('workspace="special:spice2tux silent", ' if sub == HIDDEN
+                 else "" if sub == IN_PLACE else f'monitor="{sub}", ')
         rules.append(("sub", match + ', title=".*[Ss]ub( [Ss]creen)?"',
-                      f'monitor="{sub}", float=true, no_initial_focus=true'))
+                      where + "float=true, no_initial_focus=true"))
 
     def apply(enabled: str) -> None:
         # Older versions and other kinds of config don't know this command, and then nothing changes.

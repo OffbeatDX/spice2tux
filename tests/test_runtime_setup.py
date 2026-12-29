@@ -63,6 +63,9 @@ def write(path, data=b""):
     return path
 
 
+os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)  # Launches here mustn't reach a real desktop.
+
+
 class RuntimeTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

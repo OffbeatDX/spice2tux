@@ -23,6 +23,9 @@ def setUpModule():
 
 
 
+os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)  # Launches here mustn't reach a real desktop.
+
+
 class LauncherTests(unittest.TestCase):
     def test_pcsc_filter_only_changes_game_environment(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp}, clear=True):
@@ -269,9 +272,9 @@ class LauncherTests(unittest.TestCase):
     def test_windows_go_to_their_monitors_unless_the_player_chose(self):
         two = {"A": display.Monitor(1920, 1080, 0, 0, 60.0), "B": display.Monitor(1920, 1080, 1920, 0, 60.0)}
 
-        def pick(model="KFC", monitors=two, panel=None, **options):
+        def pick(model="KFC", monitors=two, panel=None, args=(), **options):
             info = game.GameInfo(model, "G", model if model == "KFC" else None, Path("/m"), options, "")
-            return cli.window_monitors(info, monitors, panel)
+            return cli.window_monitors(info, monitors, panel, list(args))
 
         self.assertEqual(pick(), ("A", "B"))
         self.assertEqual(pick("MDX"), ("A", None))
@@ -280,7 +283,11 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(pick(windowpos="0,0"), (None, "B"))
         self.assertEqual(pick(panel="A"), ("A", None))
         self.assertEqual(pick(cfg=""), (None, None))
-        self.assertEqual(pick(monitors={"A": two["A"]}), (None, None))
+        self.assertEqual(pick(monitors={}), (None, None))
+        one = {"A": two["A"]}
+        self.assertEqual(pick(monitors=one), ("A", display.HIDDEN))
+        self.assertEqual(pick(monitors=one, args=["-sdvxwsubpos", "0,0"]), ("A", display.IN_PLACE))
+        self.assertEqual(pick(monitors=one, sdvxnosub=""), ("A", None))
 
     def test_kfc_stays_landscape_when_rotation_was_dropped(self):
         info = game.GameInfo("KFC", "G", "KFC", Path("/m"), {"autoorientation": "0"}, "")
