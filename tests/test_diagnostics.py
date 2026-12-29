@@ -129,7 +129,7 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(diagnostics.check_gstreamer_h264(), (False, ["GStreamer (libgstreamer-1.0.so.0)"]))
             self.assertGreater(run.call_args.kwargs["timeout"], 0)
         with mock.patch("subprocess.run", return_value=sp.CompletedProcess([], 3, "")):
-            self.assertEqual(diagnostics.check_gstreamer_h264(), (False, ["GStreamer check failed"]))
+            self.assertEqual(diagnostics.check_gstreamer_h264(), (None, ["GStreamer check failed"]))
 
     def probe(self, elements, check=diagnostics.check_gstreamer_h264):
         def inspect(cmd, **kwargs):
@@ -165,7 +165,7 @@ class ProbeTests(unittest.TestCase):
 
     def test_hung_gstreamer_probe_is_nonfatal(self):
         with mock.patch("subprocess.run", side_effect=sp.TimeoutExpired("python", 10)):
-            self.assertEqual(diagnostics.check_gstreamer_h264(), (False, ["GStreamer check failed or timed out"]))
+            self.assertEqual(diagnostics.check_gstreamer_h264(), (None, ["GStreamer check failed or timed out"]))
 
 
 class ChecklistTests(unittest.TestCase):
@@ -465,9 +465,14 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         report, ok = self.check_setup(DIRECTX, tools=("wine",), video=missing)
         self.assertFalse(ok)
         self.assertIn("Fix   Install GStreamer", report)
-        _, _, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True,
-                                        video=(False, ["GStreamer check failed or timed out"]))
-        detail = next(i for i in checks.items if i["id"] == "gstreamer")["detail"]
+        # A check that didn't finish doesn't mean anything is missing, so it never keeps anyone from playing.
+        report, ok, checks = self.check_setup(DIRECTX, tools=("wine",), gui=True,
+                                              video=(None, ["GStreamer check failed or timed out"]))
+        self.assertTrue(ok)
+        self.assertIn("Video (H.264)     unknown (GStreamer check failed or timed out)", report)
+        item = next(i for i in checks.items if i["id"] == "gstreamer")
+        self.assertEqual(item["status"], "recommended")
+        detail = item["detail"]
         self.assertIn("(GStreamer check failed or timed out.)", detail)
         self.assertNotIn("Missing", detail)
         # spicecfg, 32-bit games, and non-video games keep GStreamer optional.
@@ -509,7 +514,10 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                 self.assertEqual(check(model, wma=(True, []))[2]["status"], "ok")
                 self.wma.assert_called_once_with(pro=True)
         self.assertEqual(check("KFC", exe="spice.exe")[2]["status"], "recommended")
-        self.assertIn("(GStreamer check failed.)", check("KFC", wma=(False, ["GStreamer check failed"]))[2]["detail"])
+        _, ok, item = check("KFC", wma=(None, ["GStreamer check failed"]))
+        self.assertTrue(ok)
+        self.assertEqual(item["status"], "recommended")
+        self.assertIn("(GStreamer check failed.)", item["detail"])
         # Their packages can't decode WMA Pro, so the command isn't enough and Play can't wait for it.
         for family, source in (("fedora", "RPM Fusion"), ("opensuse", "Packman")):
             self.distro = diagnostics.DistroInfo(family, family)

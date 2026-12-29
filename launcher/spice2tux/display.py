@@ -180,8 +180,14 @@ def _wayland_monitors(raw: str, parse_output: Callable) -> dict[str, Monitor]:
 
 
 def parse_hyprland_monitors(raw: str, unscaled: bool = False) -> dict[str, Monitor]:
-    """Parse hyprctl monitors -j, in the order XWayland lists them."""
-    return _wayland_monitors(raw, lambda data: replace(_hyprland_output(data), **({"scale": 1.0} if unscaled else {})))
+    """Parse hyprctl monitors -j the way games see them. XWayland puts them side by side, whatever the real layout is."""
+    monitors = _wayland_monitors(raw, lambda data: replace(_hyprland_output(data),
+                                                           **({"scale": 1.0} if unscaled else {})))
+    x = 0
+    for name, mon in monitors.items():
+        monitors[name] = mon._replace(x=x, y=0)
+        x += mon.width
+    return monitors
 
 
 def _hyprland_monitors(raw: str) -> dict[str, Monitor]:

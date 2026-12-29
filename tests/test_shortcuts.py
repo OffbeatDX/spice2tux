@@ -341,6 +341,11 @@ class ShortcutTests(unittest.TestCase):
              f"gamescope -W 1920 -- %command% --game {shortcuts._double_quote(str(new))} -- -w"),
             (self.game, f'A="$HOME" %command% --fps --game "{self.game}" -- -e "{self.game}2/x"',
              f'A="$HOME" %command% --fps --game {shortcuts._double_quote(str(new))} -- -e "{self.game}2/x"'),
+            # Files in the folder keep their own quoting.
+            (self.game, f"""--game "{self.game}" -- -e '{self.game}/50% $x.xml' -k {plain}/a.dll""",
+             f"""--game {shortcuts._double_quote(str(new))} -- -e '{new}/50% $x.xml' -k {plain}/a.dll"""),
+            (plain, f"--game {plain} -- -e {plain}/prop/x.xml -k {plain}2/a.dll",
+             f"--game {shortcuts._double_quote(str(new))} -- -e {shortcuts._double_quote(str(new / 'prop/x.xml'))} -k {plain}2/a.dll"),
             (plain, f"--game {plain} --fps", f"--game {shortcuts._double_quote(str(new))} --fps"),
         ):
             with self.subTest(options=options):
@@ -380,6 +385,18 @@ class ShortcutTests(unittest.TestCase):
         quote = lambda value: shortcuts.desktop_exec_quote([value])
         self.assertEqual(shortcuts._follow_move('Exec=s --game "/games/a" -- -e /games/a2/x /games/a', old, inside, quote),
                          f'Exec=s --game "{inside}" -- -e /games/a2/x "{inside}"')
+        for old in (Path("/games/a"), Path("/games/a b"), Path("/games/50% $a's")):
+            for new in (Path("/mnt/b"), Path("/mnt/games/a/b c"), Path("/games/a/50% $b's")):
+                for file in ("prop/x.xml", "50% $x \"y's\\z.xml"):
+                    with self.subTest(old=old, new=new, file=file):
+                        line = lambda folder: "Exec=" + shortcuts.desktop_exec_quote(
+                            ["s", "--game", str(folder), "--", "-e", str(folder / file)])
+                        moved = shortcuts._follow_move(line(old), old, new, quote)
+                        self.assertEqual(moved.replace('"', ""), line(new).replace('"', ""))
+                        steam = lambda folder: shlex.join(["--game", str(folder), "--", "-e", str(folder / file)])
+                        moved = shortcuts._follow_move(steam(old), old, new, shortcuts._double_quote)
+                        # Python leaves the backslash in "\\$", unlike a shell.
+                        self.assertEqual(shlex.split(moved)[-1].replace("\\$", "$"), str(new / file))
 
     def test_moved_shortcuts_survive_links_and_a_move_back(self):
         apps = self.root / "applications"

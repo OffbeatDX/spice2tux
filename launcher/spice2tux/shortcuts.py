@@ -137,8 +137,28 @@ def _folder_argument(folder: Path, quote) -> str:
 
 
 def _follow_move(text: str, old: Path, new: Path, quote) -> str:
-    return re.sub(r"(?<![^\s=])" + _folder_argument(old, quote),
-                  lambda match: (match["option"] or "") + quote(str(new)), text)
+    """A command line with the old folder, and paths inside it, updated. The rest of a path keeps its own quoting."""
+    def double(folder: Path) -> str:
+        return quote(str(folder)).removeprefix('"').removesuffix('"')
+
+    def single(folder: Path) -> str:
+        return str(folder).replace("'", "'\"'\"'")
+
+    def follow(match: re.Match) -> str:
+        if rest := match["double"]:
+            return f'"{match["double_option"] or ""}{double(new)}/{rest}"'
+        if rest := match["single"]:
+            return f"'{match['single_option'] or ''}{single(new)}/{rest}'"
+        if rest := match["bare"]:
+            return f'"{double(new)}/{rest}"' if quote(str(new)).startswith('"') else f"{new}/{rest}"
+        return (match["option"] or "") + quote(str(new))
+
+    forms = "(?:" + "|".join(map(re.escape, dict.fromkeys((str(old), double(old))))) + ")"
+    inside = (rf"""|"(?P<double_option>--?[\w-]+=)?{forms}/(?P<double>(?:\\+.|[^"\\])+)"(?=\s|$)"""
+              rf"""|'(?P<single_option>--?[\w-]+=)?{re.escape(single(old))}/(?P<single>(?:[^']|'"'"')+)'(?=\s|$)"""
+              rf"""|{forms}/(?P<bare>[^\s"'\\]+)(?=\s|$)""")
+    # In one go, because the new place can contain the old one's path.
+    return re.sub(rf"(?<![^\s=])(?:{_folder_argument(old, quote)}{inside})", follow, text)
 
 
 def move_desktop_shortcuts(old: Path, new: Path, applications_dir: Path | None = None) -> int:

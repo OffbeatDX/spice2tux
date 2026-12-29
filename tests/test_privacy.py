@@ -30,7 +30,14 @@ class HideTests(unittest.TestCase):
             "Launching: wine spice64.exe -w -url example.test:80 -p ABC -card0 'a b' -ea":
                 "Launching: wine spice64.exe -w -url [hidden] -p [hidden] -card0 [hidden] -ea",
             "Running pre-launch script: /x.sh --api-token abc123 --password=hunter2":
-                "Running pre-launch script: /x.sh --api-token [hidden] --password=[hidden]",
+                "Running pre-launch script: /x.sh [hidden]",
+            "Running post-exit script: '/a b/x.sh' --password -Secret123": "Running post-exit script: '/a b/x.sh' [hidden]",
+            "Pre-launch script /x.sh '--password=a b c'\nPost-exit script  /y.sh": "Pre-launch script /x.sh [hidden]\nPost-exit script  /y.sh",
+            "Launching: wine spice64.exe -apipass='my' secret pass -w -obspass \"a\" b": "Launching: wine spice64.exe -apipass=[hidden] -w -obspass [hidden]",
+            "Launching: wine spice64.exe -apipass=\"my\"secret pass -obspass=''secret pass -p \"a\"b c -w":
+                "Launching: wine spice64.exe -apipass=[hidden] -obspass=[hidden] -p [hidden] -w",
+            "Pre-launch script '/x.sh a secret": "Pre-launch script [hidden]",
+            "Launching: wine spice64.exe -apipass -my secret words -w -p A B": "Launching: wine spice64.exe -apipass [hidden] -w -p [hidden]",
             '{"access_token": "abc.def", "n": 1}': '{"access_token": "[hidden]", "n": 1}',
             "Authorization: Bearer abc.def": "Authorization: [hidden]",
             "query:?X-Amz-Credential=abc%2F1&X-Amz-Signature=12ab&n=1": "query:?X-Amz-Credential=[hidden]",

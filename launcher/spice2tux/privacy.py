@@ -20,15 +20,21 @@ PRIVATE_OPTIONS = frozenset({
 })
 
 
-def _options(names: Iterable[str]) -> re.Pattern:
+def _options(names: Iterable[str], more: str = "") -> re.Pattern:
     return re.compile(r"(?<![\w-])(--?(?:sp2x-)?(?:" + "|".join(sorted(names, key=len, reverse=True)) +
-                      r")(?:[ \t]+|=))" + r"""("[^"\n]*"|'[^'\n]*'|\S+)""", re.I)
+                      r")(?:[ \t]+|=))" + r"""((?:"[^"\n]*"|'[^'\n]*'|\S+)""" + more + ")", re.I)
 
 
 _OPTION = _options(name for name in PRIVATE_OPTIONS if len(name) > 1)
 # Other programs use -p and -r for ordinary things, so only the launcher's own line counts.
 _LAUNCH_LINE = re.compile(r"^Launching:.*", re.M)
 _LAUNCH_OPTION = _options(name for name in PRIVATE_OPTIONS if len(name) == 1)
+# It has no quotes, so a value with spaces goes on until the next option.
+_LAUNCH_VALUE = _options(PRIVATE_OPTIONS, r"\S*(?:[ \t]+(?!-)\S+)*")
+# A player's own script, in the setup and in the log. Its arguments can be anything, so only the path is safe to show.
+_SCRIPT_LINE = re.compile(
+    r"^(Running (?:pre-launch|post-exit) script:[ \t]+|(?:Pre-launch|Post-exit) script[ \t]+)"
+    r"""((?:[^\s"'\\]|\\.|"(?:\\.|[^"\\\n])*"|'[^'\n]*')*)([^\n]*)""", re.M)
 _SCRIPT_OPTION = re.compile(
     r"(?<![\w-])(--?(?:[\w-]{0,30}[-_])?(?:pass(?:word|wd|phrase)?|token|secret|key)[ \t]+)"
     r"""("[^"\n]*"|'[^'\n]*'|(?!-)\S+)""", re.I)
@@ -141,6 +147,10 @@ def _hide_option(match: re.Match) -> str:
     return match[0] if _masked(value) or _stays(value) else match[1] + HIDDEN
 
 
+def _hide_script(match: re.Match) -> str:
+    return match[0] if not match[3].strip() else match[1] + (match[2] and match[2] + " ") + HIDDEN
+
+
 def _hide_credential(match: re.Match) -> str:
     value = match[2]
     if _masked(_split_end(value)[0]):
@@ -205,8 +215,9 @@ def hide(text: str, private: Iterable[str] = (), home: Path | None = None) -> st
         text = re.sub(r"([\\/]media[\\/]+)" + re.escape(home.name) + r"(?![\w.-])", rf"\1{HIDDEN}", text)
     text = _USER.sub(rf"\1{HIDDEN}", text)
     values = sorted({*private, *find_private(text)}, key=len, reverse=True)
+    text = _SCRIPT_LINE.sub(_hide_script, text)
     text = _URL.sub(_hide_url, text)
-    text = _LAUNCH_LINE.sub(lambda line: _LAUNCH_OPTION.sub(_hide_option, line[0]), text)
+    text = _LAUNCH_LINE.sub(lambda line: _LAUNCH_VALUE.sub(_hide_option, line[0]), text)
     for pattern in (_OPTION, _SCRIPT_OPTION):
         text = pattern.sub(_hide_option, text)
     text = _EMAIL.sub(lambda match: match[0] if match[0].endswith(_UNIT) else HIDDEN, text)
