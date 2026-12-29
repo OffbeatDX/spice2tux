@@ -277,6 +277,11 @@ def card_reader_fix_commands(sc: pcsc.PcscStatus) -> list[str]:
     return commands
 
 
+def pcscd_needs_starting(sc: pcsc.PcscStatus) -> bool:
+    """Whether the player has to start the service, because only systemd is supported here."""
+    return not sc.socket_present and not _has_systemd()
+
+
 def _as_sudo(commands: list[str]) -> list[str]:
     # The shell opening a system file must also run as root.
     return [f"sudo sh -c {shlex.quote(cmd)}" if ">" in cmd else f"sudo {cmd}" for cmd in commands]
@@ -437,11 +442,15 @@ def apply_card_reader_fix(sc: pcsc.PcscStatus, approved: list[str] | None = None
     """`approved` is what the player was shown. Never run anything else as root."""
     commands = card_reader_fix_commands(sc)
     if not commands:
+        if pcscd_needs_starting(sc):
+            return False, "Start your system’s pcscd service to use your reader."
         return True, "PC/SC card reader setup already looks good."
     if approved is not None and approved != commands:
         return False, _CHANGED
     if problem := _run_as_root(commands, "PC/SC repair", "the PC/SC card reader"):
         return False, problem
+    if pcscd_needs_starting(sc):
+        return True, "PC/SC setup updated. Start your system’s pcscd service, reconnect the reader and run --check."
     return True, "PC/SC setup updated. Reconnect the reader and run --check."
 
 

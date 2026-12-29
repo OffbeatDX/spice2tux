@@ -1115,6 +1115,15 @@ class LaunchScriptTests(unittest.TestCase):
         self.assertEqual(self.launch(pre=False, post=False), 0)
         self.assertEqual(self.steps(), ["rotate A", "game", "restore"])
 
+    def test_spice2x_leaves_a_screen_another_game_is_using(self):
+        self.info = game.GameInfo("KFC", "F", "KFC", self.root, {"autoorientation": "1"}, "")
+        lock = config.data_root() / "display.lock"
+        lock.parent.mkdir(parents=True)
+        with (display.claim(lock), mock.patch.object(cli, "build_spice_args", side_effect=RuntimeError) as build,
+              self.assertRaises(RuntimeError)):
+            self.launch("-autoorientation", "1", pre=False, post=False)
+        self.assertTrue(build.call_args.kwargs["host_rotated"])
+
     def test_a_folder_of_other_files_never_becomes_a_prefix(self):
         documents = self.root / "Documents"
         documents.mkdir()

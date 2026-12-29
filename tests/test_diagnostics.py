@@ -249,6 +249,15 @@ class CardReaderTests(unittest.TestCase):
         run.assert_called_once()
         script = "\n".join(diagnostics.card_reader_fix_commands(self.both))
         self.assertEqual(run.call_args.args[0], ["pkexec", "sh", "-eu", "-c", script])
+        with mock.patch.object(diagnostics, "_has_systemd", return_value=False):
+            run.reset_mock()
+            ok, message = diagnostics.apply_card_reader_fix(self.healthy._replace(socket_present=False))
+            self.assertFalse(ok)
+            self.assertIn("pcscd", message)
+            run.assert_not_called()
+            ok, message = diagnostics.apply_card_reader_fix(self.both)
+            self.assertTrue(ok)
+            self.assertIn("pcscd", message)
 
     def test_pkexec_failure(self):
         with (
@@ -1007,13 +1016,15 @@ class LauncherDiagnosticsTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn(f"no usable readers (ignored: {key})", report)
 
-    def test_inactive_installed_pcscd_on_void(self):
+    def test_inactive_installed_pcscd_without_systemd(self):
         self.reader = self.reader._replace(socket_present=False)
-        self.distro = diagnostics.DistroInfo("void", "Void Linux")
-        report, ok = self.check_setup(DIRECTX, tools=("wine", "pcscd", "cabextract"))
-        self.assertTrue(ok)
-        self.assertIn("runit", report)
-        self.assertNotIn("--fix-card-reader", report)
+        for family, name, advice in (("void", "Void Linux", "runit"), ("unknown", "Other", "start your system's pcscd")):
+            self.distro = diagnostics.DistroInfo(family, name)
+            with mock.patch.object(diagnostics, "_has_systemd", return_value=False):
+                report, ok = self.check_setup(DIRECTX, tools=("wine", "pcscd", "cabextract"))
+            self.assertTrue(ok)
+            self.assertIn(advice, report)
+            self.assertNotIn("--fix-card-reader", report)
         self.assertNotIn(diagnostics.install_hint("void", "pcsc"), report)
 
     def prop_check(self, key):

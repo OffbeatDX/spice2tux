@@ -1199,11 +1199,11 @@ def inspect_setup(
                      + ("" if gui else "; optional for -scard"))
         if missing_pcscd:
             notes.append("For card readers, install pcscd and the CCID driver." + hint("pcsc"))
-    if sc.pn533_conflict or not sc.socket_present:
-        if distro.family == "void" and not sc.socket_present:
-            notes.append("On Void, enable the pcscd service with runit.")
-        else:
-            notes.append("Run spice2tux --fix-card-reader to configure PC/SC for -scard.")
+    if diagnostics.card_reader_fix_commands(sc):
+        notes.append("Run spice2tux --fix-card-reader to configure PC/SC for -scard.")
+    if diagnostics.pcscd_needs_starting(sc):
+        notes.append("On Void, enable the pcscd service with runit." if distro.family == "void"
+                     else "For card readers, start your system's pcscd service.")
 
     controllers = lights.find()
     asked = lights.requested(state_dir)
@@ -1591,8 +1591,9 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
                     monitors, host_rotated = stack.enter_context(
                         display.temporary_orientation(monitors, orient, display.list_monitors, log)
                     )
-                # Wine can't rotate a screen whose modes it emulates, and spice2x stops if it asks.
-                host_rotated = host_rotated or not info.profile
+                # spice2x mustn't turn a screen another game is using. Wine also can't rotate one
+                # whose modes it emulates, and spice2x stops if it asks.
+                host_rotated = host_rotated or not owns_display or not info.profile
 
         synced_refresh = bool(refresh_hz) and stack.enter_context(
             display.temporary_refresh(monitors, request_refresh, log=log, hz=refresh_hz)
