@@ -1187,14 +1187,18 @@ class LaunchScriptTests(unittest.TestCase):
 
         with mock.patch.object(cli, "finish_idle_wine") as finish:
             self.launch(pre=False, post=False)
-            finish.assert_not_called()  # The screen was already the right way up.
             self.launch(pre=False, post=False)
-            finish.assert_called_once()  # A quick relaunch could still see the last game's layout.
-            finish.reset_mock()
-            os.utime(config.data_root() / "display.lock", (0, 0))
+            finish.assert_not_called()  # The screen was already the right way up.
             with mock.patch.object(display, "temporary_orientation", turned):
                 self.launch(pre=False, post=False)
             finish.assert_called_once()
+            finish.reset_mock()
+            self.launch(pre=False, post=False)
+            finish.assert_called_once()  # A quick relaunch could still see the last game's layout.
+            finish.reset_mock()
+            os.utime(config.data_root() / "display-turned-back", (0, 0))
+            self.launch(pre=False, post=False)
+            finish.assert_not_called()
 
     def test_spice2x_never_rotates_a_wayland_screen(self):
         self.info = game.GameInfo("KFC", "F", "KFC", self.root, {"autoorientation": "0"}, "")

@@ -1666,21 +1666,23 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         refresh_hz = None if "cfg" in info.options else main_refresh(opts, info)
         request_refresh = bool(refresh_hz) and not opts.get("keep-refresh")
         orient = None if "cfg" in info.options else display.requested_orientation(info.options)
-        display_lock = config.data_root() / "display.lock"
+        turned_back = config.data_root() / "display-turned-back"
         with contextlib.suppress(OSError):
-            if time.time() - display_lock.stat().st_mtime < 15:  # The last game's screen only just turned back.
+            if time.time() - turned_back.stat().st_mtime < 15:  # The last game's screen only just turned back.
                 finish_idle_wine(wine, boot_env, log)
         if orient is not None or request_refresh:
-            owns_display = stack.enter_context(display.claim(display_lock, log))
+            owns_display = stack.enter_context(display.claim(config.data_root() / "display.lock", log))
             request_refresh = request_refresh and owns_display
             if orient is not None:
                 if owns_display:
                     before = monitors
-                    stack.callback(_touch, display_lock)
+                    turned = contextlib.ExitStack()
+                    stack.push(turned)
                     monitors, host_rotated = stack.enter_context(
                         display.temporary_orientation(monitors, orient, display.list_monitors, log)
                     )
                     if monitors != before:
+                        turned.callback(_touch, turned_back)  # Runs after the screen is back.
                         finish_idle_wine(wine, boot_env, log)
                 # spice2x mustn't turn a screen another game is using. Wine also can't rotate one
                 # whose modes it emulates or one on Wayland, and spice2x stops if it asks.
