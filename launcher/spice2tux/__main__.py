@@ -230,6 +230,19 @@ def subscreen_monitor(monitors: dict[str, display.Monitor], panel: str | None) -
     return panel or next(iter(list(monitors)[1:]), None)
 
 
+def window_monitors(info: game.GameInfo, monitors: dict[str, display.Monitor],
+                    panel: str | None) -> tuple[str | None, str | None]:
+    """The monitors for the game and its subscreen, or None where the player chose or there's no choice."""
+    given = info.options.keys()
+    if "cfg" in given or len(monitors) < 2:
+        return None, None
+    main = next(iter(monitors))
+    sub = subscreen_monitor(monitors, panel)
+    if not info.has_subscreen or sub == main or sub not in monitors or any("wsub" in key for key in given):
+        sub = None
+    return (main if given.isdisjoint({"monitor", "mainmonitor", "windowpos"}) else None), sub
+
+
 def touch_monitors(monitors: dict[str, display.Monitor]) -> str:
     """The real monitors, from the main one's corner, for the subscreen touch plugin."""
     main = next(iter(monitors.values()), None)
@@ -568,6 +581,11 @@ def set_controller_mode(wine: str, env: dict[str, str], mode: str, game_dir: Pat
 
 
 LAST_WINE = ".spice2tux-wine"
+
+
+def _touch(path: Path) -> None:
+    with contextlib.suppress(OSError):
+        path.touch()
 
 
 def finish_idle_wine(wine: str, env: dict[str, str], log) -> None:
@@ -1648,12 +1666,17 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
         refresh_hz = None if "cfg" in info.options else main_refresh(opts, info)
         request_refresh = bool(refresh_hz) and not opts.get("keep-refresh")
         orient = None if "cfg" in info.options else display.requested_orientation(info.options)
+        display_lock = config.data_root() / "display.lock"
+        with contextlib.suppress(OSError):
+            if time.time() - display_lock.stat().st_mtime < 15:  # The last game's screen only just turned back.
+                finish_idle_wine(wine, boot_env, log)
         if orient is not None or request_refresh:
-            owns_display = stack.enter_context(display.claim(config.data_root() / "display.lock", log))
+            owns_display = stack.enter_context(display.claim(display_lock, log))
             request_refresh = request_refresh and owns_display
             if orient is not None:
                 if owns_display:
                     before = monitors
+                    stack.callback(_touch, display_lock)
                     monitors, host_rotated = stack.enter_context(
                         display.temporary_orientation(monitors, orient, display.list_monitors, log)
                     )
@@ -1817,6 +1840,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
 
         if info.model == "LDJ" and "cfg" not in info.options:
             stack.enter_context(watch_iidx_mode(log_path))
+        stack.enter_context(display.place_windows(exe_name, *window_monitors(info, monitors, opts.get("panel"))))
         audio_started = time.monotonic()
         for attempts_left in (2, 1, 0):
             rc = 0

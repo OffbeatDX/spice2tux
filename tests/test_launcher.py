@@ -266,6 +266,22 @@ class LauncherTests(unittest.TestCase):
         alone = {"B": right["B"]}
         self.assertIn("-windowpos 875,0 -sdvxwsubsize 875,492 -sdvxwsubpos 1685,948", args("KFC", alone))
 
+    def test_windows_go_to_their_monitors_unless_the_player_chose(self):
+        two = {"A": display.Monitor(1920, 1080, 0, 0, 60.0), "B": display.Monitor(1920, 1080, 1920, 0, 60.0)}
+
+        def pick(model="KFC", monitors=two, panel=None, **options):
+            info = game.GameInfo(model, "G", model if model == "KFC" else None, Path("/m"), options, "")
+            return cli.window_monitors(info, monitors, panel)
+
+        self.assertEqual(pick(), ("A", "B"))
+        self.assertEqual(pick("MDX"), ("A", None))
+        self.assertEqual(pick(sdvxnosub=""), ("A", None))
+        self.assertEqual(pick(sdvxwsubpos="0,0"), ("A", None))
+        self.assertEqual(pick(windowpos="0,0"), (None, "B"))
+        self.assertEqual(pick(panel="A"), ("A", None))
+        self.assertEqual(pick(cfg=""), (None, None))
+        self.assertEqual(pick(monitors={"A": two["A"]}), (None, None))
+
     def test_kfc_stays_landscape_when_rotation_was_dropped(self):
         info = game.GameInfo("KFC", "G", "KFC", Path("/m"), {"autoorientation": "0"}, "")
         given = ["-autoorientation", "0"]
@@ -1172,6 +1188,10 @@ class LaunchScriptTests(unittest.TestCase):
         with mock.patch.object(cli, "finish_idle_wine") as finish:
             self.launch(pre=False, post=False)
             finish.assert_not_called()  # The screen was already the right way up.
+            self.launch(pre=False, post=False)
+            finish.assert_called_once()  # A quick relaunch could still see the last game's layout.
+            finish.reset_mock()
+            os.utime(config.data_root() / "display.lock", (0, 0))
             with mock.patch.object(display, "temporary_orientation", turned):
                 self.launch(pre=False, post=False)
             finish.assert_called_once()

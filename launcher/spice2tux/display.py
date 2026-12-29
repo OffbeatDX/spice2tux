@@ -440,10 +440,11 @@ def _apply_kde_layout(before: dict[str, KScreenLayout], after: dict[str, KScreen
 
 
 class _Change(NamedTuple):
-    before: _Output | dict[str, KScreenLayout] | str
-    after: _Output | dict[str, KScreenLayout] | str
+    before: _Output | dict[str, _Output] | dict[str, KScreenLayout] | str
+    after: _Output | dict[str, _Output] | dict[str, KScreenLayout] | str
     read: Callable
     apply: Callable
+    wake_xwayland: bool = False
 
 
 def _kde_change(name: str, orient_code: str | None, hz: int) -> _Change:
@@ -487,26 +488,55 @@ def _read_output(tool: str, name: str) -> _Output:
     return _wlr_output(data)
 
 
-def _set_hyprland_output(name: str, new: _Output) -> None:
-    mode, position = f"{new.width}x{new.height}@{new.hz}", f"{new.x}x{new.y}"
-    transform = _TRANSFORMS.index(new.transform)
+def _set_hyprland_outputs(outputs: dict[str, _Output]) -> None:
+    keywords, lua = [], []
+    for name, new in outputs.items():
+        mode, position = f"{new.width}x{new.height}@{new.hz}", f"{new.x}x{new.y}"
+        transform = _TRANSFORMS.index(new.transform)
+        keywords.append(f"{name},{mode},{position},{new.scale},transform,{transform}")
+        lua.append(f'hl.monitor({{output="{name}", mode="{mode}", position="{position}", '
+                   f'scale={new.scale}, transform={transform}}})')
+    keyword = (["keyword", "monitor", *keywords] if len(keywords) == 1
+               else ["--batch", " ; ".join(f"keyword monitor {spec}" for spec in keywords)])
     # Hyprland with a Lua config refuses the first command, and older versions don't know the second.
-    # hyprctl exits with 0 either way, so go by its answer.
-    for args in (["keyword", "monitor", f"{name},{mode},{position},{new.scale},transform,{transform}"],
-                 ["eval", f'hl.monitor({{output="{name}", mode="{mode}", position="{position}", '
-                          f'scale={new.scale}, transform={transform}}})']):
-        answer = sp.run(["hyprctl", *args], check=True, timeout=8, stdout=sp.PIPE, text=True).stdout.strip()
-        if answer == "ok":
+    # hyprctl exits with 0 either way, so go by its answers.
+    for args in (keyword, ["eval", " ".join(lua)]):
+        out = sp.run(["hyprctl", *args], check=True, timeout=8, stdout=sp.PIPE, text=True).stdout
+        answers = {line.strip() for line in out.splitlines() if line.strip()}
+        if answers == {"ok"}:
             return
-        if answer != "unknown request":
+        if answers != {"unknown request"}:
             break
-    raise RuntimeError(f"hyprctl: {answer}")
+    raise RuntimeError(f"hyprctl: {out.strip()}")
+
+
+def _hyprland_layout() -> dict[str, _Output]:
+    return {data["name"]: _hyprland_output(data) for data in json.loads(_query("hyprctl"))
+            if not data.get("disabled") and data.get("mirrorOf") in (None, "none", "")}
+
+
+def _set_hyprland_layout(before: dict[str, _Output], after: dict[str, _Output]) -> None:
+    _set_hyprland_outputs({name: new for name, new in after.items() if new != before[name]})
+
+
+def _rotate_hyprland_layout(before: dict[str, _Output], name: str, transform: str) -> dict[str, _Output]:
+    """Turn one monitor and move the ones right of it or below it, so none of them overlap."""
+    def screen(output: _Output) -> KScreenLayout:
+        w, h = round(output.width / output.scale), round(output.height / output.scale)
+        if output.transform in _PORTRAIT:
+            w, h = h, w
+        return KScreenLayout(8 if output.transform in _PORTRAIT else 1, output.x, output.y, w, h, output.scale)
+
+    moved = compute_rotated_layout({key: screen(output) for key, output in before.items()}, name,
+                                   8 if transform in _PORTRAIT else 1)
+    after = {key: replace(output, x=moved[key].x, y=moved[key].y) for key, output in before.items()}
+    return after | {name: replace(after[name], transform=transform)}
 
 
 def _set_output(tool: str, name: str, old: _Output, new: _Output) -> None:
     mode = f"{new.width}x{new.height}"
     if tool == "hyprctl":
-        _set_hyprland_output(name, new)
+        _set_hyprland_outputs({name: new})
         return
     if tool == "gdctl":
         args = [tool, "set", "--logical-monitor", "--primary", "--scale", str(new.scale),
@@ -567,9 +597,24 @@ def _change_for(monitors: dict[str, Monitor], orient_code: str | None, hz: int =
         if tool == "gdctl" and len(monitors) > 1:
             raise ValueError("gdctl requires a single display")
         after = replace(before, transform=target)
+        if tool == "hyprctl" and swaps and len(layout := _hyprland_layout()) > 1:
+            return _Change(layout, _rotate_hyprland_layout(layout, name, target),
+                           _hyprland_layout, _set_hyprland_layout, wake_xwayland=True)
 
     return _Change(before, after, lambda: _read_output(tool, name),
-                   lambda old, new: _set_output(tool, name, old, new))
+                   lambda old, new: _set_output(tool, name, old, new),
+                   wake_xwayland=tool == "hyprctl" and orient_code is not None)
+
+
+def _applied(now, new) -> bool:
+    if now == new:
+        return True
+    if isinstance(new, dict):
+        return now.keys() == new.keys() and all(_applied(now[name], new[name]) for name in new)
+    # Hyprland rounds advertised mode rates to fewer digits than the
+    # active rate. Remember the exact readback for the external-change guard.
+    return (isinstance(new, _Output) and abs(now.hz - new.hz) < 0.01
+            and all(_near(now.hz, hz) == _near(new.hz, hz) for hz in (60, 120)) and replace(now, hz=new.hz) == new)
 
 
 def _set_and_verify(change: _Change, old, new):
@@ -577,14 +622,19 @@ def _set_and_verify(change: _Change, old, new):
     for _ in range(20):
         time.sleep(0.1)
         now = change.read()
-        # Hyprland rounds advertised mode rates to fewer digits than the
-        # active rate. Remember the exact readback for the external-change guard.
-        if now == new:
-            return now
-        if (isinstance(new, _Output) and abs(now.hz - new.hz) < 0.01
-                and all(_near(now.hz, hz) == _near(new.hz, hz) for hz in (60, 120)) and replace(now, hz=new.hz) == new):
+        if _applied(now, new):
             return now
     raise RuntimeError("display did not apply the requested settings")
+
+
+def _nudge_rate(change: _Change):
+    def nudge(output: _Output) -> _Output:
+        return replace(output, hz=round(output.hz + 0.001, 3))
+
+    if isinstance(change.before, _Output):
+        return nudge(change.before)
+    return {name: nudge(output) if output.transform != change.after[name].transform else output
+            for name, output in change.before.items()}
 
 
 def _restore(change: _Change, applied, log) -> None:
@@ -605,7 +655,14 @@ def _restore(change: _Change, applied, log) -> None:
     if applied is not None and now is not None and now != applied:
         print("Display settings changed externally, leaving new settings.", file=log or sys.stderr)
         return
-    _set_and_verify(change, change.after, change.before)
+    previous = change.after
+    if change.wake_xwayland:
+        # Hyprland leaves XWayland thinking that the screen is still turned until another setting changes.
+        # Go back through a rate that's a hair off, which picks the same mode.
+        previous = _nudge_rate(change)
+        with contextlib.suppress(*_DISPLAY_ERRORS):
+            _set_and_verify(change, change.after, previous)
+    _set_and_verify(change, previous, change.before)
     if log is not None:
         print("Restored previous display settings.", file=log, flush=True)
 
@@ -623,6 +680,38 @@ def _temporary_change(change: _Change, log):
             _restore(change, applied, log)
         except _DISPLAY_ERRORS as err:
             print(f"Could not restore display settings ({err}).", file=log or sys.stderr, flush=True)
+
+
+@contextlib.contextmanager
+def place_windows(exe_name: str, main: str | None, sub: str | None):
+    """Open the game on the main monitor and its subscreen on the other one, for as long as it runs.
+
+    Hyprland opens them on the focused monitor instead, whatever position they ask for.
+    """
+    rules = []
+    # Hyprland matches the whole class and title.
+    match = f"class={json.dumps(re.escape(exe_name.lower()))}"
+    if main:
+        rules.append(("main", match, f'monitor="{main}"'))
+    if sub:  # After the main one, which matches both.
+        rules.append(("sub", match + ', title=".*[Ss]ub( [Ss]creen)?"',
+                      f'monitor="{sub}", float=true, no_initial_focus=true'))
+
+    def apply(enabled: str) -> None:
+        # Older versions and other kinds of config don't know this command, and then nothing changes.
+        with contextlib.suppress(OSError, sp.SubprocessError):
+            sp.run(["hyprctl", "eval", " ".join(
+                f'hl.window_rule({{name="spice2tux-{os.getpid()}-{name}", match={{{which}}}, {effects}, enabled={enabled}}})'
+                for name, which, effects in rules)], timeout=8, check=False, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+
+    if not rules or not os.getenv("HYPRLAND_INSTANCE_SIGNATURE") or not shutil.which("hyprctl"):
+        yield
+        return
+    try:
+        apply("true")
+        yield
+    finally:
+        apply("false")
 
 
 @contextlib.contextmanager
@@ -683,7 +772,9 @@ def temporary_orientation(monitors: dict[str, Monitor], orient_code: str, refres
             change = _change_for(monitors, orient_code)
             if change.before != change.after:
                 stack.enter_context(_temporary_change(change, log))
-                expected = change.after.monitor() if isinstance(change.after, _Output) else change.after[name]
+                expected = change.after if isinstance(change.after, _Output) else change.after[name]
+                if isinstance(expected, _Output):
+                    expected = expected.monitor()
                 landscape = expected.width > expected.height
                 for _ in range(20):
                     updated = refresh_monitors()
