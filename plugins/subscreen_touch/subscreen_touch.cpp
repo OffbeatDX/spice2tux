@@ -7,8 +7,11 @@
 // SPICE_TOUCH_MONITORS ("x,y,width,height;..." from the main monitor's corner) to undo that.
 //
 // A moving finger also makes more messages than the games read per frame. They pile up, and pop'n music's song
-// list ends up seconds behind, so only the newest position is kept. That is all this does in a window, where the
-// launcher gives no monitors.
+// list ends up seconds behind, so only the newest position is kept. Without monitors from the launcher, such as in a
+// window, that is all this does with touches, and only for pop'n music.
+//
+// spice2x ignores closing the subscreen. A touch gives it the focus, so a shortcut that closes the focused window
+// would do nothing. This closes the game instead.
 #include <windows.h>
 
 #include <cstdint>
@@ -42,7 +45,7 @@ struct Sdk {
 
 static constexpr uint32_t mouse_id = 0x5332;
 static Sdk sdk;
-static bool iidx, sdvx;
+static bool iidx, sdvx, popn;
 static bool full_screen;
 static HWND main_window, sub_window;
 static bool mouse_down, button_down;  // On the subscreen, and anywhere.
@@ -170,6 +173,10 @@ static LRESULT CALLBACK read_message(int code, WPARAM removed, LPARAM data) {
     if (code != HC_ACTION || removed != PM_REMOVE || skipping)
         return CallNextHookEx(nullptr, code, removed, data);
     MSG &message = *reinterpret_cast<MSG *>(data);
+    if (message.hwnd == sub_window && message.message == WM_SYSCOMMAND && (message.wParam & 0xfff0) == SC_CLOSE)
+        message.hwnd = main_window;
+    if (!full_screen && !popn)
+        return CallNextHookEx(nullptr, code, removed, data);
     skipping = true;
     skip_old_moves(message);
     skipping = false;
@@ -244,7 +251,7 @@ static DWORD WINAPI watch(void *) {
         return 0;
     const DWORD thread = GetWindowThreadProcessId(sub_window, nullptr);
     const bool ready = SetWindowsHookExW(WH_GETMESSAGE, read_message, nullptr, thread) != nullptr;
-    sdk.log(ready ? 1 : 2, "SpiceTouch", ready ? "passing on subscreen touches" : "couldn't watch the subscreen");
+    sdk.log(ready ? 1 : 2, "SpiceTouch", ready ? "watching the subscreen" : "couldn't watch the subscreen");
     return 0;
 }
 
@@ -260,7 +267,8 @@ extern "C" __declspec(dllexport) int __cdecl spice_sdk_entry_point(
     full_screen = monitor_count > 0;
     iidx = !std::strcmp(info.model, "LDJ");
     sdvx = !std::strcmp(info.model, "KFC");
-    if (!iidx && !sdvx && std::strcmp(info.model, "M39"))
+    popn = !std::strcmp(info.model, "M39");
+    if (!iidx && !sdvx && !popn)
         return 0;
     if (HANDLE thread = CreateThread(nullptr, 0, watch, nullptr, 0, nullptr))
         CloseHandle(thread);

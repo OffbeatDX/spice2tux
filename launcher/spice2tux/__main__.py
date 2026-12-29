@@ -335,8 +335,9 @@ def build_spice_args(
         defaults.extend(("-k", "SpiceXIF.dll"))
     if "cfg" not in given and inject_rec_fixes and info.model == "REC":
         defaults.extend(("-k", "SpiceREC.dll"))
-    if ("cfg" not in given and inject_sub_touch and len(monitors) > 1 and info.has_subscreen
-            and (info.profile == "M39" or not windowed)):
+    # LDJ opens a second window outside TDJ mode too. KFC's subscreen has its own window even with one monitor.
+    if ("cfg" not in given and inject_sub_touch and (info.has_subscreen or info.profile == "LDJ")
+            and (len(monitors) > 1 or (windowed and info.profile == "KFC"))):
         defaults.extend(("-k", "SpiceTouch.dll"))
 
     if info.model in ("MDX", "L44") and "cfg" not in given and audio.use_bridge("auto", info.options):
@@ -1862,16 +1863,16 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             inject_camera_hook=inject_camera,
             inject_xif_fixes=config.runtime_file(runtime, "plugins", "SpiceXIF.dll") is not None,
             inject_rec_fixes=config.runtime_file(runtime, "plugins", "SpiceREC.dll") is not None,
-            inject_sub_touch=config.runtime_file(runtime, "plugins", "SpiceTouch.dll") is not None,
+            inject_sub_touch=arch == "x64" and config.runtime_file(runtime, "plugins", "SpiceTouch.dll") is not None,
         )
-        env["SPICE_TOUCH_MONITORS"] = "" if windowed else touch_monitors(monitors)
+        env["SPICE_TOUCH_MONITORS"] = "" if windowed or not info.has_subscreen else touch_monitors(monitors)
         cmd = [wine, exe_name, *final_args]
         print("Launching:", " ".join(privacy.mask_args(cmd)), file=log, flush=True)
 
         if info.model == "LDJ" and "cfg" not in info.options:
             stack.enter_context(watch_iidx_mode(log_path))
         stack.enter_context(display.place_windows(exe_name, *window_monitors(
-            info, monitors, opts.get("panel"), final_args)))
+            info, monitors, opts.get("panel"), final_args), game="cfg" not in info.options))
         audio_started = time.monotonic()
         for attempts_left in (2, 1, 0):
             rc = 0

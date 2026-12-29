@@ -204,11 +204,12 @@ class LauncherTests(unittest.TestCase):
     def test_touch_plugin_loads_for_a_subscreen_on_a_second_monitor(self):
         one = {"A": display.Monitor(2560, 1440, 0, 0, 120.0)}
         two = one | {"B": display.Monitor(1920, 1080, 2560, 0, 60.0)}
-        # M39 needs it in a window too, or drags lag.
+        # It also closes the game along with the subscreen, so any second window needs it.
         for model, options, monitors, expected in (
-            ("LDJ", {"iidxtdj": ""}, two, True), ("LDJ", {"iidxtdj": "", "w": ""}, two, False),
-            ("LDJ", {"iidxtdj": ""}, one, False), ("LDJ", {}, two, False),
-            ("KFC", {}, two, True), ("KFC", {"w": ""}, two, False),
+            ("LDJ", {"iidxtdj": ""}, two, True), ("LDJ", {"iidxtdj": "", "w": ""}, two, True),
+            ("LDJ", {"iidxtdj": ""}, one, False), ("LDJ", {}, two, True), ("LDJ", {"cfg": ""}, two, False),
+            ("KFC", {}, two, True), ("KFC", {"w": ""}, two, True), ("KFC", {"w": ""}, one, True),
+            ("KFC", {}, one, False), ("MDX", {}, two, False),
             ("M39", {}, two, True), ("M39", {"w": ""}, two, True), ("M39", {"w": ""}, one, False),
         ):
             info = game.GameInfo(model, "A", model, Path("/m"), options, "")
@@ -1203,6 +1204,30 @@ class LaunchScriptTests(unittest.TestCase):
               self.assertRaises(RuntimeError)):
             self.launch("-autoorientation", "1", pre=False, post=False)
         self.assertTrue(build.call_args.kwargs["host_rotated"])
+
+    def test_a_second_window_gets_the_plugin_and_window_rules(self):
+        self.monitors |= {"B": display.Monitor(1920, 1080, 1920, 0, 60.0)}
+        self.script("wine", 'echo "$SPICE_TOUCH_MONITORS" >> trace\n')
+        plugin = self.root / "runtime/plugins/SpiceTouch.dll"
+        plugin.parent.mkdir(parents=True)
+        plugin.touch()
+        both = "0,0,1920,1080;1920,0,1920,1080"
+        # Touches only go through the plugin where the game shows its real subscreen.
+        for options, arch, touches, loads, is_game in (
+            ({}, "x64", "", True, True), ({}, "x86", "", False, True), ({"iidxtdj": ""}, "x64", both, True, True),
+            ({"iidxtdj": "", "w": ""}, "x64", "", True, True), ({"cfg": ""}, "x64", "", False, False),
+        ):
+            with (self.subTest(options=options, arch=arch),
+                  mock.patch.object(cli.game, "game_arch", return_value=arch),
+                  mock.patch.object(cli, "build_spice_args", return_value=[]) as build,
+                  mock.patch.object(display, "place_windows", return_value=contextlib.nullcontext()) as place):
+                self.info = game.GameInfo("LDJ", "A", "LDJ", self.root, options, "")
+                self.launch("--runtime", str(self.root / "runtime"), "--audio", "wasapi", "--keep-refresh",
+                            pre=False, post=False)
+                self.assertEqual(self.steps(), [touches])
+                self.assertEqual(place.call_args.kwargs["game"], is_game)
+                if is_game:
+                    self.assertEqual(build.call_args.kwargs["inject_sub_touch"], loads)
 
     def test_idle_wine_closes_after_the_screen_turned(self):
         @contextlib.contextmanager
