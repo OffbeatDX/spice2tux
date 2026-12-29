@@ -82,6 +82,18 @@ class CommandTests(unittest.TestCase):
                 self.assertIn(hint, self.invoke(*args, status=1))
         self.run_game.assert_not_called()
 
+    def test_one_fix_for_two_controllers_is_offered_once(self):
+        items = [{"id": "controller_lights", "label": name, "status": "recommended", "detail": detail,
+                  "action": "fix-lights", "action_label": "Fix Lights"}
+                 for name, detail in (("One", "Needs permission."), ("Two", "Set up its controls again."))]
+        output = io.StringIO()
+        with (mock.patch.object(web_gui, "_check", return_value={"items": items}), redirect_stdout(output),
+              mock.patch.object(commands, "confirm", return_value=False) as confirm):
+            commands.fix_problems(self.iidx, False, set())
+        confirm.assert_called_once()
+        self.assertIn("One: Needs permission.", output.getvalue())
+        self.assertIn("Two: Set up its controls again.", output.getvalue())
+
     def test_dxvk_goes_back_with_a_command(self):
         item = {"id": "dxvk", "label": "DXVK", "status": "ok", "detail": "Version 3.2.", "action": "switch-dxvk"}
         output = io.StringIO()

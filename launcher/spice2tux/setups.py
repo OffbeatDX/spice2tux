@@ -24,8 +24,9 @@ _CARDS = "spicetools_card_manager.json"
 _PATCHES = "spicetools_patch_manager.json"
 _FILES = (*_EXTRAS, _PATCHES, _CARDS)
 # What ties a game to a server or a player, by the names spice2x uses for flags and in spicecfg's file.
-_ACCOUNT = frozenset({"url", "urlslash", "http11", "p", "r", "card0", "card1", "pinmacro0", "pinmacro1",
-                      "apipass", "obspass"})
+# An EA3 config chosen with -e has a server and a PCBID too.
+_ACCOUNT = frozenset({"e", "url", "urlslash", "http11", "p", "r", "card0", "card1", "pinmacro0",
+                      "pinmacro1", "apipass", "obspass"})
 _TAG = r"""(?:[^<>"']|"[^"]*"|'[^']*')*"""
 _GAME = re.compile(rf"<game\b{_TAG}(?:(?<=/)>|(?<!/)>(?:[^<]|<(?!/?game\b))*</game>)")
 _OPTION = re.compile(rf"\s*<option\b{_TAG}(?:(?<=/)>|(?<!/)>\s*</option>)")
@@ -58,9 +59,10 @@ def _extra(roaming: Path, name: str) -> Path | None:
     return next((path for path in (roaming / "spice2x" / name, roaming / name) if path.is_file()), None)
 
 
-def _follow_options(data: bytes, old: Path, new: Path, model: str) -> tuple[bytes, list[str]]:
+def _follow_options(data: bytes, old: Path, new: Path, model: str, *, moved: bool = False) -> tuple[bytes, list[str]]:
     """spicecfg's settings with paths into the old folder updated, and the values of this game's options.
 
+    Card files only follow a game that `moved`. A copy can keep using the other installation's.
     Everything else stays exactly as spice2x wrote it, including device names that aren't valid UTF-8.
     """
     title = game.settings_name(model)
@@ -76,6 +78,8 @@ def _follow_options(data: bytes, old: Path, new: Path, model: str) -> tuple[byte
         nonlocal values
         others = list(values)
         text = re.sub(r'(<option\b[^>]*?\svalue=")([^"]*)(")', follow, match[0])
+        if moved:
+            text = re.sub(r'(\scardpath[12]\s*=\s*")([^"]*)(")', follow, text)
         name = re.match(r'<game\b[^>]*?\sname="([^"]*)"', match[0])
         # The file has settings for every game, so ignore files that only the others use.
         if title and not (name and html.unescape(name[1]) == title):
@@ -134,17 +138,17 @@ def _keep_account(data: bytes, own: bytes) -> bytes:
     return text.encode("utf-8", "surrogateescape")
 
 
-def _split_account(args: list[str]) -> tuple[list[str], list[str]]:
-    """Flags for spice2x, without and with the ones that belong to a server or a player."""
-    others, account = [], []
+def _split(args: list[str], keys: Iterable[str] = _ACCOUNT) -> tuple[list[str], list[str]]:
+    """Flags for spice2x without the given ones, and those. By default, they belong to a server or a player."""
+    others, found = [], []
     i = 0
     while i < len(args):
         key = game.canonical_key(args[i]) if args[i].startswith("-") and len(args[i]) > 1 else ""
         has_value = key in game.VALUE_OPTIONS or key in ("urlslash", "http11")
         size = 2 if has_value else 1
-        (account if key in _ACCOUNT else others).extend(args[i:i + size])
+        (found if key in keys else others).extend(args[i:i + size])
         i += size
-    return others, account
+    return others, found
 
 
 def _find(folder: Path, name: str) -> bool:
@@ -262,6 +266,18 @@ def _used(state_dir: Path, backup_id: str) -> None:
         os.utime(folder / f"{backup_id}.zip", ns=(max(time.time_ns(), last + 1_000_000),) * 2)
 
 
+def followed_files(old: Path, new: Path, state_dir: Path, saved: config.GameConfig, model: str) -> dict[Path, bytes]:
+    """The spicecfg settings of a game that moved, if they have paths into its old folder to update."""
+    changed = {}
+    for path in _setup_files(new, state_dir, saved):
+        if path.name not in _FILES and path.is_file():
+            data = path.read_bytes()
+            followed, _ = _follow_options(data, old, new, model, moved=True)
+            if followed != data:
+                changed[path] = followed
+    return changed
+
+
 def back_up(folder: Path, state_dir: Path, reason: str, *, source: str = "", also: Iterable[Path] = ()) -> str:
     """Keep the setup a game has now, and return the backup's ID. The caller holds the game's lock, and prunes."""
     root, saved = state_dir.resolve(), config.load_game_config(state_dir)
@@ -343,7 +359,7 @@ def compare(entry: config.GameEntry, backup: Backup, *, cards: bool = False) -> 
         if not drive or not path.is_relative_to(drive):
             continue
         if data is not None and before != folder and path.name not in _FILES:
-            data, _ = _follow_options(data, before, folder, entry.model)
+            data, _ = _follow_options(data, before, folder, entry.model, moved=True)
         if data == (path.read_bytes() if path.is_file() else None):
             continue
         if path.name == _CARDS:
@@ -459,10 +475,16 @@ def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path
     saved = replace(config.follow_move(before, old, new),
                     name=current.name, wine_prefix=current.wine_prefix, exe=current.exe)
     if not account:
-        saved.extra_spice_args = [*_split_account(saved.extra_spice_args)[0],
-                                  *_split_account(current.extra_spice_args)[1]]
+        saved.extra_spice_args = [*_split(saved.extra_spice_args)[0], *_split(current.extra_spice_args)[1]]
     source_prefix, target_prefix = _prefix(source_state, before), _prefix(target_state, saved)
     drive = _drive(target_state, saved)
+    settings = _spicecfg(old, source_prefix, before)
+    if not account:
+        place = _spicecfg(new, target_prefix, saved).resolve()
+        # The account can't be left out of a file that both games would use, or that is never changed here.
+        if place == settings.resolve() or not drive or not place.is_relative_to(drive):
+            saved.extra_spice_args = [*_split(saved.extra_spice_args, {"cfgpath"})[0],
+                                      *_split(current.extra_spice_args, {"cfgpath"})[1]]
     result = Copied()
     values = [*saved.extra_spice_args, *(config.follow_path(str(script), old, new)
                                          for command in (before.pre_launch, before.post_exit)
@@ -485,7 +507,6 @@ def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path
         files[destination.resolve()] = data
         return True
 
-    settings = _spicecfg(old, source_prefix, before)
     if settings.is_file() and settings.stat().st_size:
         result.controls = add(settings, _spicecfg(new, target_prefix, saved), follow=True)
     roaming, new_roaming = (game.spicecfg_path(folder, prefix, None).parent

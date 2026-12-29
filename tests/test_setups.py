@@ -591,6 +591,57 @@ class CopySetupTests(unittest.TestCase):
         self.assertIn("stay as they are", web_gui.restore_setup(self.new, first)[1])
         self.assertEqual((self.new / "my.xml").read_text(), "second")
 
+    def test_a_moved_game_keeps_its_files(self):
+        controls = self.controls(self.new, options=f'<option name="e" value="{self.new}/prop/ea3-config.xml"/>')
+        text = controls.read_text().replace("<options>", f'<keypads cardpath1="{self.new}/card.txt"/><options>')
+        controls.write_bytes(text.encode() + b"<!-- \x83\x5c -->")  # Device names aren't always UTF-8.
+        self.back_up(self.new)
+        before = controls.read_bytes()
+        moved = self.new.with_name("moved & new")
+        self.new.rename(moved)
+        with mock.patch.object(config, "_save_registry", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            web_gui._locate(self.new, moved)
+        self.assertEqual(controls.read_bytes(), before)
+        updated, _ = web_gui._locate(self.new, moved)
+        self.assertEqual(updated["model"], "LDJ")
+        after = (self.roaming(moved) / "spicetools.xml").read_bytes()
+        self.assertEqual(after, before.replace(str(self.new).encode(), str(moved).replace("&", "&amp;").encode()))
+        self.assertEqual(web_gui.list_backups(moved)[0]["changes"], [])
+        # Files in a prefix the player chose are theirs.
+        own = self.root / "own"
+        self.save(moved, wine_prefix=str(own))
+        theirs = game.spicecfg_path(moved, own, None)
+        theirs.parent.mkdir(parents=True)
+        theirs.write_bytes(after)
+        moved.rename(self.new)
+        web_gui._locate(moved, self.new)
+        self.assertEqual(theirs.read_bytes(), after)
+
+    def test_without_the_account_its_files_stay_behind_too(self):
+        shared = self.root / "shared.xml"
+        shared.write_text('<games><game name="Beatmania IIDX"><buttons><button name="theirs"/></buttons><options>'
+                          '<option name="url" value="http://theirs.example.test"/></options></game></games>')
+        ea3 = self.root / "ea3.xml"
+        ea3.write_text("<ea3><soft><model>KDZ</model></soft></ea3>")
+        self.controls(self.new, "own", '<option name="p" value="OWN"/>')
+        for path in (str(shared), "my.xml"):
+            with self.subTest(path):
+                (self.old / "my.xml").write_text(shared.read_text())
+                self.save(self.old, extra_spice_args=["-w", "-cfgpath", path, "-e", str(ea3)])
+                self.save(self.new, extra_spice_args=["-p", "MINE"])
+                web_gui.copy_setup(self.old, self.new, account=False)
+                self.assertEqual(self.load(self.new).extra_spice_args, ["-w", "-p", "MINE"])
+                copied = (self.roaming(self.new) / "spicetools.xml").read_text()
+                self.assertIn("theirs", copied)
+                self.assertNotIn("example.test", copied)
+                self.assertIn("OWN", copied)
+                self.assertIn("example.test", shared.read_text())
+        self.save(self.new, extra_spice_args=["-cfgpath", "own.xml"])
+        web_gui.copy_setup(self.old, self.new, account=False)
+        self.assertEqual(self.load(self.new).extra_spice_args, ["-w", "-cfgpath", "own.xml"])
+        web_gui.copy_setup(self.old, self.new)
+        self.assertEqual(self.load(self.new).extra_spice_args, ["-w", "-cfgpath", "my.xml", "-e", str(ea3)])
+
     def test_backups_follow_a_moved_game(self):
         self.save(self.new, extra_spice_args=["-k", f"{self.new}/hook.dll"])
         self.controls(self.new, options=f'<option name="x" value="{self.new}/x.dll"/>')

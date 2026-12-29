@@ -227,7 +227,9 @@ def sub_refresh(opts: dict, info: game.GameInfo,
 
 
 def subscreen_monitor(monitors: dict[str, display.Monitor], panel: str | None) -> str | None:
-    return panel or next(iter(list(monitors)[1:]), None)
+    """The chosen monitor, or the first other one if that isn't connected or is the main one now."""
+    others = list(monitors)[1:]
+    return panel if panel in others else next(iter(others), None)
 
 
 def _monitor_at(position: str, monitors: dict[str, display.Monitor]) -> str | None:
@@ -250,11 +252,10 @@ def window_monitors(info: game.GameInfo, monitors: dict[str, display.Monitor], p
         return None, None
     main = next(iter(monitors))
     sub = subscreen_monitor(monitors, panel)
-    if info.profile == "LDJ" and not info.is_tdj and len(monitors) > 1:
-        # It opens a second window here too, and both flicker if they share a monitor. A saved position or
-        # an unplugged monitor is only for TDJ mode's subscreen.
-        if sub == main or sub not in monitors:
-            sub = subscreen_monitor(monitors, None)
+    if info.profile == "LDJ" and not info.is_tdj:
+        # It opens a second window here too, and both flicker if they share a monitor. A saved position is only
+        # for TDJ mode's subscreen.
+        pass
     elif not info.has_subscreen:
         sub = None
     elif position := next((value for key, value in info.options.items() if "wsubpos" in key), None):
@@ -262,8 +263,6 @@ def window_monitors(info: game.GameInfo, monitors: dict[str, display.Monitor], p
     elif len(monitors) == 1:
         # Full screen has spice2x's own subscreen overlay. In a window, it may fit beside the game.
         sub = display.IN_PLACE if any("wsub" in arg for arg in (*given, *final_args)) else display.HIDDEN
-    elif sub == main or sub not in monitors:
-        sub = None
     return (main if given.isdisjoint({"monitor", "mainmonitor", "windowpos"}) else None), sub
 
 
@@ -390,8 +389,6 @@ def build_spice_args(
             # Wine counts from the main monitor's corner, not the desktop's.
             add("windowpos", f"{x - mon.x},{y - mon.y}")
 
-            if panel and (panel == main_name or panel not in monitors):
-                raise ValueError(f"Unknown secondary display: {panel}")
             sub_name = subscreen_monitor(monitors, panel)
             if sub_name and info.has_subscreen:
                 sub = monitors[sub_name]
@@ -831,14 +828,19 @@ def wma_sound(info: game.GameInfo, arch: str, runtime: Path, opts: dict) -> str:
     return ""
 
 
-def _missing_video_detail(missing: list[str], *, required: bool) -> str:
+def _gstreamer_state(ok: bool | None, missing: list[str]) -> str:
+    return "available" if ok else f"unknown ({missing[0]})" if ok is None else "missing " + ", ".join(missing)
+
+
+def _missing_video_detail(ok: bool | None, missing: list[str], *, required: bool) -> str:
     return _missing_gstreamer_detail(
+        ok,
         "Install GStreamer for in-game video playback; without it, videos can fail or crash the game."
         if required else "Install GStreamer for in-game H.264 video playback.", missing)
 
 
-def _missing_gstreamer_detail(lead: str, missing: list[str]) -> str:
-    if len(missing) == 1 and ("failed" in missing[0] or "timed out" in missing[0]):
+def _missing_gstreamer_detail(ok: bool | None, lead: str, missing: list[str]) -> str:
+    if ok is None:
         return f"{lead} ({missing[0]}.)"
     return f"{lead} Missing {', '.join(missing)}."
 
@@ -1089,10 +1091,11 @@ def inspect_setup(
                    "The game crashes when its videos change without this file. Reinstall Spice2Tux to add it.")
 
     video_ok, missing_video = diagnostics.check_gstreamer_h264()
-    lines.append("Video (H.264)     " + ("available" if video_ok else "missing " + ", ".join(missing_video)))
+    lines.append("Video (H.264)     " + _gstreamer_state(video_ok, missing_video))
     if not video_ok:
-        required = requires_gstreamer(info, arch)
-        detail = _missing_video_detail(missing_video, required=required)
+        # Not being able to check doesn't mean that anything is missing, so don't keep anyone from playing.
+        required = video_ok is False and requires_gstreamer(info, arch)
+        detail = _missing_video_detail(video_ok, missing_video, required=required)
         (errors if required else notes).append(detail + hint("gstreamer"))
         checks.add("gstreamer", "In-game video", "blocking" if required else "recommended",
                    detail, package="gstreamer")
@@ -1101,13 +1104,15 @@ def inspect_setup(
 
     if needs_wma := wma_sound(info, arch, runtime, opts):
         wma_ok, missing_wma = diagnostics.check_gstreamer_wma(pro=info.model != "LDJ")  # LDJ has WMA 2.
-        lines.append("Sound (WMA)       " + ("available" if wma_ok else "missing " + ", ".join(missing_wma)))
+        lines.append("Sound (WMA)       " + _gstreamer_state(wma_ok, missing_wma))
         if not wma_ok:
             detail = _missing_gstreamer_detail(
-                "Install GStreamer’s plugins for WMA sound; without them, songs and other sounds can be silent.", missing_wma)
+                wma_ok, "Install GStreamer’s plugins for WMA sound; without them, songs and other sounds can be silent.", missing_wma)
             if source := diagnostics.WMA_PRO_SOURCES.get(distro.family) if info.model != "LDJ" else None:
                 detail += " " + source
                 needs_wma = "recommended"  # The command alone can't fix it, so don't keep anyone from playing.
+            if wma_ok is None:
+                needs_wma = "recommended"
             (errors if needs_wma == "blocking" else notes).append(detail + hint("gstreamer"))
             checks.add("wma", "Game sound", needs_wma, detail, package="gstreamer")
         else:
@@ -1119,6 +1124,11 @@ def inspect_setup(
             for k, m in monitors.items()
         )
         lines.append(f"Displays          {desc}")
+        panel = opts.get("panel")
+        if panel and info.has_subscreen and panel not in list(monitors)[1:]:
+            notes.append(f"The touch panel can't use {panel}, because it " +
+                         ("is your main monitor." if panel in monitors else "isn't connected.") +
+                         (" The next monitor is used instead." if len(monitors) > 1 else ""))
     else:
         notes.append("No XRandR displays detected (Wayland native Wine or missing xrandr).")
     refresh_hz = None if "cfg" in info.options else main_refresh(opts, info)

@@ -1604,7 +1604,7 @@ function showSettings(game) {
   }
   const saved = game.config.panel;
   if (saved && !Array.from(panel.options).some(option => option.value === saved)) {
-    panel.add(new Option(saved + " (unavailable)", saved));
+    panel.add(new Option(saved + (saved === monitors[0]?.name ? " (main screen)" : " (unavailable)"), saved));
   }
   for (const field of fields) {
     if (field.type === "checkbox") field.checked = game.config[field.name];
@@ -1631,7 +1631,7 @@ function updateSettings(game) {
   const controls = $("settings").elements;
   const rate = monitor => monitor?.refresh_hz ? Math.round(monitor.refresh_hz) + " Hz" : "";
   const main = monitors[0], panel = controls.panel.value;
-  const sub = panel ? monitors.find(monitor => monitor.name === panel) : monitors[1];
+  const sub = monitors.slice(1).find(monitor => monitor.name === panel) || monitors[1];
   // Launch arguments can choose TDJ mode, so don't guess unless it's saved.
   $("refresh-default").textContent = "Automatic (" + (game.refresh_by_mode ? "120 Hz in TDJ, 60 Hz in LDJ" :
     game.auto_refresh ? game.auto_refresh + " Hz" : ["same as desktop", rate(main)].filter(Boolean).join(", ")) + ")";
@@ -2766,7 +2766,7 @@ function chooseLog(name) {
 const LEVEL = /^(\s{0,9}\[?[\d/.\- ]{0,24}?(\d\d:\d\d:\d\d)[\d.,]{0,9}\]?\s{0,9})?([IMWF])(:.*)$/;
 function paintLog(target, text) {
   const lines = text ? text.split("\n") : [];
-  target.replaceChildren(...lines.map(line => {
+  const paint = line => {
     const row = document.createElement("span"), match = LEVEL.exec(line);
     if (!match) {
       row.className = "none";
@@ -2785,7 +2785,9 @@ function paintLog(target, text) {
     letter.textContent = level;
     row.append(letter, rest);
     return row;
-  }));
+  };
+  target.replaceChildren();
+  for (const line of lines) target.append(paint(line));  // One by one, because a call can't have this many arguments.
 }
 
 async function readLog(path) {

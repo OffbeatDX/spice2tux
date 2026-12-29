@@ -230,17 +230,20 @@ for name in sys.argv[1:]:
 """
 
 
-def _check_gstreamer(core: tuple[str, ...], decoders: tuple[str, ...], decoder_name: str) -> tuple[bool, list[str]]:
-    """Whether every `core` element and at least one of the `decoders` is installed, with what's missing."""
+def _check_gstreamer(core: tuple[str, ...], decoders: tuple[str, ...], decoder_name: str) -> tuple[bool | None, list[str]]:
+    """Whether every `core` element and at least one of the `decoders` is installed, with what's missing.
+
+    None means it couldn't check, such as when GStreamer takes too long to look through its plugins the first time.
+    """
     try:
         result = sp.run([sys.executable, "-I", "-c", _GSTREAMER_PROBE, *core, *decoders],
                         stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.DEVNULL, text=True, timeout=10)
     except (OSError, sp.SubprocessError):
-        return False, ["GStreamer check failed or timed out"]
+        return None, ["GStreamer check failed or timed out"]
     if result.returncode == 2:
         return False, ["GStreamer (libgstreamer-1.0.so.0)"]
     if result.returncode != 0:
-        return False, ["GStreamer check failed"]
+        return None, ["GStreamer check failed"]
     found = set(result.stdout.splitlines())
     missing = [e for e in core if e not in found]
     if not any(e in found for e in decoders):
@@ -248,12 +251,12 @@ def _check_gstreamer(core: tuple[str, ...], decoders: tuple[str, ...], decoder_n
     return not missing, missing
 
 
-def check_gstreamer_h264() -> tuple[bool, list[str]]:
+def check_gstreamer_h264() -> tuple[bool | None, list[str]]:
     return _check_gstreamer(("qtdemux", "h264parse", "uridecodebin"),
                             ("avdec_h264", "openh264dec", "vah264dec", "vaapih264dec", "nvh264dec"), "H.264")
 
 
-def check_gstreamer_wma(*, pro: bool) -> tuple[bool, list[str]]:
+def check_gstreamer_wma(*, pro: bool) -> tuple[bool | None, list[str]]:
     """Wine opens WMA with the system's GStreamer. Proton does too, because it's started without its own script."""
     return _check_gstreamer(("asfdemux",), ("avdec_wmapro",) if pro else ("avdec_wmav2",),
                             "WMA Pro" if pro else "WMA")

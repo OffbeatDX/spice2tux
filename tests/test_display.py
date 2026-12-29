@@ -81,7 +81,11 @@ class ParserTests(unittest.TestCase):
         outputs = [dict(main, focused=False), {"disabled": True}, dict(main, name="DP-2", focused=True)]
         monitors = display.parse_hyprland_monitors(json.dumps(outputs))
         self.assertEqual(list(monitors), ["DP-1", "DP-2"])
-        self.assertEqual(monitors["DP-1"], display.Monitor(720, 1280, -720, 12, 59.94))
+        # XWayland puts them side by side, so games never see Hyprland's own positions.
+        self.assertEqual(list(monitors.values()), [display.Monitor(720, 1280, 0, 0, 59.94),
+                                                   display.Monitor(720, 1280, 720, 0, 59.94)])
+        unscaled = display.parse_hyprland_monitors(json.dumps(outputs), unscaled=True)
+        self.assertEqual(unscaled["DP-2"], display.Monitor(1080, 1920, 1080, 0, 59.94))
 
     def test_wlr_current_mode_position_and_primary(self):
         main = dict(json.loads(wlr(transform="90"))[0], position={"x": 12, "y": -800}, primary=True)

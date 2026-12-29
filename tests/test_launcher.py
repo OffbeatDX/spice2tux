@@ -267,6 +267,10 @@ class LauncherTests(unittest.TestCase):
                                side_effect=lambda mon: mon._replace(y=mon.y + 40, height=mon.height - 40)):
             info = game.GameInfo("KFC", "G", "KFC", Path("/m"), {"w": ""}, "")
             self.assertIn("-windowpos 886,40", " ".join(cli.build_spice_args([], info, right)))
+        # The chosen monitor can be unplugged, or be the main one after an update or a change to the layout.
+        info = game.GameInfo("LDJ", "G", "LDJ", Path("/m"), {"iidxtdj": "", "w": ""}, "")
+        for panel in ("B", "gone"):
+            self.assertEqual(cli.build_spice_args([], info, right, panel=panel), cli.build_spice_args([], info, right))
         alone = {"B": right["B"]}
         self.assertIn("-windowpos 875,0 -sdvxwsubsize 875,492 -sdvxwsubpos 1685,948", args("KFC", alone))
 
@@ -286,7 +290,9 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(pick(sdvxwsubpos="nonsense"), ("A", display.IN_PLACE))
         self.assertEqual(pick(sdvxwsubborderless=""), ("A", "B"))
         self.assertEqual(pick(windowpos="0,0"), (None, "B"))
-        self.assertEqual(pick(panel="A"), ("A", None))
+        for panel in ("A", "gone"):
+            self.assertEqual(pick(panel=panel), ("A", "B"))
+            self.assertEqual(pick(panel=panel, monitors={"A": two["A"]}), ("A", display.HIDDEN))
         self.assertEqual(pick(cfg=""), (None, None))
         self.assertEqual(pick(monitors={}), (None, None))
         one = {"A": two["A"]}
@@ -532,7 +538,9 @@ class LauncherTests(unittest.TestCase):
         self.assertIsNone(cli.sub_refresh({}, info(), monitors))
         self.assertEqual(cli.sub_refresh(sub, info(), monitors), ("B", 60))
         self.assertEqual(cli.sub_refresh(sub | {"panel": "C"}, info(), monitors), ("C", 60))
-        self.assertIsNone(cli.sub_refresh(sub | {"panel": "gone"}, info(), monitors))
+        for panel in ("gone", "A"):  # Never the game's own screen.
+            self.assertEqual(cli.sub_refresh(sub | {"panel": panel}, info(), monitors), ("B", 60))
+            self.assertIsNone(cli.sub_refresh(sub | {"panel": panel}, info(), {"A": monitors["A"]}))
         self.assertIsNone(cli.sub_refresh(sub, info(), {"A": monitors["A"]}))
         self.assertIsNone(cli.sub_refresh(sub, info(), {}))
         for target in (info(sdvxnosub=""), info("LDJ", "LDJ"), info("LDJ", "LDJ", iidxtdj="", iidxnosub=""),

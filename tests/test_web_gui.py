@@ -2647,6 +2647,11 @@ class ServerTests(IsolatedLibrary):
             c.panel.value = "DP-3";
             updateSettings(game);
             assert.equal(text("sub-refresh-default"), "Same as desktop (75 Hz)");
+            for (c.panel.value of ["DP-1", "gone"]) {
+                updateSettings(game);
+                assert.equal(text("sub-refresh-default"), "Same as desktop (60 Hz)");
+            }
+            c.panel.value = "DP-3";
             const other = {config: {}, default_audio_buffer: "", auto_audio: "WASAPI", auto_refresh: null, has_subscreen: false};
             updateSettings(other);
             assert.equal(text("refresh-default"), "Automatic (same as desktop, 144 Hz)");
@@ -2793,6 +2798,8 @@ class ServerTests(IsolatedLibrary):
             assert.equal(paint("Failed to load F:/games"), "none");
             paintLog($("log"), "a\\n\\nb");
             assert.equal($("log").children.length, 3);
+            paintLog($("log"), "I:x\\n".repeat(200000));
+            assert.equal($("log").children.length, 200001);
         """)
 
     @unittest.skipUnless(NODE, "Node.js is needed to exercise the page")

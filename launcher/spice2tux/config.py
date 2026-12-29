@@ -361,13 +361,18 @@ def move_game(old: Path, new: Path, *, path: Path | None = None) -> GameEntry:
                 rename(spare, source)
         elif target.is_dir():
             rename(target, source)  # Left from another game. This one has no settings yet.
-        settings = target / "config.json"
-        if settings.is_file():
-            cfg = load_game_config(target)
-            if (followed := follow_move(cfg, old, new)) != cfg:
-                undo.callback(_atomic_write, settings, settings.read_text(encoding="utf-8"))
-                save_game_config(target, followed)
         entry = entries[index]
+        settings = target / "config.json"
+        cfg = load_game_config(target)
+        followed = follow_move(cfg, old, new)
+        if settings.is_file() and followed != cfg:
+            undo.callback(_atomic_write, settings, settings.read_text(encoding="utf-8"))
+            save_game_config(target, followed)
+        if target.is_dir():
+            from . import setups  # It needs this module first.
+            for file, data in setups.followed_files(old, new, target, followed, entry.model).items():
+                undo.callback(setups._write, file, file.read_bytes())
+                setups._write(file, data)
         moved_from = dict.fromkeys([*entry.moved_from, str(old)])
         entries[index] = replace(entry, path=str(new), moved_from=list(moved_from))
         _claim(entries, index)

@@ -1,6 +1,6 @@
 """Discover local Wine/DXVK installations and install spice2x and Linux runtime components."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 import fcntl
 import hashlib
 from http.client import HTTPException
@@ -600,21 +600,35 @@ def _saved_dxvk(runtime: Path, *, previous: bool) -> dict[tuple[str, str], bytes
 
 
 def _write_dxvk(runtime: Path, folder: Path, versions: dict[bool, dict[tuple[str, str], bytes]]) -> None:
-    """Replace the previous DXVK (True), the current one (False) or both, in the order given."""
-    # Write everything before replacing anything, in case the disk is full.
-    with tempfile.TemporaryDirectory(dir=folder) as tmp:
-        for previous, dlls in versions.items():
-            for (arch, name), data in dlls.items():
-                (Path(tmp) / f"{previous}-{arch}-{name}").write_bytes(data)
-                dxvk_path(runtime, arch, name, previous=previous).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        for previous, dlls in versions.items():
-            for arch in ("x64", "x86"):
-                for name in _DXVK_DLLS:
-                    target = dxvk_path(runtime, arch, name, previous=previous)
-                    if (arch, name) in dlls:
-                        (Path(tmp) / f"{previous}-{arch}-{name}").replace(target)
-                    else:
-                        target.unlink(missing_ok=True)  # Its DLLs only work with others from the same version.
+    """Replace the previous DXVK (True), the current one (False) or both, completely or not at all."""
+    places = {(previous, arch, name): dxvk_path(runtime, arch, name, previous=previous)
+              for previous in versions for arch in ("x64", "x86") for name in _DXVK_DLLS}
+    # Write and copy everything before replacing anything, in case the disk is full.
+    with tempfile.TemporaryDirectory(dir=folder) as tmp, ExitStack() as undo:
+        new, old = Path(tmp) / "new", Path(tmp) / "old"
+        new.mkdir()
+        old.mkdir()
+        for key, target in places.items():
+            file = "-".join(map(str, key))
+            if target.is_file():
+                shutil.copy2(target, old / file)
+            if data := versions[key[0]].get(key[1:]):
+                (new / file).write_bytes(data)
+                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for key, target in places.items():
+            file = "-".join(map(str, key))
+            undo.callback(_move_or_remove, old / file, target, undoing=True)
+            _move_or_remove(new / file, target)  # DLLs only work with others from the same version.
+        undo.pop_all()  # Everything worked, so keep it.
+
+
+def _move_or_remove(source: Path, target: Path, *, undoing: bool = False) -> None:
+    """Put a file in its place, or leave nothing there if there's no such file."""
+    with suppress(OSError) if undoing else nullcontext():  # Then put back as much as possible.
+        if source.is_file():
+            source.replace(target)
+        else:
+            target.unlink(missing_ok=True)
 
 
 def latest_dxvk(*, api_url: str = _DXVK_API, timeout: int = 30) -> tuple[str, str, str]:

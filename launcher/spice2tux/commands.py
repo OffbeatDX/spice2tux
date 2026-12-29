@@ -451,10 +451,14 @@ def fix_problems(folder: Path, yes: bool, skipped: set[tuple[str, str]]) -> dict
             return result
         fixed = False
         for item in problems:
-            if not item.get("action"):
+            key = item["id"], item["status"]
+            if not item.get("action") or key in skipped:
                 continue
-            skipped.add((item["id"], item["status"]))  # Don't ask again if it's declined or doesn't help.
-            print(f"\n{MARKS[item['status']]} {item['label']}: {_advice(item, reference(folder))}")
+            skipped.add(key)  # Don't ask again if it's declined or doesn't help.
+            print()
+            for same in problems:  # One fix covers every controller with lights, but each can have its own warning.
+                if (same["id"], same["status"]) == key:
+                    print(f"{MARKS[same['status']]} {same['label']}: {_advice(same, reference(folder))}")
             # These change system files, and lights can reset the controls, so they always need an answer.
             # An update could replace a spice2x the player built.
             automatic = yes and item["action"] not in ("fix-card-reader", "fix-lights") and not item.get("update")

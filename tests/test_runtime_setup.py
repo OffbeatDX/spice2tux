@@ -684,6 +684,27 @@ class DxvkInstallTests(RuntimeTest):
         self.assertEqual(setup.find_dxvk(self.game, self.runtime, arch="x86", home=self.home),
                          (self.runtime / "dxvk/x32/d3d9.dll", "runtime"))
 
+    def test_failed_switch_puts_every_file_back(self):
+        root = self.runtime / "dxvk"
+        for folder, version in (("", "v2.5"), ("previous/", "v2.4")):
+            write(root / folder / "d3d9.dll", self.dll(version))
+            write(root / folder / "x32/d3d9.dll", self.dll(version, 0x014C))
+        write(root / "previous/d3d11.dll", self.dll("v2.4"))
+        before, replace = self.saved(), Path.replace
+        for fails in range(5):
+            done = []
+
+            def fail(source, target):
+                if source.parent.name == "new":
+                    done.append(target)
+                    if len(done) > fails:
+                        raise OSError("read-only")
+                return replace(source, target)
+
+            with self.subTest(fails), mock.patch.object(Path, "replace", fail), self.assertRaises(OSError):
+                setup.switch_dxvk(self.runtime)
+            self.assertEqual(self.saved(), before)
+
     def test_failed_update_changes_nothing(self):
         write(self.runtime / "dxvk/d3d9.dll", self.dll("v2.4"))
         with mock.patch.object(Path, "write_bytes", side_effect=OSError("disk full")), self.assertRaises(OSError):
@@ -693,13 +714,13 @@ class DxvkInstallTests(RuntimeTest):
         replace = Path.replace
 
         def interrupted(source, target):
-            if source.name.startswith("False"):
+            if source.parent.name == "new" and source.name.startswith("False"):
                 raise OSError("interrupted")
             return replace(source, target)
 
         with mock.patch.object(Path, "replace", interrupted), self.assertRaises(OSError):
             self.update(self.dll("v2.5"))
-        self.assertEqual(self.saved(), {"d3d9.dll": "2.4", "previous/d3d9.dll": "2.4"})
+        self.assertEqual(self.saved(), {"d3d9.dll": "2.4"})
 
     def test_reject_unsafe_or_invalid_dll_without_replacing_existing_copy(self):
         dest = write(self.runtime / "dxvk/d3d9.dll", b"existing")
