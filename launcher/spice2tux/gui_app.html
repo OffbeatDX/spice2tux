@@ -1334,13 +1334,10 @@ function showLightsOffer(hidden, busy, items) {
 
 function showAudioAdvice(hidden, busy) {
   const advice = selected.audio_advice;
-  const preset = $("settings").elements.audio_preset;
-  const frames = value => Array.from(preset.options).find(item => item.value === value)?.text.match(/\((\d+) frames/)?.[1];
-  const next = advice && frames(advice.preset);
-  $("audio-advice").hidden = hidden || !next;
-  if (!next) return;
-  const now = selected.config.audio_preset ? frames(selected.config.audio_preset) : selected.default_audio_buffer;
-  const different = now && now !== next;
+  $("audio-advice").hidden = hidden || !advice;
+  if (!advice) return;
+  const {frames: next, now} = advice;
+  const different = now !== next;
   const [title, text, keep, dismiss] = {
     try: ["Crackling sound?", "The sound dropped out " + (advice.sessions ? "in " + advice.sessions + " recent sessions" : "again") +
       ". A larger audio buffer, " + next + " frames" + (different ? " instead of " + now : "") +

@@ -194,6 +194,7 @@ class Backup:
     source: str  # The game a copy came from.
     folder: str  # Where the game was at the time.
     files: dict[str, bytes | None]  # By their place in the game's state folder. None means it wasn't there.
+    lights: list[str] | None = None  # Controllers that used their lights. Older backups don't say.
 
     @property
     def time(self) -> float:
@@ -251,7 +252,9 @@ def backups(state_dir: Path) -> list[Backup]:
                 about = json.loads(archive.read("backup.json"))
                 files = {name.removeprefix("files/"): archive.read(name) for name in archive.namelist()
                          if name.startswith("files/")} | {str(name): None for name in about["absent"]}
-            found.append(Backup(path.stem, *(str(about.get(key, "")) for key in ("reason", "source", "folder")), files))
+            ids = about.get("lights")
+            found.append(Backup(path.stem, *(str(about.get(key, "")) for key in ("reason", "source", "folder")), files,
+                                [str(i) for i in ids] if isinstance(ids, list) else None))
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, zipfile.BadZipFile, zlib.error):
             continue
     return found
@@ -288,10 +291,14 @@ def back_up(folder: Path, state_dir: Path, reason: str, *, source: str = "", als
     # A restore never changes the name or the prefix, so they don't make a setup different.
     settings = json.dumps(asdict(replace(saved, name="", wine_prefix="")), indent=2).encode()
     files = {path.relative_to(root).as_posix(): read(path)
-             for path in dict.fromkeys((*_setup_files(folder, state_dir, saved), *also))} | {"config.json": settings}
+             for path in dict.fromkeys((*_setup_files(folder, state_dir, saved),
+                                        *(root / name for name in config.SIZES), *also))} | {"config.json": settings}
+    # Controls only work with a controller's lights the way they were when it was set up.
+    drive = _drive(state_dir, saved)
+    lit = sorted(lights.control_ids(state_dir, drive.parent)) if drive else None
     kept = backups(state_dir)
     same = next((backup for backup in sorted(kept, key=lambda backup: backup.reason == "spicecfg")
-                 if backup.folder == str(folder) and files.keys() <= backup.files.keys()
+                 if backup.folder == str(folder) and lit in (None, backup.lights) and files.keys() <= backup.files.keys()
                  and all(data == (files[name] if name in files else read(root / name))
                          for name, data in backup.files.items())), None)
     # Opening spicecfg must never turn the way back from a copy or restore into one of its own backups.
@@ -300,9 +307,10 @@ def back_up(folder: Path, state_dir: Path, reason: str, *, source: str = "", als
         return same.id
     if same:  # It replaces that one, so it also has to keep files from a prefix that isn't in use now.
         files = same.files | files
+        lit = same.lights if lit is None else lit
     newest = int(kept[0].id) if kept else 0
     new_id = f"{max(int(time.time() * 1000), newest + 1):013}"
-    about = {"reason": reason, "source": source, "folder": str(folder),
+    about = {"reason": reason, "source": source, "folder": str(folder), "lights": lit,
              "absent": [name for name, content in files.items() if content is None]}
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
@@ -327,7 +335,9 @@ def prune(state_dir: Path, *keep: str) -> None:
         for often in (False, True):
             count = 0
             for backup in (backup for backup in found if (backup.reason == "spicecfg") == often):
-                repeated = often and any((other.folder, other.files) == (backup.folder, backup.files) for other in stay)
+                repeated = often and any(
+                    (other.folder, other.files, other.lights) == (backup.folder, backup.files, backup.lights)
+                    for other in stay)
                 if backup.id in keep or count < _KEEP and not repeated:
                     stay.append(backup)
                     count += 1
@@ -352,6 +362,11 @@ def compare(entry: config.GameEntry, backup: Backup, *, cards: bool = False) -> 
     drive = _drive(state_dir, saved)
     had_cards = any(data is not None and name.endswith(f"/{_CARDS}") for name, data in backup.files.items())
     for name, data in backup.files.items():
+        if name in config.SIZES:  # Buffers set in a terminal. They work with any prefix.
+            if data != ((root / name).read_bytes() if (root / name).is_file() else None):
+                change.files[root / name] = data
+                change.parts.append("launch settings")
+            continue
         try:
             path = (root / name).resolve()
         except (OSError, RuntimeError):
@@ -369,6 +384,12 @@ def compare(entry: config.GameEntry, backup: Backup, *, cards: bool = False) -> 
         change.files[path] = data
         change.parts.extend({_PATCHES: ["patches"], _CARDS: ["cards"]}.get(
             path.name, ["other spice2x settings"] if path.name in _EXTRAS else ["controls", "options"]))
+    if drive and backup.lights is not None and "controls" not in change.parts:
+        # The same controls stop working once a controller's lights are turned on.
+        settings = _spicecfg(folder, drive.parent, saved)
+        different = lights.planned_ids(state_dir, drive.parent) ^ set(backup.lights)
+        if settings.resolve().is_relative_to(drive) and any(lights.is_bound(i, settings) for i in different):
+            change.parts.append("controls")
     change.parts = list(dict.fromkeys(change.parts))
     return change
 
@@ -399,7 +420,10 @@ def restore(entry: config.GameEntry, backup_id: str, *, cards: bool = False) -> 
         with contextlib.suppress(OSError):
             audio_health.settings_changed(state_dir, entry.profile, change.saved)
             if "controls" in change.parts:
-                lights.request(state_dir, set())  # It was for the controls that this replaced.
+                if backup.lights is None:
+                    lights.request(state_dir, set())  # It was for the controls that this replaced.
+                else:
+                    lights.follow_controls(state_dir, state_dir / "prefix", set(backup.lights))
         return change, undo
 
 
@@ -489,7 +513,10 @@ def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path
     values = [*saved.extra_spice_args, *(config.follow_path(str(script), old, new)
                                          for command in (before.pre_launch, before.post_exit)
                                          if command and (script := hooks.script_path(command)))]
-    files: dict[Path, bytes] = {}
+    files: dict[Path, bytes | None] = {}
+    for name in config.SIZES:  # Buffers set in a terminal aren't in the other settings.
+        own = source_state / name
+        files[target_state.resolve() / name] = own.read_bytes() if own.is_file() else None
 
     def add(path: Path, destination: Path, follow: bool = False) -> bool:
         if path.resolve() == destination.resolve():
@@ -527,5 +554,5 @@ def _copy(source: config.GameEntry, target: config.GameEntry, source_state: Path
         audio_health.settings_changed(target_state, target.profile, saved)
         if result.controls:
             # A controller with lights has other names and buttons in spicecfg, so both have to move together.
-            lights.request(target_state, set(lights.enabled_ids(source_prefix)) - set(lights.enabled_ids(target_prefix)))
+            lights.follow_controls(target_state, target_prefix, lights.control_ids(source_state, source_prefix))
     return result

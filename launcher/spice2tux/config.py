@@ -220,6 +220,21 @@ def load_registry(path: Path | None = None) -> list[GameEntry]:
     return entries
 
 
+def linked_game(folder: Path) -> GameEntry | None:
+    """The saved game that this folder belongs to, if it moved here and left a link in its old place."""
+    with contextlib.suppress(OSError, RuntimeError):
+        new = folder.resolve()
+        entries = load_registry()
+        if new.is_dir() and not any(entry.path == str(new) for entry in entries):
+            found = []
+            for entry in entries:
+                with contextlib.suppress(OSError, RuntimeError):
+                    if Path(entry.path).resolve() == new:
+                        found.append(entry)
+            return found[0] if len(found) == 1 else None
+    return None
+
+
 def _save_registry(entries: list[GameEntry], path: Path | None) -> None:
     data = [asdict(entry) for entry in entries]
     _atomic_write(path or data_root() / "games.json", json.dumps(data, indent=2) + "\n")
@@ -332,8 +347,6 @@ def move_game(old: Path, new: Path, *, path: Path | None = None) -> GameEntry:
 
     If the new folder already has some from an earlier time, they swap places, so nothing is lost.
     """
-    entries = load_registry(path)
-    index = next(i for i, entry in enumerate(entries) if entry.path == str(old))
     source, target = _state_dir(old), _state_dir(new)
     with contextlib.ExitStack() as locks, contextlib.ExitStack() as undo:
         for folder in (source, target):
@@ -344,6 +357,11 @@ def move_game(old: Path, new: Path, *, path: Path | None = None) -> GameEntry:
                         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError:
                         raise ValueError("This game is still running. Close it, then try again.") from None
+        # Another launch can have moved it just before the locks.
+        entries = load_registry(path)
+        index = next((i for i, entry in enumerate(entries) if entry.path == str(old)), None)
+        if index is None:
+            raise ValueError("This game isn’t in your library anymore, or it just moved.")
 
         def rename(before: Path, after: Path) -> None:
             before.rename(after)

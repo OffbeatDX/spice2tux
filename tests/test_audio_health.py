@@ -110,6 +110,20 @@ class AdviceTests(unittest.TestCase):
         bad = session(dropouts=12)
         self.assertIsNone(self.advice(bad, bad))  # They win over every preset.
 
+    def test_advice_names_the_size_that_changes(self):
+        (self.state / "asio-buffer").write_text("64\n")
+        self.saved.audio_preset = "low"
+        for _ in range(2):
+            audio_health.record(self.state, session((32, 64), 12))
+        found = audio_health.advice_with_frames(self.state, "LDJ", self.saved)
+        self.assertEqual((found["preset"], found["frames"], found["now"]), ("balanced", 64, 32))
+        (self.state / "asio-buffer").unlink()
+        (self.state / "pw-quantum").write_text("128\n")
+        for _ in range(2):
+            audio_health.record(self.state, session((128, 32), 12))
+        found = audio_health.advice_with_frames(self.state, "LDJ", self.saved)
+        self.assertEqual((found["preset"], found["frames"], found["now"]), ("balanced", 64, 32))
+
     def test_trying_a_buffer_once(self):
         bad = session(dropouts=12)
         self.assertEqual(self.advice(bad, bad, session((32, 32), trial="low")), {"kind": "keep", "preset": "low"})

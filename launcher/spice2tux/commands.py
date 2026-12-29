@@ -46,6 +46,11 @@ def _describe(entries: list[config.GameEntry]) -> str:
 
 
 def find_game(query: str | None) -> Path:
+    """The folder of the game someone means, also after it moved and left a link in its old place."""
+    return web_gui.follow_link(_find_game(query))
+
+
+def _find_game(query: str | None) -> Path:
     entries = config.load_registry()
     if query is None:
         here = Path.cwd().resolve()
@@ -79,8 +84,8 @@ def find_game(query: str | None) -> Path:
     return Path(entry.path)
 
 
-def _saved_game(query: str | None) -> config.GameEntry:
-    folder = find_game(query)
+def _saved_game(query: str | None, *, follow: bool = True) -> config.GameEntry:
+    folder = find_game(query) if follow else _find_game(query)
     for entry in config.load_registry():
         if entry.path == str(folder):
             return entry
@@ -699,12 +704,20 @@ def _entry_at(query: str) -> config.GameEntry | None:
     return entries.get(os.path.abspath(path)) or entries.get(str(path.resolve()))
 
 
+def _known_game(query: str) -> config.GameEntry:
+    """A saved game, also if its folder is gone or it left a link in its old place."""
+    if entry := _entry_at(query):
+        folder = str(web_gui.follow_link(Path(entry.path)))
+        return next((moved for moved in config.load_registry() if moved.path == folder), entry)
+    return _saved_game(query)
+
+
 def remove(args: list[str]) -> int:
     _switches(args)
     if not args:
         raise ValueError("Usage: spice2tux remove GAME")
     query = _one_game(args)
-    entry = _entry_at(query) or _saved_game(query)
+    entry = _entry_at(query) or _saved_game(query, follow=False)
     config.remove_game(Path(entry.path))
     print(f"Removed {entry.name} from your library. The game folder, settings and Wine prefix are still there.")
     return 0
@@ -714,7 +727,7 @@ def locate(args: list[str]) -> int:
     _switches(args)
     if len(args) != 2:
         raise ValueError("Usage: spice2tux locate GAME FOLDER")
-    entry = _entry_at(args[0]) or _saved_game(args[0])
+    entry = _entry_at(args[0]) or _saved_game(args[0], follow=False)
     updated, steam = web_gui._locate(Path(entry.path), locate_game(args[1]))
     print(f"{updated['name']} is now in {updated['path']}. Its settings and Wine prefix came with it.")
     if steam:
@@ -726,7 +739,7 @@ def copy_setup(args: list[str]) -> int:
     which, args = _switches(args, "--cards")
     if len(args) != 2:
         raise ValueError("Usage: spice2tux copy-setup FROM TO [--cards]")
-    source, target = (_entry_at(query) or _saved_game(query) for query in args)
+    source, target = (_known_game(query) for query in args)
     updated, notes, copied = web_gui.copy_setup(Path(source.path), Path(target.path), cards="--cards" in which)
     what = "settings and controls" if copied.controls else "launch settings"
     print(f"{updated['name']} now has the {what} from {source.name}. Patches aren't copied.")
@@ -739,7 +752,7 @@ def restore(args: list[str]) -> int:
     which, args = _switches(args, "--cards")
     if len(args) not in (1, 2):
         raise ValueError("Usage: spice2tux restore GAME [NUMBER] [--cards]")
-    entry = _entry_at(args[0]) or _saved_game(args[0])
+    entry = _known_game(args[0])
     found = web_gui.list_backups(Path(entry.path))
     if len(args) == 1:
         if not found:

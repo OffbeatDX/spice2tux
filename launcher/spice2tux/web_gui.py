@@ -56,6 +56,10 @@ class RequestError(Exception):
         self.status = status
 
 
+class DifferentGame(ValueError):
+    """A folder doesn't have the saved game that was expected there."""
+
+
 def capabilities() -> dict:
     return {
         "can_install_spice2x": runtime_setup is not None,
@@ -280,7 +284,8 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
     return {
         **asdict(entry), "config": asdict(saved),
         "series": game.series(entry.model),
-        "has_setup": has_spicecfg or replace(saved, name="", wine_prefix="") != config.GameConfig(),
+        "has_setup": (has_spicecfg or replace(saved, name="", wine_prefix="") != config.GameConfig()
+                      or any((state_dir / name).is_file() for name in config.SIZES)),
         "folder_missing": config.is_missing(folder),
         "has_spice_exe": (folder / (saved.exe or (detected.spice_exe if detected else "spice64.exe"))).is_file(),
         "has_game_data": detected is not None,
@@ -290,7 +295,7 @@ def _game_data(entry: config.GameEntry, info: game.GameInfo | None = None) -> di
         "detected_spice_exe": detected.spice_exe if detected else "",
         "default_audio_buffer": buffers["asio-buffer"].requested if "asio-buffer" in buffers else "",
         "auto_audio": audio.automatic_backend(info.profile, info.options, config.runtime_dir()),
-        "audio_advice": (audio_health.advice(state_dir, info.profile, saved)
+        "audio_advice": (audio_health.advice_with_frames(state_dir, info.profile, saved)
                          if audio.use_bridge(saved.audio, info.options) else None),
         "auto_refresh": info.refresh_hz,
         "refresh_by_mode": info.in_tdj.refresh_hz != info.refresh_hz,
@@ -389,8 +394,12 @@ def turn_on_lights(folder: Path, approved: list[str] | None = None, *,
         saved = config.load_game_config(state_dir)
         prefix = _prefix(state_dir, saved)
         settings = game.spicecfg_path(folder, prefix, game.parse_spice_args(saved.extra_spice_args).get("cfgpath"))
-        if reset := {c.id for c in controllers if lights.loses_controls(c, prefix, settings)}:
-            lights.request(state_dir, lights.requested(state_dir) | reset)
+        off = lights.turned_off(state_dir)
+        ready = lights.requested(state_dir) - lights.new_setups(state_dir)  # Controls that came with their lights.
+        if reset := {c.id for c in controllers
+                     if c.id not in ready and lights.loses_controls(c, prefix, settings, off)}:
+            lights.request(state_dir, lights.requested(state_dir) | reset, off - reset,
+                           lights.new_setups(state_dir) | reset)
             message = "Your lights are ready. Now set up your controls again in spicecfg, and choose what lights up under Lights."
         return True, message, _register(folder)
 
@@ -462,7 +471,7 @@ def _locate(old: Path, new: Path) -> tuple[dict, str]:
     if any(other.path == str(new) for other in config.load_registry()):
         raise ValueError("That folder is already in your library. Remove it from the library first, then try again.")
     if not new.is_dir() or not (detected := game.detect_game_data(new)):
-        raise ValueError(f"There’s no game in {new}. Choose the folder that contains modules or the game’s DLL files.")
+        raise DifferentGame(f"There’s no game in {new}. Choose the folder that contains modules or the game’s DLL files.")
     state_dir = config.game_state_dir(old)
     saved = config.load_game_config(state_dir)
     prefix = _prefix(state_dir, saved)
@@ -482,10 +491,11 @@ def _locate(old: Path, new: Path) -> tuple[dict, str]:
     else:
         same = not entry.model or own == entry.model or detected.title not in titles
     if not same:
-        raise ValueError(f"That folder has {detected.title}, not {entry.name}.")
+        raise DifferentGame(f"That folder has {detected.title}, not {entry.name}.")
     if entry.model and model and model != entry.model:
-        raise ValueError(f"That folder has a different version of {detected.title}. Use Add Game for it." if known
-                         else f"That folder has {detected.title}, but not the same one as {entry.name}. Use Add Game for it.")
+        raise DifferentGame(
+            f"That folder has a different version of {detected.title}. Use Add Game for it." if known
+            else f"That folder has {detected.title}, but not the same one as {entry.name}. Use Add Game for it.")
     _outside_games(config.data_root(), config.game_state_dir(new), *([prefix] if saved.wine_prefix else []), game_dir=new)
     moved = config.move_game(old, new)
     problems = []
@@ -503,6 +513,22 @@ def _locate(old: Path, new: Path) -> tuple[dict, str]:
             problems.append(f"Couldn’t update this game in Steam: {err}")
     steam = "\n".join(dict.fromkeys(problems))
     return _register(new, refresh=True), steam
+
+
+def follow_link(folder: Path) -> Path:
+    """Where a saved game is now, if it left a link in its old place. Its settings come along, like with Locate."""
+    if not (entry := config.linked_game(folder)):
+        return folder
+    try:
+        updated, _ = _locate(Path(entry.path), folder.resolve())
+    except (RequestError, ValueError) as err:
+        if config.linked_game(folder) is None:  # Another launch just moved it.
+            return folder.resolve()
+        if isinstance(err, DifferentGame):  # It gets its own settings.
+            return folder
+        raise
+    print(f"{entry.name} is now in {updated['path']}. Its settings came with it.", file=sys.stderr)
+    return Path(updated["path"])
 
 
 def copy_setup(source: Path, target: Path, *, cards: bool = False,

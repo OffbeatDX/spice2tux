@@ -132,6 +132,55 @@ class LightsTests(unittest.TestCase):
         self.enable("054C:0268", "1CCF:1018")
         self.assertEqual(self.wanted(), ["054C:0268", "1CCF:1018"])
 
+    def test_controls_from_before_the_lights_turn_them_off_again(self):
+        self.enable("1CCF:1018", "054C:0268")
+        lights.follow_controls(self.root, self.prefix, {"054C:0268"})
+        off = lights.turned_off(self.root)
+        self.assertEqual((lights.requested(self.root), off), (set(), {"1CCF:1018"}))
+        self.assertEqual(lights.planned_ids(self.root, self.prefix), {"054C:0268"})
+        wanted = lambda: lights.wanted_ids(lights.find(), set(), self.prefix, self.settings, off)
+        self.assertIn("1CCF:1018", wanted())  # No controls depend on it.
+        self.bind()
+        self.assertEqual(wanted(), ["054C:0268"])  # Also while it's unplugged.
+        self.plug_in(LIGHTS, BUTTONS)
+        self.assertEqual(wanted(), ["054C:0268"])
+        self.assertTrue(lights.loses_controls(lights.find()[0], self.prefix, self.settings, off))
+        for status, left in ((1, off), (0, set())):
+            with mock.patch("subprocess.run", return_value=mock.Mock(returncode=status)) as run, open(os.devnull, "w") as log:
+                cli.set_controller_lights("wine", {}, self.prefix, self.settings, self.root, self.root, log)
+            self.assertIn("054C:0268", run.call_args_list[0].args[0])
+            self.assertEqual(lights.turned_off(self.root), left)
+
+    def test_fixing_lights_wins_over_turning_them_off(self):
+        folder = self.root / "game"
+        folder.mkdir()
+        self.plug_in(LIGHTS, BUTTONS)
+        with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.root / "data")}):
+            state = config.game_state_dir(folder)
+            lights.request(state, set(), {"1CCF:1018", "054C:0268"})
+            with (mock.patch.object(lights, "enabled_ids", return_value=["1CCF:1018"]),
+                  mock.patch.object(lights, "is_bound", return_value=True)):
+                web_gui.turn_on_lights(folder)
+            self.assertEqual((lights.requested(state), lights.turned_off(state)), ({"1CCF:1018"}, {"054C:0268"}))
+            self.assertEqual(lights.new_setups(state), {"1CCF:1018"})
+            # Copied controls that were set up with the lights on don't need a new setup.
+            for new in (set(), {"1CCF:1018"}):
+                lights.request(state, {"1CCF:1018"}, new=new)
+                with mock.patch.object(lights, "is_bound", return_value=True):
+                    message = web_gui.turn_on_lights(folder)[1]
+                self.assertEqual((lights.new_setups(state), "again" in message), (new, bool(new)))
+
+    def test_a_request_that_was_already_met_is_forgotten(self):
+        self.enable("1CCF:1018")
+        self.plug_in(LIGHTS, BUTTONS)
+        self.bind()
+        lights.request(self.root, {"1CCF:1018", "054C:0268"}, new={"1CCF:1018", "054C:0268"})
+        with open(os.devnull, "w") as log:
+            cli.set_controller_lights("wine", {}, self.prefix, self.settings, self.root, self.root, log)
+        # The other one isn't plugged in, so it still waits.
+        self.assertEqual(lights.requested(self.root), {"054C:0268"})
+        self.assertEqual(lights.new_setups(self.root), {"054C:0268"})
+
     @unittest.skipIf(os.geteuid() == 0, "root can open everything")
     def test_blocked_controller_never_uses_hidraw(self):
         self.plug_in(LIGHTS)

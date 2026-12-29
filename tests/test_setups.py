@@ -350,6 +350,88 @@ class CopySetupTests(unittest.TestCase):
         web_gui.restore_setup(self.new, copied.undo, cards=False)
         self.assertEqual(lights.requested(new), set())
 
+    def test_restoring_also_brings_back_how_lights_were(self):
+        def enable(state, *ids):
+            (state / "prefix").mkdir(parents=True, exist_ok=True)
+            (state / "prefix/system.reg").write_text(
+                '[System\\\\ControlSet001\\\\Services\\\\winebus] 1\n"EnableHidraw"=str(7):"'
+                + "".join(f"{i}\\0" for i in ids) + '"\n')
+
+        self.controls(self.old, "lit")
+        self.controls(self.new, "unlit")
+        old, new = (config.game_state_dir(folder) for folder in (self.old, self.new))
+        enable(old, "1CCF:8048")
+        _, _, copied = web_gui.copy_setup(self.old, self.new)
+        enable(new, "1CCF:8048")  # The next launch did this.
+        lights.request(new, set())
+        _, _, undo = web_gui.restore_setup(self.new, copied.undo)
+        self.assertEqual((lights.requested(new), lights.turned_off(new)), (set(), {"1CCF:8048"}))
+        # Undoing that before a launch leaves nothing to change.
+        web_gui.restore_setup(self.new, undo)
+        self.assertEqual((lights.requested(new), lights.turned_off(new)), (set(), set()))
+        # The same goes for controls that come from a game without lights.
+        enable(old)
+        self.controls(self.old, "other")
+        web_gui.copy_setup(self.old, self.new)
+        self.assertEqual(lights.turned_off(new), {"1CCF:8048"})
+
+    def test_controls_from_before_fixing_lights_come_back_without_them(self):
+        path = self.controls(self.new, "VID_1CCF&amp;PID_8048")
+        self.controls(self.old, "other")
+        state = config.game_state_dir(self.new)
+        lights.request(state, {"1CCF:8048"}, new={"1CCF:8048"})  # Fix Lights did this.
+        backup = self.back_up(self.new)
+        self.assertEqual(self.backups(self.new)[0].lights, [])
+        web_gui.copy_setup(self.new, self.old)
+        self.assertEqual(lights.requested(config.game_state_dir(self.old)), set())
+        (state / "prefix/system.reg").write_text(
+            '[System\\\\ControlSet001\\\\Services\\\\winebus] 1\n"EnableHidraw"=str(7):"1CCF:8048\\0"\n')
+        lights.applied(state, ["1CCF:8048"])
+        for text in ("VID_1CCF&amp;PID_8048", "new"):  # Whether or not they were set up again.
+            self.controls(self.new, text)
+            self.assertIn("controls", web_gui.list_backups(self.new)[-1]["changes"])
+            web_gui.restore_setup(self.new, backup)
+            self.assertIn("PID_8048", path.read_text())
+            self.assertEqual(lights.turned_off(state), {"1CCF:8048"})
+            lights.request(state, set())
+
+    def test_older_backups_leave_the_lights_setting_alone(self):
+        self.controls(self.new, "first")
+        backup = self.back_up(self.new)
+        self.controls(self.new, "second")
+        state = config.game_state_dir(self.new)
+        lights.request(state, {"1CCF:8048"})
+        found = setups.backups(state)
+        found[0].lights = None
+        with mock.patch.object(setups, "backups", return_value=found):
+            web_gui.restore_setup(self.new, backup)
+        self.assertFalse((state / lights.REQUEST).exists())
+
+    def test_buffers_set_in_a_terminal_come_along(self):
+        old, new = (config.game_state_dir(folder) for folder in (self.old, self.new))
+        for state in (old, new):
+            state.mkdir(parents=True, exist_ok=True)
+        (old / "pw-quantum").write_text("256\n")
+        (new / "asio-buffer").write_text("128\n")
+        self.assertTrue(self.data(self.old)["has_setup"])
+
+        def sizes():
+            return [(new / name).read_text().strip() if (new / name).exists() else "" for name in config.SIZES]
+
+        _, _, copied = web_gui.copy_setup(self.old, self.new)
+        self.assertEqual(sizes(), ["256", ""])
+        entry = config.find_registered_game(str(self.new))
+        backup = next(item for item in self.backups(self.new) if item.id == copied.undo)
+        self.assertEqual(setups.compare(entry, backup).parts, ["launch settings"])
+        _, _, undo = web_gui.restore_setup(self.new, copied.undo)
+        self.assertEqual(sizes(), ["", "128"])
+        web_gui.restore_setup(self.new, undo)
+        self.assertEqual(sizes(), ["256", ""])
+        # A backup from before these were included doesn't change them.
+        for name in config.SIZES:
+            del backup.files[name]
+        self.assertEqual(setups.compare(entry, backup).parts, [])
+
     def test_only_a_few_different_backups_are_kept(self):
         self.controls(self.new, "copied over")
         copied = self.back_up(self.new, "copy")
@@ -438,7 +520,7 @@ class CopySetupTests(unittest.TestCase):
         self.assertIn("later", settings.read_text())
         self.save(self.new, wine_prefix=str(self.root / "own"), guest=True)
         self.back_up(self.new)
-        self.assertEqual(list(self.backups(self.new)[0].files), ["config.json"])
+        self.assertEqual(list(self.backups(self.new)[0].files), ["config.json", *config.SIZES])
 
     def test_restoring_never_costs_the_backup_or_other_copies(self):
         for number in range(5):
