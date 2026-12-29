@@ -327,6 +327,7 @@ _ACTION_LABELS = {
     "install-spice2x": "Install spice2x",
     "install-nvidia-stubs": "Install NVIDIA Stubs",
     "install-dxvk": "Install DXVK",
+    "switch-dxvk": "Switch DXVK",
     "install-directx": "Install DirectX",
     "install-lavfilters": "Install LAV Filters",
     "fix-card-reader": "Fix Card Reader",

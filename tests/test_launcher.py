@@ -274,6 +274,19 @@ class LauncherTests(unittest.TestCase):
                 self.assertFalse(handled)
                 self.assertEqual(out, monitors)
 
+    def test_wines_own_dll_comes_back_when_dxvk_is_gone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            system = Path(tmp) / "drive_c/windows/system32"
+            system.mkdir(parents=True)
+            for name in ("d3d11.dll", "dxgi.dll"):
+                (system / name).symlink_to(Path(tmp) / "gone.dll")
+            (system / "d3d11.dll.wine-orig").write_text("wine")
+            (system / "d3d9.dll").write_text("theirs")
+            for name in ("d3d9.dll", "d3d11.dll", "dxgi.dll", "missing.dll"):
+                cli._restore_missing_dll(Path(tmp), name, "x64")
+            self.assertEqual({path.name: path.read_text() for path in system.iterdir()},
+                             {"d3d11.dll": "wine", "d3d9.dll": "theirs"})
+
     def test_runtime_dlls_symlinked_in_prefix_never_game_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

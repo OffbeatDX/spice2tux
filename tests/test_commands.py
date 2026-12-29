@@ -82,6 +82,21 @@ class CommandTests(unittest.TestCase):
                 self.assertIn(hint, self.invoke(*args, status=1))
         self.run_game.assert_not_called()
 
+    def test_dxvk_goes_back_with_a_command(self):
+        item = {"id": "dxvk", "label": "DXVK", "status": "ok", "detail": "Version 3.2.", "action": "switch-dxvk"}
+        output = io.StringIO()
+        with redirect_stdout(output):
+            commands.show_checks({"items": [item]}, self.iidx)
+        self.assertIn("spice2tux install dxvk --previous", output.getvalue())
+        with (mock.patch.object(web_gui.runtime_setup, "switch_dxvk", return_value="3.1") as switch,
+              redirect_stdout(output)):
+            self.assertEqual(commands.install(["dxvk", "--previous"]), 0)
+            for args in (["spice2x", "--previous"], ["dxvk", "directx", "--previous"], ["dxvk", "--previous", "--stable"]):
+                with self.subTest(args=args), self.assertRaisesRegex(ValueError, "install dxvk --previous"):
+                    commands.install(args)
+        switch.assert_called_once()
+        self.assertIn("Your games now use DXVK 3.1.", output.getvalue())
+
     def test_log_prints_the_chosen_session(self):
         self.invoke("add", str(self.iidx))
         self.assertIn("No log yet", self.invoke("log", status=1))
@@ -379,6 +394,12 @@ class CommandTests(unittest.TestCase):
             self.assertIn("spice2tux play iidx-main", self.invoke("setup", "--yes", str(self.iidx)))
             fix.assert_called_once_with("install-dxvk", self.iidx, True)
         self.run_game.assert_not_called()
+
+    def test_setup_yes_updates_dxvk_and_keeps_the_new_one(self):
+        with (self.checks([("dxvk", "recommended", "install-dxvk")], [("dxvk", "ok", "switch-dxvk")]),
+              mock.patch.object(commands, "run_fix", return_value=True) as fix):
+            self.invoke("setup", "--yes", str(self.iidx))
+        fix.assert_called_once_with("install-dxvk", self.iidx, True)
 
     def test_setup_yes_leaves_system_changes_to_the_player(self):
         reader = [("card_reader", "recommended", "fix-card-reader")]

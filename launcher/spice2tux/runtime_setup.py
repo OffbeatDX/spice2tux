@@ -1,6 +1,7 @@
 """Discover local Wine/DXVK installations and install spice2x and Linux runtime components."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, contextmanager, suppress
+import fcntl
 import hashlib
 from http.client import HTTPException
 import io
@@ -182,8 +183,35 @@ def _dxvk_candidates(home: Path, arch: str, name: str):
         yield dll.parents[1].name, dll
 
 
-def dxvk_path(runtime: Path, arch: str, name: str) -> Path:
-    return runtime / ("dxvk/x32" if arch == "x86" else "dxvk") / name
+def dxvk_path(runtime: Path, arch: str, name: str, *, previous: bool = False) -> Path:
+    folder = runtime / "dxvk" / "previous" if previous else runtime / "dxvk"
+    return (folder / "x32" if arch == "x86" else folder) / name
+
+
+def dxvk_version(path: Path) -> str:
+    """The version inside a DXVK DLL, such as 3.2.1 or 3.2.1-11-g104cf5c in Proton. Empty if it isn't DXVK."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return ""
+    found = re.search(rb"DXVK: \0+v?(\d+\.\d+(?:\.\d+)?(?:-[\w.-]+)?)\0", data)
+    return found[1].decode("ascii") if found else ""
+
+
+def dxvk_numbers(version: str) -> tuple[int, ...]:
+    """A version to compare. Builds made after a release count as that release."""
+    return tuple(map(int, version.partition("-")[0].split("."))) if version else ()
+
+
+def previous_dxvk(runtime: Path) -> tuple[bool, str]:
+    """Whether there's another DXVK to switch to, and its version."""
+    path = dxvk_path(runtime, "x64", "d3d9.dll", previous=True)
+    return is_pe64_dll(path), dxvk_version(path)
+
+
+def newer_dxvk(version: str, previous: str, newest: str) -> bool:
+    """Whether to offer `newest`. A version the player went back from isn't offered again."""
+    return bool(version) and dxvk_numbers(newest) > max(dxvk_numbers(version), dxvk_numbers(previous))
 
 
 def find_dxvk(game_dir: Path, runtime: Path, name: str = "d3d9.dll", *, arch: str = "x64",
@@ -192,6 +220,11 @@ def find_dxvk(game_dir: Path, runtime: Path, name: str = "d3d9.dll", *, arch: st
     if local.exists():
         # A game-supplied DLL always precludes a prefix override.
         return (local, "game folder") if game.pe_machine(local) == arch else (None, "")
+    return shared_dxvk(runtime, name, arch=arch, home=home)
+
+
+def shared_dxvk(runtime: Path, name: str, *, arch: str, home: Path | None = None) -> tuple[Path | None, str]:
+    """The DLL for games without their own."""
     cached = dxvk_path(runtime, arch, name)
     if game.pe_machine(cached) == arch:
         return cached, "runtime"
@@ -548,22 +581,78 @@ def _read_dxvk(archive: BinaryIO) -> dict[tuple[str, str], bytes]:
     return dlls
 
 
-def install_dxvk(runtime: Path, *, api_url: str = _DXVK_API, timeout: int = 30) -> tuple[Path, str]:
+@contextmanager
+def _dxvk_lock(runtime: Path):
+    """Two windows, or a window and a terminal, can change DXVK at once."""
+    folder = runtime / "dxvk"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield folder
+    finally:
+        os.close(lock)
+
+
+def _saved_dxvk(runtime: Path, *, previous: bool) -> dict[tuple[str, str], bytes]:
+    return {(arch, name): path.read_bytes() for arch in ("x64", "x86") for name in _DXVK_DLLS
+            if game.pe_machine(path := dxvk_path(runtime, arch, name, previous=previous)) == arch}
+
+
+def _write_dxvk(runtime: Path, folder: Path, versions: dict[bool, dict[tuple[str, str], bytes]]) -> None:
+    """Replace the previous DXVK (True), the current one (False) or both, in the order given."""
+    # Write everything before replacing anything, in case the disk is full.
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        for previous, dlls in versions.items():
+            for (arch, name), data in dlls.items():
+                (Path(tmp) / f"{previous}-{arch}-{name}").write_bytes(data)
+                dxvk_path(runtime, arch, name, previous=previous).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for previous, dlls in versions.items():
+            for arch in ("x64", "x86"):
+                for name in _DXVK_DLLS:
+                    target = dxvk_path(runtime, arch, name, previous=previous)
+                    if (arch, name) in dlls:
+                        (Path(tmp) / f"{previous}-{arch}-{name}").replace(target)
+                    else:
+                        target.unlink(missing_ok=True)  # Its DLLs only work with others from the same version.
+
+
+def latest_dxvk(*, api_url: str = _DXVK_API, timeout: int = 30) -> tuple[str, str, str]:
+    """The newest release's tag, download and SHA-256."""
     metadata = io.BytesIO()
     _download(api_url, metadata, _MIB, timeout)
     release = json.loads(metadata.getvalue())
     url, sha256 = _release_asset(release, "DXVK", r"dxvk-(?!native-)[^/]+\.tar\.gz")
-    tag = release["tag_name"]
+    return release["tag_name"], url, sha256
+
+
+def install_dxvk(runtime: Path, *, api_url: str = _DXVK_API, timeout: int = 30,
+                 home: Path | None = None) -> tuple[Path, str]:
+    """Install the newest DXVK, and keep the one games used until now for switch_dxvk."""
+    tag, url, sha256 = latest_dxvk(api_url=api_url, timeout=timeout)
     with _download_verified(url, sha256, f"DXVK {tag}", timeout) as archive:
         dlls = _read_dxvk(archive)
-    for (arch, name), data in dlls.items():
-        target = dxvk_path(runtime, arch, name)
-        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-            part = Path(tmp) / target.name
-            part.write_bytes(data)
-            part.replace(target)
+    with _dxvk_lock(runtime) as folder:
+        versions = {}
+        current, _ = shared_dxvk(runtime, "d3d9.dll", arch="x64", home=home)
+        # Installing the same version again is a repair, so it doesn't replace the previous one.
+        if current and (version := dxvk_version(current)) != tag.removeprefix("v"):
+            # Proton can update or remove its copy, so keep our own. Leave out DLLs from its other versions.
+            versions[True] = {
+                (arch, name): path.read_bytes() for arch in ("x64", "x86") for name in _DXVK_DLLS
+                if (path := shared_dxvk(runtime, name, arch=arch, home=home)[0]) and dxvk_version(path) == version}
+        _write_dxvk(runtime, folder, versions | {False: dlls})
     return dxvk_path(runtime, "x64", "d3d9.dll"), tag
+
+
+def switch_dxvk(runtime: Path) -> str:
+    """Swap the current and previous DXVK. Returns the version now in use, if it's known."""
+    with _dxvk_lock(runtime) as folder:
+        previous = _saved_dxvk(runtime, previous=True)
+        if ("x64", "d3d9.dll") not in previous:
+            raise RuntimeError("There’s no other DXVK version to switch to. One is kept each time you update.")
+        _write_dxvk(runtime, folder, {True: _saved_dxvk(runtime, previous=False), False: previous})
+        return dxvk_version(dxvk_path(runtime, "x64", "d3d9.dll")).partition("-")[0]
 
 
 def install_directx(runtime: Path, *, url: str = _DIRECTX_URL, timeout: int = 60) -> dict[str, Path]:

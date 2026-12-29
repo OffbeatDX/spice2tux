@@ -1,4 +1,4 @@
-"""Whether a newer Spice2Tux or spice2x is out on GitHub. Only the launcher window asks."""
+"""Whether a newer Spice2Tux, spice2x or DXVK is out on GitHub. Only the launcher window asks."""
 from contextlib import suppress
 from http.client import HTTPException
 import json
@@ -78,11 +78,12 @@ def release_url(version: str) -> str:
     return _RELEASE + version
 
 
-def check_spice2x() -> bool:
-    """Look for new spice2x releases. Returns whether the setup checks have something new to go by."""
-    before = spice2x_releases()
+def check_components() -> bool:
+    """Look for new spice2x and DXVK releases. Returns whether the setup checks have something new to go by."""
+    before = spice2x_releases(), dxvk_release()
     _ask("spice2x", lambda: [[release.channel, release.tag] for release in runtime_setup.spice2x_releases(timeout=10)])
-    return spice2x_releases() != before
+    _ask("dxvk", lambda: runtime_setup.latest_dxvk(timeout=10)[0])
+    return (spice2x_releases(), dxvk_release()) != before
 
 
 def spice2x_releases() -> list[runtime_setup.Spice2xRelease]:
@@ -91,3 +92,10 @@ def spice2x_releases() -> list[runtime_setup.Spice2xRelease]:
     return [runtime_setup.Spice2xRelease(*release, "", "") for release in (newest if isinstance(newest, list) else [])
             if isinstance(release, list) and len(release) == 2 and release[0] in ("stable", "prerelease")
             and isinstance(release[1], str) and re.fullmatch(r"\d\d-\d\d-\d\d", release[1], re.ASCII)]
+
+
+def dxvk_release() -> str:
+    """The newest DXVK version found by the last check, or nothing. Never goes online."""
+    newest = _saved("dxvk").get("newest")
+    match = re.fullmatch(r"v?(\d{1,4}(?:\.\d{1,4}){1,2})", newest, re.ASCII) if isinstance(newest, str) else None
+    return match[1] if match else ""
