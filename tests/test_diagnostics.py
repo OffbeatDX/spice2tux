@@ -22,6 +22,9 @@ def setUpModule():
 
 
 
+os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)  # Launches here mustn't reach a real desktop.
+
+
 class DistroTests(unittest.TestCase):
     def test_id_and_parent_families(self):
         cases = [

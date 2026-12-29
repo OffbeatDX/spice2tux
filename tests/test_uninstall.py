@@ -206,6 +206,7 @@ class UninstallTests(unittest.TestCase):
         (system / "theirs.dll").symlink_to(self.game / "spice64.exe")
         config.save_game_config(self.state, config.GameConfig(wine_prefix="~/my prefix"))
         (self.data / "display.lock").touch()
+        (self.data / "display-turned-back").touch()
         self.assertIn(f"stays in {prefix}", self.invoke("--purge", "--yes"))
         self.assertEqual({p.name for p in system.iterdir()}, {"d3d9.dll", "theirs.dll"})
         self.assertEqual((system / "d3d9.dll").read_text(), "wine")

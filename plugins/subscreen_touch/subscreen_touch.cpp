@@ -45,7 +45,7 @@ static Sdk sdk;
 static bool iidx, sdvx;
 static bool full_screen;
 static HWND main_window, sub_window;
-static bool mouse_down;
+static bool mouse_down, button_down;  // On the subscreen, and anywhere.
 static uint32_t fingers[10];
 static POINT mouse_at;
 static RECT monitors[8], desktop;
@@ -128,6 +128,11 @@ static void release_finger(uint32_t id) {
         }
 }
 
+// Whether a finger was used just now, so that mouse messages come from it.
+static bool finger_active() {
+    return last_pointer && GetTickCount() - last_pointer < 500;
+}
+
 // Takes the next pointer or mouse message if it is a movement.
 static bool take_move(MSG &message, bool pointer) {
     // Wine only finds pointer messages when the range also has a mouse message in it.
@@ -151,7 +156,7 @@ static void skip_old_moves(MSG &message) {
         return;
     // Wine also moves the mouse with the finger. The games read about one message per frame, so having both
     // would halve the positions they see. In a window, pop'n music's list follows the mouse.
-    const bool finger = last_pointer && GetTickCount() - last_pointer < 500;
+    const bool finger = finger_active();
     if (finger && (message.message == WM_POINTERUPDATE) != full_screen)
         take_move(message, full_screen);
     const bool pointer = message.message == WM_POINTERUPDATE;
@@ -170,6 +175,10 @@ static LRESULT CALLBACK read_message(int code, WPARAM removed, LPARAM data) {
     skipping = false;
     if (!full_screen)
         return CallNextHookEx(nullptr, code, removed, data);
+    // Wine also turns a finger into a mouse, in the wrong place when it emulates the screen mode. pop'n music
+    // reads both and would see a second touch there.
+    if (!button_down && message.message >= WM_MOUSEFIRST && message.message <= WM_LBUTTONDBLCLK && finger_active())
+        message.message = WM_NULL;
     const POINT at{static_cast<SHORT>(LOWORD(message.lParam)), static_cast<SHORT>(HIWORD(message.lParam))};
     const bool on_sub = message.hwnd == sub_window;
     switch (message.message) {
@@ -185,8 +194,8 @@ static LRESULT CALLBACK read_message(int code, WPARAM removed, LPARAM data) {
         break;
     case WM_LBUTTONDOWN:
     case WM_LBUTTONDBLCLK:
-        // Wine may also turn a finger into a mouse.
-        if (!on_sub || (last_pointer && GetTickCount() - last_pointer < 500))
+        button_down = true;
+        if (!on_sub)
             break;
         mouse_down = true;
         mouse_at = message.pt;
@@ -202,7 +211,7 @@ static LRESULT CALLBACK read_message(int code, WPARAM removed, LPARAM data) {
             // spice2x moves the cursor to where the game sees the touch.
             SetCursorPos(mouse_at.x, mouse_at.y);
         }
-        mouse_down = false;
+        mouse_down = button_down = false;
         break;
     }
     return CallNextHookEx(nullptr, code, removed, data);

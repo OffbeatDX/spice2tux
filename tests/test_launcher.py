@@ -23,6 +23,9 @@ def setUpModule():
 
 
 
+os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)  # Launches here mustn't reach a real desktop.
+
+
 class LauncherTests(unittest.TestCase):
     def test_pcsc_filter_only_changes_game_environment(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp}, clear=True):
@@ -265,6 +268,30 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("-windowpos 886,40", " ".join(cli.build_spice_args([], info, right)))
         alone = {"B": right["B"]}
         self.assertIn("-windowpos 875,0 -sdvxwsubsize 875,492 -sdvxwsubpos 1685,948", args("KFC", alone))
+
+    def test_windows_go_to_their_monitors_unless_the_player_chose(self):
+        two = {"A": display.Monitor(1920, 1080, 0, 0, 60.0), "B": display.Monitor(1920, 1080, 1920, 0, 60.0)}
+
+        def pick(model="KFC", monitors=two, panel=None, args=(), **options):
+            info = game.GameInfo(model, "G", model if model == "KFC" else None, Path("/m"), options, "")
+            return cli.window_monitors(info, monitors, panel, list(args))
+
+        self.assertEqual(pick(), ("A", "B"))
+        self.assertEqual(pick("MDX"), ("A", None))
+        self.assertEqual(pick(sdvxnosub=""), ("A", None))
+        self.assertEqual(pick(sdvxwsubpos="0,0"), ("A", display.IN_PLACE))
+        self.assertEqual(pick(sdvxwsubpos="1920,100"), ("A", "B"))
+        self.assertEqual(pick(sdvxwsubpos="nonsense"), ("A", display.IN_PLACE))
+        self.assertEqual(pick(sdvxwsubborderless=""), ("A", "B"))
+        self.assertEqual(pick(windowpos="0,0"), (None, "B"))
+        self.assertEqual(pick(panel="A"), ("A", None))
+        self.assertEqual(pick(cfg=""), (None, None))
+        self.assertEqual(pick(monitors={}), (None, None))
+        one = {"A": two["A"]}
+        self.assertEqual(pick(monitors=one), ("A", display.HIDDEN))
+        self.assertEqual(pick(monitors=one, args=["-sdvxwsubpos", "0,0"]), ("A", display.IN_PLACE))
+        self.assertEqual(pick(monitors=one, sdvxwsubsize="640,360"), ("A", display.IN_PLACE))
+        self.assertEqual(pick(monitors=one, sdvxnosub=""), ("A", None))
 
     def test_kfc_stays_landscape_when_rotation_was_dropped(self):
         info = game.GameInfo("KFC", "G", "KFC", Path("/m"), {"autoorientation": "0"}, "")
@@ -1171,10 +1198,18 @@ class LaunchScriptTests(unittest.TestCase):
 
         with mock.patch.object(cli, "finish_idle_wine") as finish:
             self.launch(pre=False, post=False)
+            self.launch(pre=False, post=False)
             finish.assert_not_called()  # The screen was already the right way up.
             with mock.patch.object(display, "temporary_orientation", turned):
                 self.launch(pre=False, post=False)
             finish.assert_called_once()
+            finish.reset_mock()
+            self.launch(pre=False, post=False)
+            finish.assert_called_once()  # A quick relaunch could still see the last game's layout.
+            finish.reset_mock()
+            os.utime(config.data_root() / "display-turned-back", (0, 0))
+            self.launch(pre=False, post=False)
+            finish.assert_not_called()
 
     def test_spice2x_never_rotates_a_wayland_screen(self):
         self.info = game.GameInfo("KFC", "F", "KFC", self.root, {"autoorientation": "0"}, "")
@@ -1246,7 +1281,7 @@ class LaunchScriptTests(unittest.TestCase):
 
     def test_post_exit_runs_when_the_launcher_is_stopped(self):
         self.handle_signals()
-        self.script("wine", "echo game >> trace\nkill -TERM $PPID\nexec sleep 30\n")
+        self.script("wine", "echo game >> trace\nsleep 0.2\nkill -TERM $PPID\nexec sleep 30\n")
         with self.assertRaises(SystemExit) as stopped:
             self.launch()
         self.assertEqual(stopped.exception.code, 143)

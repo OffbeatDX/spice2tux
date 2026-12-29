@@ -171,14 +171,16 @@ class DisplayTests(unittest.TestCase):
         pending = iter(responses)
 
         def apply(args, **kwargs):
-            self.assertTrue(kwargs["check"])
+            self.assertTrue(kwargs["check"] or args[1] == "eval")
             self.query.return_value = next(pending, before)
             return subprocess.CompletedProcess(args, 0, stdout="ok\n")
 
         self.run.side_effect = apply
 
-    def writes(self):
-        return [call.args[0] for call in self.run.call_args_list]
+    def writes(self, nudges=False):
+        """The commands sent, without the extra step that wakes XWayland up on Hyprland."""
+        commands = [call.args[0] for call in self.run.call_args_list]
+        return [cmd for cmd in commands if nudges or "59.941" not in str(cmd)]
 
     def rotate(self, monitors=LANDSCAPE, code="0", refresh=lambda: PORTRAIT):
         return display.temporary_orientation(monitors, code, refresh, self.log)
@@ -191,7 +193,7 @@ class DisplayTests(unittest.TestCase):
             with self.subTest(tool=tool):
                 self.desktop(tool, ROTATE[tool][0])
                 self.assertEqual(display.list_monitors(), LANDSCAPE)
-                self.assertEqual(self.query.call_args.args[0], cmd)
+                self.assertIn(cmd, [call.args[0] for call in self.query.call_args_list])
 
     def test_xrandr_preferred_then_empty_falls_back_to_native(self):
         self.desktop("hyprctl", hypr())
@@ -487,7 +489,7 @@ class DisplayTests(unittest.TestCase):
 
     def test_hyprland_with_a_lua_config_rotates_and_restores(self):
         self.desktop("hyprctl", hypr())
-        states = iter((hypr(transform=1), hypr()))
+        states = iter((hypr(transform=1), hypr(), hypr()))
 
         def lua(args, **_):
             if args[1] == "keyword":
@@ -500,6 +502,122 @@ class DisplayTests(unittest.TestCase):
             self.assertEqual(result, (PORTRAIT, True))
         command = 'hl.monitor({output="DP-1", mode="1920x1080@59.94", position="0x0", scale=1.0, transform=%d})'
         self.assertEqual([cmd[2] for cmd in self.writes() if cmd[1] == "eval"], [command % 1, command % 0])
+        self.assertIn("Restored previous display settings.", self.log.getvalue())
+
+    def two_hyprland_monitors(self, transform=0, lower_y=1080):
+        main = dict(json.loads(hypr(transform=transform))[0])
+        return json.dumps([main, dict(main, name="DP-2", x=300, y=lower_y, scale=1.333333, transform=0, focused=False)])
+
+    def test_hyprland_moves_the_monitor_below_out_of_the_way(self):
+        flat, turned = self.two_hyprland_monitors(), self.two_hyprland_monitors(1, 1920)
+        both = LANDSCAPE | {"DP-2": display.Monitor(1440, 810, 1920, 0, 59.94)}
+        rotated = PORTRAIT | {"DP-2": display.Monitor(1440, 810, 1080, 0, 59.94)}
+        for answer in ("ok\n\nok\n", "unknown request\n\nunknown request\n"):
+            self.desktop("hyprctl", flat)
+            lua = "unknown" in answer
+            states = iter((turned, flat, flat))
+
+            def apply(args, **_):
+                if lua and args[1] != "eval":
+                    return subprocess.CompletedProcess(args, 0, stdout=answer)
+                self.query.return_value = next(states)
+                return subprocess.CompletedProcess(args, 0, stdout=answer if args[1] == "--batch" else "ok\n")
+
+            self.run.side_effect = apply
+            with self.rotate(both, "0", lambda: rotated) as result:
+                self.assertEqual(result, (rotated, True))
+            turn, nudge, back = [cmd[-1] for cmd in self.writes(nudges=True)
+                                 if (cmd[1] == "eval") == lua]
+            self.assertIn("300x1920", turn)
+            self.assertIn("300x1080", nudge)
+            self.assertIn("1920x1080@59.941", nudge)
+            self.assertIn("1920x1080@59.94", back)
+            self.assertNotIn("DP-2", back)
+            self.assertIn("Restored previous display settings.", self.log.getvalue())
+
+    def test_hyprland_puts_neighbours_back_even_if_the_nudge_fails(self):
+        flat, turned = self.two_hyprland_monitors(), self.two_hyprland_monitors(1, 1920)
+        both = LANDSCAPE | {"DP-2": display.Monitor(1440, 810, 1920, 0, 59.94)}
+        rotated = PORTRAIT | {"DP-2": display.Monitor(1440, 810, 1080, 0, 59.94)}
+        self.desktop("hyprctl", flat)
+        steps = iter((turned, None, flat))
+
+        def apply(args, **_):
+            state = next(steps)
+            if state is None:
+                return subprocess.CompletedProcess(args, 0, stdout="invalid mode\n")
+            self.query.return_value = state
+            return subprocess.CompletedProcess(args, 0, stdout="ok\n")
+
+        self.run.side_effect = apply
+        with self.rotate(both, "0", lambda: rotated):
+            pass
+        self.assertIn("DP-2,1920x1080@59.94,300x1080", self.writes()[-1][-1])
+        self.assertIn("Restored previous display settings.", self.log.getvalue())
+
+    def test_hyprland_scaling_is_off_while_a_game_runs(self):
+        small, full = LANDSCAPE, {"DP-1": display.Monitor(2560, 1440, 0, 0, 59.94)}
+        for lua in (False, True):
+            self.desktop("hyprctl", "")
+            state = {"unscaled": False, "seen": False}
+
+            def query(args, **_):
+                if args[1] == "getoption":
+                    return json.dumps({"option": args[2], "bool": state["unscaled"]})
+                return json.dumps([dict(json.loads(hypr())[0], width=2560, height=1440, scale=1.333333)])
+
+            def apply(args, **_):
+                if lua and args[1] != "eval":
+                    return subprocess.CompletedProcess(args, 0, stdout="unknown request\n")
+                if "force_zero_scaling" in str(args):
+                    state["unscaled"] = "true" in str(args)
+                else:  # XWayland only looks at the option when a monitor changes.
+                    state["seen"] = state["unscaled"]
+                return subprocess.CompletedProcess(args, 0, stdout="ok\n")
+
+            self.query.side_effect, self.run.side_effect = query, apply
+            self.assertTrue(display.scaled_xwayland())
+            self.assertEqual(display.list_monitors()["DP-1"].width, 1921)
+            with display.unscaled_xwayland(small, lambda: full if state["seen"] else small, self.log) as monitors:
+                self.assertEqual(monitors, full)
+                self.assertFalse(display.scaled_xwayland())
+                self.assertEqual(display.list_monitors(), full)
+            self.assertEqual(state, {"unscaled": False, "seen": False})
+            self.assertIn("2560x1440@59.94,0x0,1.333333" if not lua else 'mode="2560x1440@59.94"', self.writes()[-1][-1])
+
+    def test_hyprland_keeps_scaling_it_cannot_change(self):
+        self.desktop("hyprctl", "")
+        self.query.side_effect = lambda args, **_: (json.dumps({"bool": False}) if args[1] == "getoption" else
+                                                    json.dumps([dict(json.loads(hypr())[0], scale=1.5)]))
+        self.run.side_effect = lambda args, **_: subprocess.CompletedProcess(args, 0, stdout="unknown request\n")
+        with display.unscaled_xwayland(LANDSCAPE, lambda: LANDSCAPE, self.log) as monitors:
+            self.assertEqual(monitors, LANDSCAPE)
+        self.assertIn("Could not turn off display scaling", self.log.getvalue())
+        self.assertNotIn("Could not restore", self.log.getvalue())
+        self.desktop("hyprctl", hypr())
+        self.assertFalse(display.scaled_xwayland())  # Nothing is scaled.
+
+    def test_hyprland_window_rules_last_as_long_as_the_game(self):
+        self.desktop("hyprctl", hypr())
+        with display.place_windows("Spice64.exe", "DP-1", "DP-2"):
+            [(tool, command, lua)] = self.writes()
+            self.assertEqual((tool, command), ("hyprctl", "eval"))
+            main, sub = lua.split(" hl.window_rule")
+            self.assertIn(r'''match={class="spice64\\.exe", title="negative:.*[Ss]ub( [Ss]creen)?"}, monitor="DP-1", enabled=true''', main)
+            self.assertIn('title=".*[Ss]ub( [Ss]creen)?"}, monitor="DP-2", float=true', sub)
+        self.assertEqual(self.writes()[1][2], lua.replace("enabled=true", "enabled=false"))
+        self.run.reset_mock()
+        for where, effect in ((display.HIDDEN, '}, workspace="special:spice2tux silent", float'),
+                              (display.IN_PLACE, '}, float')):
+            with display.place_windows("spice64.exe", "DP-1", where):
+                self.assertIn(effect, self.writes()[-1][2])
+        self.run.reset_mock()
+        with display.place_windows("spice64.exe", None, None):
+            pass
+        self.desktop("xrandr", xrandr())
+        with display.place_windows("spice64.exe", "DP-1", "DP-2"):
+            pass
+        self.run.assert_not_called()
 
     def test_hyprland_refusing_both_commands_is_a_failure(self):
         self.desktop("hyprctl", hypr())
