@@ -256,9 +256,18 @@ namespace {
     class PcmReader final : public IMFSourceReader {
         std::atomic<ULONG> refs { 1 };
         const std::vector<BYTE> wave;
+        SRWLOCK lock = SRWLOCK_INIT;
         IMFMediaType *type = nullptr;
         IMFSourceReader *wine = nullptr;
         bool done = false;
+
+        struct Locked {
+            SRWLOCK &lock;
+            explicit Locked(SRWLOCK &l) : lock(l) { AcquireSRWLockExclusive(&lock); }
+            ~Locked() { ReleaseSRWLockExclusive(&lock); }
+            Locked(const Locked &) = delete;
+            Locked &operator=(const Locked &) = delete;
+        };
 
         ~PcmReader() {
             if (type) {
@@ -285,21 +294,50 @@ namespace {
 
         // Anything the game's loader doesn't do goes to Wine's reader, opened on the same sound.
         HRESULT use_wine() {
-            return wine ? S_OK : open_wave(wave, nullptr, &wine);
+            if (wine) {
+                return S_OK;
+            }
+            IMFSourceReader *reader = nullptr;
+            const HRESULT hr = open_wave(wave, nullptr, &reader);
+            if (FAILED(hr)) {
+                return hr;
+            }
+            // The game already has the whole sound, so don't let it read that again.
+            for (DWORD flags = 0; done && !(flags & (MF_SOURCE_READERF_ENDOFSTREAM | MF_SOURCE_READERF_ERROR));) {
+                IMFSample *sample = nullptr;
+                const HRESULT read = reader->ReadSample(
+                    static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0, nullptr, &flags, nullptr, &sample);
+                if (sample) {
+                    sample->Release();
+                }
+                if (FAILED(read)) {
+                    reader->Release();
+                    return read;
+                }
+            }
+            wine = reader;
+            return S_OK;
         }
 
+        // Whether the wanted type describes the sound as it is, however much of it is filled in.
         bool matches(IMFMediaType *wanted) const {
             GUID guid;
             if (FAILED(wanted->GetGUID(MF_MT_MAJOR_TYPE, &guid)) || guid != MFMediaType_Audio ||
                     FAILED(wanted->GetGUID(MF_MT_SUBTYPE, &guid)) || guid != MFAudioFormat_PCM) {
                 return false;
             }
-            const auto same = [wanted](REFGUID key, UINT32 expected) {
+            const auto same = [this, wanted](REFGUID key, bool required) {
                 UINT32 value = 0;
-                return SUCCEEDED(wanted->GetUINT32(key, &value)) && value == expected;
+                UINT32 ours = 0;
+                if (FAILED(wanted->GetUINT32(key, &value))) {
+                    return !required;
+                }
+                return SUCCEEDED(type->GetUINT32(key, &ours)) && value == ours;
             };
-            return same(MF_MT_AUDIO_BITS_PER_SAMPLE, 16) && same(MF_MT_AUDIO_NUM_CHANNELS, channels()) &&
-                same(MF_MT_AUDIO_SAMPLES_PER_SECOND, rate());
+            return same(MF_MT_AUDIO_BITS_PER_SAMPLE, true) && same(MF_MT_AUDIO_NUM_CHANNELS, true) &&
+                same(MF_MT_AUDIO_SAMPLES_PER_SECOND, true) && same(MF_MT_AUDIO_BLOCK_ALIGNMENT, false) &&
+                same(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, false) && same(MF_MT_AUDIO_VALID_BITS_PER_SAMPLE, false) &&
+                same(MF_MT_AUDIO_CHANNEL_MASK, false);
         }
 
         HRESULT copy_type(IMFMediaType **out) const {
@@ -383,11 +421,13 @@ namespace {
         }
 
         STDMETHODIMP GetStreamSelection(DWORD stream, BOOL *selected) override {
+            const Locked guard(lock);
             const HRESULT hr = use_wine();
             return FAILED(hr) ? hr : wine->GetStreamSelection(stream, selected);
         }
 
         STDMETHODIMP SetStreamSelection(DWORD stream, BOOL selected) override {
+            const Locked guard(lock);
             // Selecting the only stream changes nothing.
             if (!wine && selected && (known(stream) || stream == static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS))) {
                 return S_OK;
@@ -397,11 +437,13 @@ namespace {
         }
 
         STDMETHODIMP GetNativeMediaType(DWORD stream, DWORD index, IMFMediaType **out) override {
+            const Locked guard(lock);
             const HRESULT hr = use_wine();
             return FAILED(hr) ? hr : wine->GetNativeMediaType(stream, index, out);
         }
 
         STDMETHODIMP GetCurrentMediaType(DWORD stream, IMFMediaType **out) override {
+            const Locked guard(lock);
             if (!wine && known(stream) && out) {
                 return copy_type(out);
             }
@@ -410,20 +452,23 @@ namespace {
         }
 
         STDMETHODIMP SetCurrentMediaType(DWORD stream, DWORD *reserved, IMFMediaType *wanted) override {
-            if (!wine && known(stream) && wanted && matches(wanted)) {
-                return wanted->CopyAllItems(type);
+            const Locked guard(lock);
+            if (!wine && !reserved && known(stream) && wanted && matches(wanted)) {
+                return S_OK;
             }
             const HRESULT hr = use_wine();
             return FAILED(hr) ? hr : wine->SetCurrentMediaType(stream, reserved, wanted);
         }
 
         STDMETHODIMP SetCurrentPosition(REFGUID format, REFPROPVARIANT position) override {
+            const Locked guard(lock);
             const HRESULT hr = use_wine();
             return FAILED(hr) ? hr : wine->SetCurrentPosition(format, position);
         }
 
         STDMETHODIMP ReadSample(DWORD stream, DWORD control, DWORD *actual, DWORD *flags,
                 LONGLONG *time, IMFSample **sample) override {
+            const Locked guard(lock);
             if (wine || control || !flags || !sample ||
                     !(known(stream) || stream == static_cast<DWORD>(MF_SOURCE_READER_ANY_STREAM))) {
                 const HRESULT hr = use_wine();
@@ -445,14 +490,19 @@ namespace {
             return hr;
         }
 
-        STDMETHODIMP Flush(DWORD stream) override { return wine ? wine->Flush(stream) : S_OK; }
+        STDMETHODIMP Flush(DWORD stream) override {
+            const Locked guard(lock);
+            return wine ? wine->Flush(stream) : S_OK;
+        }
 
         STDMETHODIMP GetServiceForStream(DWORD stream, REFGUID service, REFIID id, void **out) override {
+            const Locked guard(lock);
             const HRESULT hr = use_wine();
             return FAILED(hr) ? hr : wine->GetServiceForStream(stream, service, id, out);
         }
 
         STDMETHODIMP GetPresentationAttribute(DWORD stream, REFGUID attribute, PROPVARIANT *out) override {
+            const Locked guard(lock);
             const HRESULT hr = use_wine();
             return FAILED(hr) ? hr : wine->GetPresentationAttribute(stream, attribute, out);
         }

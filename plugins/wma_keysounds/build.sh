@@ -14,6 +14,11 @@ if ! command -v "${cross}g++" >/dev/null 2>&1; then
     exit 1
 fi
 
+if ! command -v patch >/dev/null 2>&1; then
+    echo "Missing patch on PATH. Install it first." >&2
+    exit 1
+fi
+
 ver=8.1.4
 archive="ffmpeg-$ver.tar.xz"
 sha256="8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac"

@@ -124,7 +124,7 @@ namespace {
     // Without denormals, tails have to stay the same to far below anything audible.
     template<class Dsp, class Params>
     void fade_out(const char *name, const Params &settings) {
-#ifdef __SSE__
+#ifdef __SSE2__
         Dsp plain;
         Dsp flushed;
         prepare(plain);
@@ -156,6 +156,7 @@ namespace {
         check((_mm_getcsr() & ~0x3fu) == mode, name, "leaves the rounding mode changed");
 #else
         (void)name;
+        (void)settings;
 #endif
     }
 
