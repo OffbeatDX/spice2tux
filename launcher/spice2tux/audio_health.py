@@ -24,6 +24,7 @@ STARTING = 60  # Seconds of sound at the start that count as loading.
 CLOSING = 5
 MIN_SESSION = 60  # Anything shorter was a failed launch or a quick look.
 MIN_PLAY = 180  # Seconds of play needed to judge a buffer.
+MAX_TIMES = 60  # Moments with dropouts to list in the log.
 
 PIPEWIRE = "PipeWire"
 Size = tuple[int, int]  # PipeWire's buffer, then the game's.
@@ -74,31 +75,44 @@ class Session:
                 f"{self.starting}{more} while starting, {self.closing} while closing)")
 
 
+@dataclass
+class Dropouts:
+    at: float  # When they were noticed, up to a second later.
+    count: int
+    missing: int  # Frames.
+
+
 class Monitor:
     """Follows the bridge's counters from outside, without touching the sound."""
 
     # From audio/pcm_ring.h.
     _RUNNING = 16
     _WRITTEN = 20
+    _RATE = 24
     _UNDERRUNS = 68
+    _MISSING = 72
 
     def __init__(self) -> None:
         self.first: float | None = None  # When the game started playing sound.
         self.last = 0.0  # When it last did.
-        self.events: list[tuple[float, int]] = []
-        self._written = self._underruns = 0
+        self.events: list[Dropouts] = []
+        self._written = self._underruns = self._missing = 0
+        self._rate = 0
 
     def sample(self, fd: int, now: float) -> None:
-        running, written = struct.unpack("<II", os.pread(fd, 8, self._RUNNING))
-        underruns, = struct.unpack("<I", os.pread(fd, 4, self._UNDERRUNS))
+        running, written, self._rate = struct.unpack("<III", os.pread(fd, 12, self._RUNNING))
+        underruns, missing = struct.unpack("<II", os.pread(fd, 8, self._UNDERRUNS))
         if running == 1 and self.first is None:
             self.first = self.last = now
         if written != self._written:
             self.last = now
             self._written = written
         if underruns != self._underruns:
-            self.events.append((now, (underruns - self._underruns) % 2**32))
+            self.events.append(Dropouts(now, (underruns - self._underruns) % 2**32, 0))
             self._underruns = underruns
+        if missing != self._missing and self.events:
+            self.events[-1].missing += (missing - self._missing) % 2**32  # A long one can still be going on.
+        self._missing = missing
 
     @contextlib.contextmanager
     def watch(self, fd: int, interval: float = 1.0):
@@ -123,11 +137,20 @@ class Monitor:
         if self.first is None:
             return {}
         begin, end = self.first + STARTING, self.last - CLOSING
-        starting = sum(count for at, count in self.events if at < begin)
-        closing = sum(count for at, count in self.events if at >= begin and at > end)
-        total = sum(count for _, count in self.events)
+        starting = sum(event.count for event in self.events if event.at < begin)
+        closing = sum(event.count for event in self.events if event.at >= begin and event.at > end)
+        total = sum(event.count for event in self.events)
         return {"seconds": max(0, round(end - begin)), "dropouts": total - starting - closing,
                 "starting": starting, "closing": closing}
+
+    def times(self) -> str:
+        """When the latest dropouts were, to compare with what the player noticed and the rest of the log."""
+        since = time.time() - time.monotonic()
+        listed = []
+        for event in self.events[-MAX_TIMES:]:
+            length = f", {event.missing * 1000 / self._rate:.1f} ms" if self._rate else ""
+            listed.append(f"{time.strftime('%H:%M:%S', time.localtime(since + event.at))} ({event.count}{length})")
+        return ", ".join(listed)
 
 
 def _path(state_dir: Path) -> Path:

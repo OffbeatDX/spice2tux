@@ -1780,6 +1780,8 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
                 time.time(), backend, reason, *audio_size, **counts, trial="" if preset == saved.audio_preset else preset)
             with contextlib.suppress(OSError):
                 print(f"Audio: {session.details()}", file=log, flush=True)
+                if times := audio_monitor.times():
+                    print(f"Dropouts at {times}", file=log, flush=True)
                 audio_health.record(state_dir, session)
 
         if tuned:

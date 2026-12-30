@@ -4,6 +4,7 @@ from pathlib import Path
 import struct
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -16,15 +17,18 @@ def session(size=(16, 16), dropouts=0, seconds=600, **values):
 
 
 class MonitorTests(unittest.TestCase):
-    def follow(self, *samples):
+    def monitor(self, *samples):
         monitor = Monitor()
         with tempfile.TemporaryFile() as ring:
-            for now, running, written, underruns in samples:
+            for now, running, written, underruns, *missing in samples:
                 ring.seek(0)
-                ring.write(struct.pack("<4I2I44xI", 0, 0, 0, 0, running, written, underruns))
+                ring.write(struct.pack("<4I3I40x2I", 0, 0, 0, 0, running, written, 44100, underruns, *missing or [0]))
                 ring.flush()
                 monitor.sample(ring.fileno(), now)
-        return monitor.counts()
+        return monitor
+
+    def follow(self, *samples):
+        return self.monitor(*samples).counts()
 
     def test_starting_and_closing_are_kept_apart_from_play(self):
         self.assertEqual(self.follow(
@@ -44,10 +48,26 @@ class MonitorTests(unittest.TestCase):
         counts = self.follow((0, 1, 1, 2**32 - 1), (100, 1, 2, 1), (200, 1, 3, 1))
         self.assertEqual((counts["dropouts"], counts["seconds"]), (2, 135))
 
+    def test_the_log_says_when_dropouts_were_and_how_long(self):
+        monitor = self.monitor(
+            (100, 1, 1, 0, 0),
+            (200, 1, 2, 2, 441),
+            (201, 1, 3, 2, 882),  # The same one goes on.
+            (202, 1, 4, 2, 882),
+            (3800, 1, 5, 3, 926),
+        )
+        clock = lambda now: mock.patch.multiple(audio_health.time, time=lambda: now + 1e9, monotonic=lambda: now)
+        first, second = (time.strftime("%H:%M:%S", time.localtime(1e9 + at)) for at in (200, 3800))
+        with clock(4000):
+            self.assertEqual(monitor.times(), f"{first} (2, 20.0 ms), {second} (1, 1.0 ms)")
+            monitor.events *= audio_health.MAX_TIMES
+            self.assertEqual(monitor.times().count("ms"), audio_health.MAX_TIMES)
+        self.assertEqual(self.monitor((100, 1, 1, 0), (200, 1, 2, 0)).times(), "")
+
     def test_following_stops_with_the_session(self):
         monitor = Monitor()
         with tempfile.TemporaryFile() as ring:
-            ring.write(struct.pack("<4I2I44xI", 0, 0, 0, 0, 1, 5, 0))
+            ring.write(struct.pack("<4I3I40x2I", 0, 0, 0, 0, 1, 5, 44100, 0, 0))
             ring.flush()
             before = threading.active_count()
             with self.assertRaises(SystemExit), monitor.watch(ring.fileno(), 60):
@@ -67,8 +87,8 @@ class MonitorTests(unittest.TestCase):
                 name, _, size = line.split("uint32_t")[1].split(";")[0].strip().partition("[")
                 found[name] = offset
                 offset += 4 * int(size.rstrip("]") or 1)
-        self.assertEqual((found["running"], found["written"], found["underruns"]),
-                         (Monitor._RUNNING, Monitor._WRITTEN, Monitor._UNDERRUNS))
+        self.assertEqual([found[name] for name in ("running", "written", "rate", "underruns", "missing")],
+                         [Monitor._RUNNING, Monitor._WRITTEN, Monitor._RATE, Monitor._UNDERRUNS, Monitor._MISSING])
 
 
 class AdviceTests(unittest.TestCase):
