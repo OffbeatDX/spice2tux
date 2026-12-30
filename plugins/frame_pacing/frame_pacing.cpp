@@ -190,15 +190,49 @@ static struct {
     void *others[12];
 } sdk;
 
+// The time of day, to compare with the rest of the log.
+static SYSTEMTIME time_of_day(FramePacer::ns ago) {
+    FILETIME file;
+    GetSystemTimeAsFileTime(&file);
+    ULARGE_INTEGER time;
+    time.LowPart = file.dwLowDateTime;
+    time.HighPart = file.dwHighDateTime;
+    time.QuadPart -= static_cast<ULONGLONG>(ago / 100);
+    file.dwLowDateTime = time.LowPart;
+    file.dwHighDateTime = time.HighPart;
+    SYSTEMTIME utc {}, local {};
+    FileTimeToSystemTime(&file, &utc);
+    SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local);
+    return local;
+}
+
 // spice2x calls this when the game closes. It then ends the process without unloading DLLs.
 static void __cdecl stop() {
+    static constexpr const char *causes[FramePacer::causes] = {
+        "loading", "another frame rate", "slow frame", "late frame", "early frame", "uneven frames", "no time left",
+    };
     const FramePacer::Stats stats = pacer.stats();
-    char text[160];
+    char text[256];
     std::snprintf(text, sizeof(text), "%llu of %llu frames read the controls later, by %.1f ms on average, and %llu were late",
             static_cast<unsigned long long>(stats.waited), static_cast<unsigned long long>(stats.frames),
             stats.waited ? static_cast<double>(stats.wait_total) / static_cast<double>(stats.waited) / 1e6 : 0,
             static_cast<unsigned long long>(stats.missed));
     sdk.log(1, "SpicePacing", text);
+    int size = std::snprintf(text, sizeof(text), "pauses:");
+    for (int i = 0; i < FramePacer::causes; ++i) {
+        size += std::snprintf(text + size, sizeof(text) - size, "%s %llu %s", i ? "," : "",
+                static_cast<unsigned long long>(pacer.pause_count(static_cast<FramePacer::Cause>(i))), causes[i]);
+    }
+    sdk.log(1, "SpicePacing", text);
+    const auto end = now();
+    for (std::uint32_t i = 0; i < pacer.pauses(); ++i) {
+        const FramePacer::Pause &pause = pacer.pause(i);
+        const SYSTEMTIME at = time_of_day(end - pause.start);
+        std::snprintf(text, sizeof(text), "paused at %02u:%02u:%02u.%03u for %u frames: %s (%.2f ms, work %.2f ms)",
+                at.wHour, at.wMinute, at.wSecond, at.wMilliseconds, pause.frames, causes[static_cast<int>(pause.cause)],
+                static_cast<double>(pause.interval) / 1e6, static_cast<double>(pause.work) / 1e6);
+        sdk.log(1, "SpicePacing", text);
+    }
 }
 
 extern "C" __declspec(dllexport) int __cdecl spice_sdk_entry_point(

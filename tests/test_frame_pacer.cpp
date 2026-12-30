@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -15,6 +16,7 @@ namespace {
         double period = 1e9 / 120;
         double fps = 120;
         bool vsync = true;
+        bool vrr = false;           // The screen refreshes when a picture is ready, but not faster than `period`.
         double returned = 1e9;      // When Present last returned.
         double take_time = 0.3 * ms;  // How long before that the picture has to be there.
         FramePacer pacer;
@@ -42,6 +44,9 @@ namespace {
             double next = returned + period;
             if (!vsync) {
                 next = present + 0.05 * ms;
+            }
+            if (vrr) {
+                next = std::max(next, present + take_time);
             }
             while (next < present + (vsync ? take_time : 0)) {
                 next += period;
@@ -107,7 +112,7 @@ namespace {
         game.frames(200, [](int i) { return (4.5 + i * 0.01) * ms; });
         assert(!game.wait && !game.late);
         // The wait comes back gradually.
-        double last = 0.5 * ms, step = 0;
+        double last = 1 * ms, step = 0;
         for (int i = 0; i < 2000; ++i) {
             game.frame(1.3 * ms);
             if (game.wait) {
@@ -274,6 +279,76 @@ namespace {
         assert(std::abs(game.wait - before) < 0.1 * ms && !game.late);
     }
 
+    // Something holds up the game between Present and the start of a frame. The picture is still on time then, so
+    // there's no reason to stop, and it isn't another frame rate either.
+    void late_start() {
+        for (const double fps : { 120.0, 60.0 }) {
+            for (const double gap : { 0.4, 0.6, 0.9, 1.1, 1.6, 2.3 }) {
+                for (const double work : { 0.1, 0.2, 0.4, 1.3 }) {
+                    Game game;
+                    game.fps = fps;
+                    game.period = 1e9 / fps;
+                    game.frames(1000, [&](int) { return work * ms; });
+                    const double before = game.wait;
+                    const int waited = game.waited;
+                    for (int i = 0; i < 3000; ++i) {
+                        game.frame(work * ms, i % 100 == 50 ? gap * ms : 0.03 * ms);
+                    }
+                    assert(game.waited == waited + 3000 && !game.late && !game.pacer.pauses());
+                    assert(std::abs(game.wait - before) < 0.1 * ms);
+                }
+            }
+        }
+    }
+
+    // A screen with a variable rate. At its highest rate it's like any other. A faster one follows the game's own
+    // sleep, so that has to stay.
+    void variable_rate() {
+        for (const double fps : { 120.0, 60.0 }) {
+            for (const double hz : { fps, 144.0, 165.0, 240.0 }) {
+                for (const double work : { 0.3, 1.3, 2.4 }) {
+                    Game game;
+                    game.fps = fps;
+                    game.period = 1e9 / hz;
+                    game.vrr = true;
+                    const double start = game.returned;
+                    game.frames(20000, [&](int i) { return (work + 0.2 * noise(i)) * ms; });
+                    const double average = (game.returned - start) / 20000;
+                    if (hz == fps) {
+                        assert(game.waited > 19000 && std::abs(average - game.period) < 0.01 * ms);
+                    } else {
+                        assert(!game.waited);
+                    }
+                }
+            }
+        }
+    }
+
+    void pauses() {
+        using Cause = FramePacer::Cause;
+        Game game;
+        game.frames(500, steady);
+        game.frame(100 * ms);  // Loading isn't kept.
+        game.frames(500, steady);
+        assert(!game.pacer.pauses() && game.pacer.pause_count(Cause::loading) == 1);
+        game.returned += game.period;
+        const double at = game.returned;
+        game.frames(500, steady);
+        assert(game.pacer.pauses() == 1 && game.pacer.pause_count(Cause::late) == 1);
+        const FramePacer::Pause &pause = game.pacer.pause(0);
+        assert(pause.cause == Cause::late && pause.start == static_cast<ns>(at));
+        assert(std::abs(static_cast<double>(pause.interval) - 2 * game.period) < 0.01 * ms);
+        assert(pause.frames >= FramePacer::calm_frames && pause.frames < 2 * FramePacer::calm_frames);
+        for (int i = 0; i < 100; ++i) {
+            game.returned += game.period;
+            game.frames(1000, steady);
+        }
+        assert(game.pacer.pauses() == FramePacer::max_pauses && game.pacer.pause_count(Cause::late) == 101);
+        for (unsigned i = 1; i < game.pacer.pauses(); ++i) {
+            assert(game.pacer.pause(i).start > game.pacer.pause(i - 1).start);
+        }
+    }
+
     // Other calls from the same place must not look like a new frame, however long the wait was.
     void slow_frames_end() {
         for (const double fps : { 120.0, 60.0 }) {
@@ -316,6 +391,9 @@ int main() {
     clock_jumps();
     fast_screen();
     early_frame();
+    late_start();
+    variable_rate();
+    pauses();
     slow_frames_end();
     never_too_long();
 }
