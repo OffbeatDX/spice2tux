@@ -30,13 +30,19 @@ if [[ ! -f "packages/$archive" ]]; then
 fi
 echo "$sha256  packages/$archive" | sha256sum -c -
 
-if [[ ! -f "ffmpeg-wma-$ver/configure" ]]; then
-    mkdir -p "ffmpeg-wma-$ver"
-    tar -xf "packages/$archive" --strip-components=1 -C "ffmpeg-wma-$ver"
+# A changed patch gets a source folder of its own.
+patch="$script_dir/wma-tail.patch"
+src="ffmpeg-wma-$ver-$(sha256sum "$patch" | cut -c1-8)"
+if [[ ! -f "$src/configure" ]]; then
+    rm -rf "$src.part"
+    mkdir -p "$src.part"
+    tar -xf "packages/$archive" --strip-components=1 -C "$src.part"
+    patch -d "$src.part" -p1 --no-backup-if-mismatch < "$patch"
+    mv "$src.part" "$src"
 fi
 
 (
-    cd "ffmpeg-wma-$ver"
+    cd "$src"
     if [[ ! -f ffbuild/config.mak || "$script_dir/build.sh" -nt ffbuild/config.mak ]]; then
         ./configure --arch=x86_64 --target-os=mingw32 --enable-cross-compile \
             --cross-prefix="$cross" --disable-x86asm --disable-autodetect \
@@ -48,7 +54,7 @@ fi
     make -j "$jobs"
 )
 
-ff="$build_dir/ffmpeg-wma-$ver"
+ff="$build_dir/$src"
 "${cross}g++" -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s -I"$ff" \
     "$script_dir/wma_decode.cpp" -o "$out_dir/SpiceWMA.dll" \
     "$ff/libavformat/libavformat.a" "$ff/libavcodec/libavcodec.a" \

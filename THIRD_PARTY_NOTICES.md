@@ -8,6 +8,7 @@ Prebuilt binary releases and plugin builds include or adapt the following third-
 - **Upstream:** https://ffmpeg.org/
 - **Version:** `8.1.4` (`ffmpeg-8.1.4.tar.xz`, SHA-256 `8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac`)
 - **License:** LGPL-2.1-or-later (built without `--enable-gpl`; linked statically into GPLv3 binaries)
+- **Changes:** `SpiceWMA.dll` is built with `plugins/wma_keysounds/wma-tail.patch`, a fix backported from FFmpeg's development branch.
 - Matching source tarball is hosted under the [`third-party-sources`](https://github.com/OffbeatDX/spice2tux/releases/tag/third-party-sources) GitHub Release.
 
 ## x264 (`record/nvEncodeAPI64.dll`)

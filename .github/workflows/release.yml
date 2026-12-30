@@ -91,7 +91,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/spice2tux-plugins
-          key: plugins-ubuntu24-${{ hashFiles('plugins/wma_keysounds/build.sh', 'plugins/play_video/build.sh', 'encoder/build.sh', 'camera/build.sh') }}
+          key: plugins-ubuntu24-${{ hashFiles('plugins/wma_keysounds/build.sh', 'plugins/wma_keysounds/wma-tail.patch', 'plugins/play_video/build.sh', 'encoder/build.sh', 'camera/build.sh') }}
 
       - name: Build binaries, Wine DLLs, and run tests
         run: make all plugins test
