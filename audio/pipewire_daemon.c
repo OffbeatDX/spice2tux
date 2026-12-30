@@ -162,6 +162,9 @@ static void on_priority_request(void *data, uint64_t count) {
 static void check_card(struct playback *p) {
     struct pcm_ring *r = p->ring;
     const bool gap = usb_queue_gap(&p->usb);
+    if (p->usb.card != pcm_load(&r->card) || p->usb.reopening) {
+        p->trouble = (struct card_trouble){0};
+    }
     pcm_store(&r->card_queue, p->usb.level);
     pcm_store(&r->card, p->usb.card);
     if (gap) {
@@ -172,7 +175,7 @@ static void check_card(struct playback *p) {
     }
     if (p->played < LOADING_CHECKS) {
         ++p->played;
-    } else if (card_trouble_look(&p->trouble, gap)) {
+    } else if (p->usb.card && !p->usb.reopening && card_trouble_look(&p->trouble, gap)) {
         usb_queue_lengthen(&p->usb);
     }
 }

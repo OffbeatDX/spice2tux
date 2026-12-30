@@ -63,6 +63,10 @@ static void test_usb_queue_levels(void) {
     check_level(64, size(0, 0), USB_QUEUE_FULL, 0, 0, USB_QUEUE_UNTOUCHED);
     check_level(16, size(32, 8), USB_QUEUE_FULL, 32, 8, USB_QUEUE_UNTOUCHED);
     check_level(16, size(32, 3), USB_QUEUE_SHORT, 32, 3, USB_QUEUE_UNTOUCHED);
+    struct usb_queue_size fixed = size(256, 0);
+    fixed.fixed = true;
+    check_level(16, fixed, USB_QUEUE_SHORT, 256, 0, USB_QUEUE_UNTOUCHED);
+    check_level(16, fixed, USB_QUEUE_FULL, 256, 0, USB_QUEUE_UNTOUCHED);
 }
 
 static void write_status(const char *path, const char *text) {

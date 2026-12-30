@@ -59,7 +59,7 @@ static inline struct usb_queue_size usb_queue_size_at(enum usb_queue_level *leve
         }
         size.count = count;
     }
-    if (*level == USB_QUEUE_UNTOUCHED || (size.period == old.period && size.count == old.count)) {
+    if (old.fixed || *level == USB_QUEUE_UNTOUCHED || (size.period == old.period && size.count == old.count)) {
         *level = USB_QUEUE_UNTOUCHED;
         return old;
     }

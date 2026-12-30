@@ -78,6 +78,11 @@ class MonitorTests(unittest.TestCase):
                                             "queue": 1, "lengthened": 1, "card_seconds": 400, "card_gaps": 1})
         self.assertEqual([(gap.at, gap.count) for gap in monitor.gaps], [(30, 9), (100, 2), (200, 29), (300, 1), (605, 1)])
         self.assertNotIn("ms", monitor.times(monitor.gaps))
+        # Time without the card doesn't count, and neither does a card that fails to start when it's plugged in again.
+        used = ((0, 1, 1, 0, 0, 7, 0, 0), (100, 1, 2, 0, 0, 7, 4, 0), (110, 1, 3, 0, 0, 0, 4, 0))
+        self.assertNotIn("card", self.monitor(*used, (605, 1, 4, 0, 0, 0, 4, 0)).counts())
+        back = self.monitor(*used, (305, 1, 4, 0, 0, 7, 4, 2), (605, 1, 5, 0, 0, 7, 4, 2)).counts()
+        self.assertEqual((back["card_seconds"], back["card_gaps"], back["lengthened"]), (295, 0, 0))
         # Another card starts from the queue it needed before.
         moved = self.monitor((0, 1, 1, 0, 0, 7, 0, 0), (70, 1, 2, 0, 0, 0, 3, 0), (80, 1, 3, 0, 0, 9, 3, 1)).counts()
         self.assertEqual((moved["card"], moved["queue"], moved["lengthened"]), (9, 1, 0))
@@ -264,9 +269,14 @@ class AdviceTests(unittest.TestCase):
         self.assertEqual(advice()["kind"], "try")
 
     def test_a_card_that_runs_dry_keeps_a_longer_queue(self):
-        def play(gaps=0, queue=0, card=7, size=(16, 16), seconds=600, **values):
-            return audio_health.record(self.state, session(
-                size, card=card, queue=queue, card_seconds=seconds, card_gaps=gaps, **values))
+        now = 100.0
+        self.enterContext(mock.patch.object(audio_health.time, "time", lambda: now))
+
+        def play(gaps=0, queue=0, card=7, size=(16, 16), seconds=600, once=False, **values):
+            nonlocal now
+            now += 1
+            played = session(size, card=card, queue=queue, card_seconds=seconds, card_gaps=gaps, **values)
+            return audio_health.record(self.state, replace(played, ended=now), once=once)
 
         queues = lambda size=(16, 16): audio_health.queues(self.state, size)
         self.assertFalse(play(12))
@@ -288,15 +298,18 @@ class AdviceTests(unittest.TestCase):
         self.assertEqual(queues(), {7: 2, 9: 1})
         self.assertFalse(play(card=9, queue=1, lengthened=1))
         self.assertFalse(audio_health.record(self.state, session()))
-        self.assertFalse(play(size=(32, 32), queue=2, lengthened=1, trial="low"))
+        self.assertFalse(play(size=(32, 32), queue=2, lengthened=1, once=True))
+        self.assertEqual(queues((32, 32)), {})
 
         # Saving another setting keeps it, and another buffer forgets it.
         audio_health.settings_changed(self.state, "LDJ", self.saved)
         self.assertEqual(queues(), {7: 2, 9: 1})
+        self.assertFalse(play(12))
         audio_health.settings_changed(self.state, "LDJ", config.GameConfig(audio_preset="low"))
         self.assertEqual(queues(), {})
         self.assertFalse(play(12))  # What happened before that doesn't count either.
-        self.assertEqual(queues(), {})
+        self.assertTrue(play(12))
+        self.assertEqual(queues(), {7: 1})
 
     def test_damaged_queues_are_ignored(self):
         good = {"card": 7, "size": [16, 16], "queue": 1}

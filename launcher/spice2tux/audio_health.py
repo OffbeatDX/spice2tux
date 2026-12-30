@@ -149,7 +149,10 @@ class Monitor:
         if gaps != self._card_gaps:
             self.gaps.append(Dropouts(now, (gaps - self._card_gaps) % 2**32))
             self._card_gaps = gaps
-        if card and (card, queue) != (self.card, self.queue):
+        if not card:  # The sound moved to another kind of card, or nowhere.
+            self.card = self.queue = 0
+            self.lengthened = False
+        elif (card, queue) != (self.card, self.queue):
             self.lengthened = card == self.card and queue > self.queue
             self.card, self.queue, self._card_since = card, queue, now
 
@@ -243,14 +246,17 @@ def _editing(state_dir: Path):
             config._atomic_write(_path(state_dir), json.dumps(data, indent=2) + "\n")
 
 
-def record(state_dir: Path, session: Session) -> bool:
-    """Save a session. Returns whether the sound card gets a longer queue from the next launch on."""
+def record(state_dir: Path, session: Session, *, once: bool = False) -> bool:
+    """Save a session. Returns whether the sound card gets a longer queue from the next launch on.
+
+    That's only for the buffer the player saved, not for one used `once`.
+    """
     with _editing(state_dir) as data:
         recent = [session, *_sessions(data)][:KEEP]
         data["sessions"] = [asdict(item) for item in recent]
         queues = _queues(data)
         since = data.get("since") if _valid(data.get("since"), "float") else 0
-        found = _queue_needed([item for item in recent if item is session or item.ended > since])
+        found = 0 if once else _queue_needed([item for item in recent if item is session or item.ended > since])
         longer = found > queues.get((session.card, session.size), 0)
         if longer:
             queues.pop((session.card, session.size), None)
@@ -267,7 +273,7 @@ def record(state_dir: Path, session: Session) -> bool:
 def _queue_needed(recent: list[Session]) -> int:
     """The queue the newest session shows its card needs, or 0 if it shows nothing."""
     newest = recent[0]
-    if not newest.card or newest.trial:
+    if not newest.card:
         return 0
     if newest.lengthened:
         return newest.queue
@@ -335,6 +341,10 @@ def _sizes(state_dir: Path, profile: str | None) -> Callable[[str], Size]:
         prefs = config.buffer_prefs(state_dir, profile, {"audio-preset": preset})
         return int(prefs["pw-quantum"].requested), int(prefs["asio-buffer"].requested)
     return size
+
+
+def saved_size(state_dir: Path, profile: str | None, saved: config.GameConfig) -> Size:
+    return _sizes(state_dir, profile)(saved.audio_preset)
 
 
 def next_preset(state_dir: Path, profile: str | None, saved: config.GameConfig) -> str:

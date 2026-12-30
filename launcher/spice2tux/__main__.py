@@ -1783,7 +1783,8 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
                 for name, events in (("Dropouts", audio_monitor.events), ("USB sound card gaps", audio_monitor.gaps)):
                     if events:
                         print(f"{name} at {audio_monitor.times(events)}", file=log, flush=True)
-                if audio_health.record(state_dir, session):
+                once = audio_size != audio_health.saved_size(state_dir, info.profile, saved)
+                if audio_health.record(state_dir, session, once=once):
                     print("The USB sound card ran dry too often, so it gets a longer queue from now on, with a few "
                           "milliseconds more delay. To try the short one again, choose another buffer and then go back.",
                           file=log, flush=True)

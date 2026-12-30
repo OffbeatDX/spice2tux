@@ -414,7 +414,7 @@ static inline bool usb_queue_stop(struct usb_queue *q) {
     if (!q->registry) {
         return false;
     }
-    const bool changed = q->changed;
+    const bool changed = q->changed || q->reopening;
     q->settled = NULL;
     usb_queue_leave(q);
     spa_hook_remove(&q->registry_listener);
