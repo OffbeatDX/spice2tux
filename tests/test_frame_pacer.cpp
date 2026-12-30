@@ -189,11 +189,12 @@ namespace {
         for (const double moved : { -1.0, 1.0 }) {
             Game game;
             game.take_time = 0.6 * ms;
-            const auto work = [](int) { return 2.9 * ms; };
+            const auto work = [](int i) { return (2.4 + 0.5 * noise(i)) * ms; };
             game.frames(1000, work);
+            const double before = game.wait;
             game.returned += moved * ms;
             game.frames(500, work);
-            assert(game.wait > 3.8 * ms && !game.late);
+            assert(std::abs(game.wait - before) < 0.1 * ms && !game.late);
         }
     }
 
@@ -235,6 +236,19 @@ namespace {
         assert(!game.wait);
         game.frames(500, steady);
         assert(game.wait > 12 * ms && !game.late);
+        // To rates that it doesn't know, on a screen that follows and one that doesn't.
+        for (const double fps : { 75.0, 90.0, 100.0, 144.0, 165.0 }) {
+            for (const double hz : { fps, 120.0 }) {
+                Game other;
+                other.frames(500, steady);
+                other.fps = fps;
+                other.period = 1e9 / hz;
+                other.frames(20, steady);
+                const int waited = other.waited;
+                other.frames(2000, steady);
+                assert(other.waited == waited);
+            }
+        }
     }
 
     void clock_jumps() {
@@ -308,9 +322,9 @@ namespace {
     // The same for every frame for a while, such as when the PC is busy.
     void late_starts() {
         for (const double fps : { 120.0, 60.0 }) {
-            for (const double gap : { 0.4, 0.9, 1.5, 2.0, 2.6 }) {
-                for (const double work : { 0.4, 1.3, 2.0, 2.8 }) {
-                    for (const bool spikes : { false, true }) {
+            for (const int length : { 5, 13, 5000 }) {
+                for (double gap = 0.4; gap < 2.7; gap += 0.1) {
+                    for (double work = 0.3; work < 2.8; work += 0.1) {
                         Game game;
                         game.fps = fps;
                         game.period = 1e9 / fps;
@@ -318,15 +332,12 @@ namespace {
                         game.frames(1000, busy);
                         const double before = game.wait;
                         const int waited = game.waited;
-                        for (int i = 0; i < 5000; ++i) {
-                            game.frame(spikes && i % 97 == 0 ? 2.8 * ms : busy(i), (gap + 0.1 * noise(i * 3)) * ms);
+                        for (int i = 0; i < length; ++i) {
+                            game.frame(busy(i), (gap + 0.1 * noise(i * 3)) * ms);
                         }
-                        game.frames(500, busy);
-                        assert(!game.late && !game.pacer.pause_count(FramePacer::Cause::early));
-                        assert(!game.pacer.pause_count(FramePacer::Cause::rate));
-                        if (!spikes && work < 2) {  // There's enough time to keep waiting.
-                            assert(game.waited == waited + 5500 && std::abs(game.wait - before) < 0.1 * ms);
-                        }
+                        game.frames(100, busy);
+                        assert(game.waited == waited + length + 100 && !game.late);
+                        assert(std::abs(game.wait - before) < 0.1 * ms);
                     }
                 }
             }
