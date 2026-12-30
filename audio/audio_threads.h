@@ -4,6 +4,7 @@
 // starts them late and the sound breaks up. This side gives them names, and the native bridge raises the priority of
 // the threads with these names.
 #include <windows.h>
+#include <atomic>
 #include <cstring>
 #include <cwchar>
 
@@ -17,6 +18,14 @@ namespace spice_pw_asio {
     inline void set_priority_ring(pcm_ring *ring) {
         AcquireSRWLockExclusive(&priority_lock);
         priority_ring = ring;
+        ReleaseSRWLockExclusive(&priority_lock);
+    }
+
+    inline void clear_priority_ring(const pcm_ring *ring) {
+        AcquireSRWLockExclusive(&priority_lock);
+        if (priority_ring == ring) {
+            priority_ring = nullptr;
+        }
         ReleaseSRWLockExclusive(&priority_lock);
     }
 
@@ -106,22 +115,26 @@ namespace spice_pw_asio {
         if (!slot || !VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &protection)) {
             return false;
         }
-        original = reinterpret_cast<Function>(*slot);
-        *slot = reinterpret_cast<ULONGLONG>(function);
+        // The game's other threads may be calling this function right now.
+        __atomic_store_n(&original, reinterpret_cast<Function>(*slot), __ATOMIC_RELEASE);
+        __atomic_store_n(slot, reinterpret_cast<ULONGLONG>(function), __ATOMIC_RELEASE);
         VirtualProtect(slot, sizeof(*slot), protection, &protection);
         return true;
     }
 
     // Notice when a game marks its mixer thread as "Pro Audio". Games without such a thread mix on the driver's own.
     inline void watch_mixer(HMODULE game) {
-        static bool watching = false;
-        if (!game || watching) {
+        static std::atomic_flag watching = ATOMIC_FLAG_INIT;
+        if (!game || watching.test_and_set()) {
             return;
         }
-        watching = true;
         auto *sleep = import_slot(game, "kernel32.dll", "Sleep");
         auto *characteristics = import_slot(game, "avrt.dll", "AvSetMmThreadCharacteristicsA");
-        if (sleep && characteristics && replace_import(sleep, hooked_sleep, sleep_orig)) {
+        // From here on the game calls into this DLL, so keep it loaded.
+        HMODULE self;
+        if (sleep && characteristics && GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                reinterpret_cast<LPCWSTR>(&hooked_sleep), &self) && replace_import(sleep, hooked_sleep, sleep_orig)) {
             replace_import(characteristics, hooked_set_characteristics, set_characteristics_orig);
         }
     }

@@ -39,12 +39,12 @@ struct playback {
     struct spa_source *priority_request;
     unsigned long busy_ticks;
     struct spa_source *cycling;  // Signalled once the graph runs at the speed the stream asked for.
-    uint32_t frames, graph_rate;
-    uint32_t quantum, latency_rate;  // What the stream asks for.
+    uint32_t frames;  // Per cycle.
     uint32_t priority_requests;
     bool started;
     bool streaming;
     bool ready;
+    bool stopping;
     bool measure_delay;
     int last_sync;
     uint32_t settled;  // Callbacks before the card ran the way it will stay, plus one.
@@ -102,10 +102,8 @@ static void on_process(void *data) {
         measure_output_delay(p);
     }
     pcm_pull(r, &p->started, out->data, n);
-    struct pw_time t = {0};
-    if (pcm_load(&r->callbacks) == 8u && pw_stream_get_time_n(p->stream, &t, sizeof(t)) == 0 && t.rate.denom) {
-        pcm_store(&p->graph_rate, t.rate.denom);
-        pcm_store(&p->frames, n);
+    pcm_store(&p->frames, n);
+    if (pcm_load(&r->callbacks) == 8u) {
         pw_loop_signal_event(pw_main_loop_get_loop(p->loop), p->cycling);
     }
     const uint32_t requests = pcm_load(&r->priority_requests);
@@ -140,12 +138,7 @@ static void on_timeout(void *data, uint64_t expirations) {
 static void on_cycling(void *data, uint64_t count) {
     (void)count;
     struct playback *p = data;
-    if (p->usb.registry) {
-        return;
-    }
-    p->usb.cycle = usb_queue_cycle(
-        p->quantum, p->latency_rate, pcm_load(&p->frames), p->ring->rate, pcm_load(&p->graph_rate));
-    if (!usb_queue_start(&p->usb, pw_stream_get_core(p->stream), pw_stream_get_node_id(p->stream))) {
+    if (!p->stopping && !p->usb.registry && !usb_queue_start(&p->usb)) {
         on_settled(p);
     }
 }
@@ -153,6 +146,9 @@ static void on_cycling(void *data, uint64_t count) {
 static void on_priority_request(void *data, uint64_t count) {
     (void)count;
     struct playback *p = data;
+    if (p->stopping) {
+        return;
+    }
     priority_find(&p->priority);
     const unsigned realtime = priority_raise(&p->priority);
     fprintf(stderr, "spice2tux-pipewire: %u of %u sound threads run in real time\n", realtime, p->priority.count);
@@ -161,6 +157,9 @@ static void on_priority_request(void *data, uint64_t count) {
 static void on_check(void *data, uint64_t expirations) {
     (void)expirations;
     struct playback *p = data;
+    if (p->stopping) {
+        return;
+    }
     usb_queue_check(&p->usb);
     if (priority_check(&p->priority, p->busy_ticks)) {
         fprintf(stderr, "spice2tux-pipewire: the sound %s\n",
@@ -322,9 +321,14 @@ int main(int argc, char **argv) {
         .loop = pw_main_loop_new(NULL),
         .ring = r,
         .measure_delay = measure_delay,
-        .usb = { .settled = on_settled, .data = &p },
-        .quantum = quantum,
-        .latency_rate = latency_rate,
+        .usb = {
+            .settled = on_settled,
+            .data = &p,
+            .quantum = quantum,
+            .latency_rate = latency_rate,
+            .rate = rate,
+            .frames = &p.frames,
+        },
         .busy_ticks = (unsigned long)sysconf(_SC_CLK_TCK) * PRIORITY_CHECK_MS / 1000u * 9u / 10u,
     };
     if (!p.loop) {
@@ -365,6 +369,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    p.usb.stream = p.stream;
     uint8_t bytes[1024];
     struct spa_pod_builder builder = SPA_POD_BUILDER_INIT(bytes, sizeof(bytes));
     struct spa_audio_info_raw config = {
@@ -390,6 +395,7 @@ int main(int argc, char **argv) {
 
     pw_main_loop_run(p.loop);
 
+    p.stopping = true;
     priority_lower(&p.priority);
     pw_stream_set_active(p.stream, false);
     if (usb_queue_stop(&p.usb)) {

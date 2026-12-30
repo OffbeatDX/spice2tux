@@ -13,12 +13,12 @@ struct usb_queue_size {
     bool fixed;  // The player or profile picked another way to run the card, so leave it alone.
 };
 
-// Frames per cycle at the graph's rate, for a stream that asked for `quantum` frames at `latency_rate` and gets
+// Frames per cycle at the card's rate, for a stream that asked for `quantum` frames at `latency_rate` and gets
 // `frames` of its own at `rate`. A fixed quantum or a higher minimum can make the cycle longer than it asked for.
 static inline uint32_t usb_queue_cycle(uint32_t quantum, uint32_t latency_rate, uint32_t frames, uint32_t rate,
-                                       uint32_t graph_rate) {
-    const uint32_t wanted = (uint32_t)(((uint64_t)quantum * graph_rate + latency_rate - 1u) / latency_rate);
-    const uint32_t real = (uint32_t)(((uint64_t)frames * graph_rate + rate / 2u) / rate);
+                                       uint32_t card_rate) {
+    const uint32_t wanted = (uint32_t)(((uint64_t)quantum * card_rate + latency_rate - 1u) / latency_rate);
+    const uint32_t real = (uint32_t)(((uint64_t)frames * card_rate + rate / 2u) / rate);
     return real > wanted + wanted / 2u ? real : wanted;  // Resampling makes `frames` go up and down a little.
 }
 

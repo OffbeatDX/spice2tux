@@ -27,10 +27,15 @@
 #define PRIORITY_THREADS 8
 #define PRIORITY_CHECK_MS 250
 
+struct priority_thread {
+    pid_t id;
+    unsigned long long start;  // Linux reuses the numbers of threads that have ended, but not with the same start.
+    unsigned long ticks;  // CPU time it had used at the last check.
+};
+
 struct priority {
     char name[16];
-    pid_t threads[PRIORITY_THREADS];
-    unsigned long ticks[PRIORITY_THREADS];  // CPU time they had used at the last check.
+    struct priority_thread threads[PRIORITY_THREADS];
     unsigned count;
     bool raised;
     bool lowered;  // Taken back at least once.
@@ -56,22 +61,39 @@ static inline bool priority_named(const struct priority *p, int task_dir, const 
     return !strcmp(name, p->name);
 }
 
-// Threads can end at any time and Linux reuses their numbers.
-static inline bool priority_still_named(const struct priority *p, pid_t thread) {
-    char tid[16];
-    snprintf(tid, sizeof(tid), "%d", (int)thread);
-    const int proc = open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (proc < 0) {
+// Reads the CPU time a thread has used and when it started. Returns false if it's gone.
+static inline bool priority_stat(pid_t thread, unsigned long *ticks, unsigned long long *start) {
+    char path[48];
+    char text[512];
+    // Without the task folder, these would be the numbers of the whole game.
+    snprintf(path, sizeof(path), "/proc/%d/task/%d/stat", (int)thread, (int)thread);
+    FILE *file = fopen(path, "re");
+    if (!file) {
         return false;
     }
-    const bool named = priority_named(p, proc, tid);
-    close(proc);
-    return named;
+    const size_t size = fread(text, 1, sizeof(text) - 1, file);
+    fclose(file);
+    text[size] = 0;
+    // The name before this can hold spaces.
+    const char *rest = strrchr(text, ')');
+    unsigned long user = 0;
+    unsigned long system = 0;
+    if (!rest || sscanf(rest, ") %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu %*d %*d %*d %*d %*d %*d %llu",
+                        &user, &system, start) != 3) {
+        return false;
+    }
+    *ticks = user + system;
+    return true;
+}
+
+static inline bool priority_same(const struct priority_thread *thread) {
+    unsigned long ticks;
+    unsigned long long start;
+    return priority_stat(thread->id, &ticks, &start) && start == thread->start;
 }
 
 static inline void priority_find(struct priority *p) {
     p->count = 0;
-    memset(p->ticks, 0, sizeof(p->ticks));
     DIR *proc = opendir("/proc");
     if (!proc) {
         return;
@@ -90,8 +112,11 @@ static inline void priority_find(struct priority *p) {
             continue;
         }
         for (struct dirent *task; (task = readdir(tasks)) && p->count < PRIORITY_THREADS;) {
-            if (isdigit((unsigned char)task->d_name[0]) && priority_named(p, dirfd(tasks), task->d_name)) {
-                p->threads[p->count++] = (pid_t)atoi(task->d_name);
+            struct priority_thread *thread = &p->threads[p->count];
+            thread->id = (pid_t)atoi(task->d_name);
+            if (thread->id > 0 && priority_named(p, dirfd(tasks), task->d_name) &&
+                    priority_stat(thread->id, &thread->ticks, &thread->start)) {
+                ++p->count;
             }
         }
         closedir(tasks);
@@ -135,8 +160,8 @@ static inline void priority_normal(pid_t thread, uint64_t slice) {
 
 static inline void priority_lower(struct priority *p) {
     for (unsigned i = 0; p->raised && i < p->count; ++i) {
-        if (priority_still_named(p, p->threads[i])) {
-            priority_normal(p->threads[i], 0);
+        if (priority_same(&p->threads[i])) {
+            priority_normal(p->threads[i].id, 0);
         }
     }
     p->raised = false;
@@ -147,39 +172,18 @@ static inline void priority_lower(struct priority *p) {
 static inline unsigned priority_raise(struct priority *p) {
     unsigned realtime = 0;
     for (unsigned i = 0; i < p->count; ++i) {
-        if (!priority_still_named(p, p->threads[i])) {
+        if (!priority_same(&p->threads[i])) {
             continue;
         }
-        if (priority_realtime(p->threads[i])) {
+        if (priority_realtime(p->threads[i].id)) {
             ++realtime;
         } else {
-            priority_normal(p->threads[i], 100000);
+            priority_normal(p->threads[i].id, 100000);
         }
     }
     p->raised = realtime > 0;
     p->streak = 0;
     return realtime;
-}
-
-static inline unsigned long priority_ticks(pid_t thread) {
-    char path[40];
-    char text[512];
-    snprintf(path, sizeof(path), "/proc/%d/stat", (int)thread);
-    FILE *file = fopen(path, "re");
-    if (!file) {
-        return 0;
-    }
-    const size_t size = fread(text, 1, sizeof(text) - 1, file);
-    fclose(file);
-    text[size] = 0;
-    // The name before this can hold spaces.
-    const char *rest = strrchr(text, ')');
-    unsigned long user = 0;
-    unsigned long system = 0;
-    if (!rest || sscanf(rest, ") %*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu", &user, &system) != 2) {
-        return 0;
-    }
-    return user + system;
 }
 
 // A thread with a real-time priority that never waits keeps a CPU to itself, and could hold up the very thread it's
@@ -188,9 +192,13 @@ static inline unsigned long priority_ticks(pid_t thread) {
 static inline bool priority_check(struct priority *p, unsigned long limit) {
     bool busy = false;
     for (unsigned i = 0; i < p->count; ++i) {
-        const unsigned long ticks = priority_ticks(p->threads[i]);
-        busy = busy || (p->ticks[i] && ticks > p->ticks[i] && ticks - p->ticks[i] >= limit);
-        p->ticks[i] = ticks;
+        struct priority_thread *thread = &p->threads[i];
+        unsigned long ticks;
+        unsigned long long start;
+        if (priority_stat(thread->id, &ticks, &start) && start == thread->start) {
+            busy = busy || ticks - thread->ticks >= limit;
+            thread->ticks = ticks;
+        }
     }
     if (!p->raised && !p->lowered) {
         return false;  // Not allowed in the first place.

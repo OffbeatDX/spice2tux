@@ -18,10 +18,11 @@ static void check_size(uint32_t quantum, struct usb_queue_size old, uint32_t per
 }
 
 static void test_usb_queue_cycle(void) {
-    // 44.1 kHz in a 48 kHz graph gets 14 or 15 frames for a cycle of 16.
+    // 44.1 kHz on a 48 kHz card gets 14 or 15 frames for a cycle of 16.
     assert(usb_queue_cycle(16, 48000, 14, 44100, 48000) == 16);
     assert(usb_queue_cycle(16, 48000, 15, 44100, 48000) == 16);
     assert(usb_queue_cycle(16, 48000, 16, 48000, 96000) == 32);
+    assert(usb_queue_cycle(16, 48000, 15, 44100, 192000) == 64);
     assert(usb_queue_cycle(16, 48000, 15, 44100, 44100) == 15);
     // A fixed quantum, and another app that wants less for now.
     assert(usb_queue_cycle(16, 48000, 1024, 48000, 48000) == 1024);
@@ -61,16 +62,24 @@ static void *mixer(void *data) {
     return NULL;
 }
 
+static void *busy(void *data) {
+    (void)data;
+    while (!stop) {
+    }
+    return NULL;
+}
+
 static void test_priority(void) {
     struct priority p = { .name = "s2t-sound-test" };
-    pthread_t thread;
+    pthread_t thread, other;
     pid_t id = 0;
     sem_init(&named, 0, 0);
+    assert(!pthread_create(&other, NULL, busy, NULL));  // Another part of the game, which can be as busy as it wants.
     assert(!pthread_create(&thread, NULL, mixer, &id));
     sem_wait(&named);
 
     priority_find(&p);
-    assert(p.count == 1 && p.threads[0] == id);
+    assert(p.count == 1 && p.threads[0].id == id);
 
     // Whether real-time priorities are allowed depends on the account.
     const bool realtime = priority_raise(&p) == 1;
@@ -80,7 +89,7 @@ static void test_priority(void) {
 
     // A thread that waits stays. One that never does goes back to normal, until it behaves.
     const unsigned long limit = (unsigned long)sysconf(_SC_CLK_TCK) * 50u / 1000u * 6u / 10u;
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 8; ++i) {
         assert(!priority_check(&p, limit) && p.raised == realtime);
         usleep(50000);
     }
@@ -102,10 +111,11 @@ static void test_priority(void) {
     assert(!p.raised && (sched_getscheduler(id) & ~SCHED_RESET_ON_FORK) == SCHED_OTHER);
     stop = true;
     pthread_join(thread, NULL);
-    for (int i = 0; i < 1000 && priority_still_named(&p, id); ++i) {
+    pthread_join(other, NULL);
+    for (int i = 0; i < 1000 && priority_same(&p.threads[0]); ++i) {
         usleep(1000);  // Linux clears an ended thread away a moment later.
     }
-    assert(!priority_still_named(&p, id));
+    assert(!priority_same(&p.threads[0]));
     assert(!priority_raise(&p));
 }
 

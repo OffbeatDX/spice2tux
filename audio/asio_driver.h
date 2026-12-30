@@ -165,7 +165,7 @@ namespace spice_pw_asio {
 
         ~Driver() {
             stop();
-            set_priority_ring(nullptr);
+            clear_priority_ring(ring);
             UnmapViewOfFile(ring);
         }
 
