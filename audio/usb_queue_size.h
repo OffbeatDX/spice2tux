@@ -5,6 +5,15 @@
 
 #define USB_QUEUE_PERIOD "api.alsa.period-size"
 #define USB_QUEUE_COUNT "api.alsa.period-num"
+#define USB_QUEUE_TRANSFERS 12u  // Linux hands a card up to this many periods ahead of time.
+
+// How far ahead a card gets its sound. A longer queue adds delay, but lasts longer when PipeWire runs late.
+// The launcher saves these numbers, so don't change them.
+enum usb_queue_level {
+    USB_QUEUE_SHORT,
+    USB_QUEUE_FULL,  // All the transfers Linux can use, but still with short periods.
+    USB_QUEUE_UNTOUCHED,  // The way PipeWire or the player set the card up.
+};
 
 // PipeWire's settings for a sound card. 0 leaves the choice to PipeWire.
 struct usb_queue_size {
@@ -37,4 +46,22 @@ static inline struct usb_queue_size usb_queue_size(uint32_t cycle, struct usb_qu
         return old;
     }
     return (struct usb_queue_size){ .period = 2u * period, .count = count };
+}
+
+// The size for a level. Goes on to the next level if this one wouldn't change much.
+static inline struct usb_queue_size usb_queue_size_at(enum usb_queue_level *level, uint32_t cycle,
+                                                      struct usb_queue_size old) {
+    struct usb_queue_size size = usb_queue_size(cycle, old);
+    if (*level == USB_QUEUE_FULL) {
+        const uint32_t count = USB_QUEUE_TRANSFERS + 2u;
+        if (size.count + 2u >= USB_QUEUE_TRANSFERS || (old.count && old.period == size.period && old.count <= count)) {
+            *level = USB_QUEUE_UNTOUCHED;
+        }
+        size.count = count;
+    }
+    if (*level == USB_QUEUE_UNTOUCHED || (size.period == old.period && size.count == old.count)) {
+        *level = USB_QUEUE_UNTOUCHED;
+        return old;
+    }
+    return size;
 }

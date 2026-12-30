@@ -7,6 +7,7 @@
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 
+#include <errno.h>
 #include <getopt.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -23,6 +24,8 @@
 #include "pcm_ring.h"
 #include "priority.h"
 #include "usb_queue.h"
+
+#define LOADING_CHECKS (60000u / PRIORITY_CHECK_MS)  // A busy PC while the game loads says little about play.
 
 // The Python host validates the live stream by reading callbacks and request.
 _Static_assert(offsetof(struct pcm_ring, callbacks) == 76 &&
@@ -41,6 +44,8 @@ struct playback {
     struct spa_source *cycling;  // Signalled once the graph runs at the speed the stream asked for.
     uint32_t frames;  // Per cycle.
     uint32_t priority_requests;
+    struct card_trouble trouble;
+    unsigned played;  // Checks since the game started its sound, up to LOADING_CHECKS.
     bool started;
     bool streaming;
     bool ready;
@@ -154,6 +159,24 @@ static void on_priority_request(void *data, uint64_t count) {
     fprintf(stderr, "spice2tux-pipewire: %u of %u sound threads run in real time\n", realtime, p->priority.count);
 }
 
+static void check_card(struct playback *p) {
+    struct pcm_ring *r = p->ring;
+    const bool gap = usb_queue_gap(&p->usb);
+    pcm_store(&r->card_queue, p->usb.level);
+    pcm_store(&r->card, p->usb.card);
+    if (gap) {
+        pcm_store(&r->card_gaps, pcm_load(&r->card_gaps) + 1u);
+    }
+    if (pcm_load(&r->running) != 1u) {
+        return;
+    }
+    if (p->played < LOADING_CHECKS) {
+        ++p->played;
+    } else if (card_trouble_look(&p->trouble, gap)) {
+        usb_queue_lengthen(&p->usb);
+    }
+}
+
 static void on_check(void *data, uint64_t expirations) {
     (void)expirations;
     struct playback *p = data;
@@ -161,6 +184,7 @@ static void on_check(void *data, uint64_t expirations) {
         return;
     }
     usb_queue_check(&p->usb);
+    check_card(p);
     if (priority_check(&p->priority, p->busy_ticks)) {
         fprintf(stderr, "spice2tux-pipewire: the sound %s\n",
                 p->priority.raised ? "threads run in real time again" : "threads keep a CPU busy, so they run at a normal priority");
@@ -234,6 +258,19 @@ static uint32_t parse_u32(const char *text) {
     return (!*end && n <= UINT32_MAX) ? (uint32_t)n : 0;
 }
 
+// CARD:LEVEL, from an earlier session.
+static bool parse_card(const char *text, struct usb_queue *q) {
+    char *end = NULL;
+    errno = 0;
+    const unsigned long card = strtoul(text, &end, 10);
+    if (errno || !card || card > UINT32_MAX || end[0] != ':' || end[1] < '0' || end[1] > '0' + USB_QUEUE_UNTOUCHED ||
+            end[2]) {
+        return false;
+    }
+    usb_queue_remember(q, (uint32_t)card, (enum usb_queue_level)(end[1] - '0'));
+    return true;
+}
+
 static void usage(void) {
     fputs(
         "Usage: spice2tux-pipewire --fd FD [options]\n"
@@ -244,7 +281,8 @@ static void usage(void) {
         "  --latency-rate HZ    Denominator for node.latency (default 48000)\n"
         "  --name NAME          PipeWire node name (default spice2x.audio)\n"
         "  --label LABEL        Human-readable stream label (default spice2x)\n"
-        "  --measure-delay      Sample PipeWire downstream delay during preroll\n",
+        "  --measure-delay      Sample PipeWire downstream delay during preroll\n"
+        "  --usb-queue CARD:N   How far ahead to send sound to a USB card (0 to 2)\n",
         stderr);
 }
 
@@ -257,6 +295,7 @@ int main(int argc, char **argv) {
     const char *node_name = "spice2x.audio";
     const char *label = "spice2x";
     bool measure_delay = false;
+    struct usb_queue usb = {0};
 
     static const struct option long_opts[] = {
         {"fd", required_argument, NULL, 'f'},
@@ -267,12 +306,13 @@ int main(int argc, char **argv) {
         {"name", required_argument, NULL, 'n'},
         {"label", required_argument, NULL, 'l'},
         {"measure-delay", no_argument, NULL, 'm'},
+        {"usb-queue", required_argument, NULL, 'u'},
         {"help", no_argument, NULL, 'h'},
         {NULL, 0, NULL, 0},
     };
 
     int opt;
-    while ((opt = getopt_long(argc, argv, "f:q:b:r:L:n:l:mh", long_opts, NULL)) != -1) {
+    while ((opt = getopt_long(argc, argv, "f:q:b:r:L:n:l:mu:h", long_opts, NULL)) != -1) {
         switch (opt) {
             case 'f': fd = atoi(optarg); break;
             case 'q': quantum = parse_u32(optarg); break;
@@ -282,6 +322,12 @@ int main(int argc, char **argv) {
             case 'n': node_name = optarg; break;
             case 'l': label = optarg; break;
             case 'm': measure_delay = true; break;
+            case 'u':
+                if (!parse_card(optarg, &usb)) {
+                    usage();
+                    return 2;
+                }
+                break;
             case 'h': usage(); return 0;
             default: usage(); return 2;
         }
@@ -321,14 +367,7 @@ int main(int argc, char **argv) {
         .loop = pw_main_loop_new(NULL),
         .ring = r,
         .measure_delay = measure_delay,
-        .usb = {
-            .settled = on_settled,
-            .data = &p,
-            .quantum = quantum,
-            .latency_rate = latency_rate,
-            .rate = rate,
-            .frames = &p.frames,
-        },
+        .usb = usb,
         .busy_ticks = (unsigned long)sysconf(_SC_CLK_TCK) * PRIORITY_CHECK_MS / 1000u * 9u / 10u,
     };
     if (!p.loop) {
@@ -370,6 +409,12 @@ int main(int argc, char **argv) {
     }
 
     p.usb.stream = p.stream;
+    p.usb.settled = on_settled;
+    p.usb.data = &p;
+    p.usb.quantum = quantum;
+    p.usb.latency_rate = latency_rate;
+    p.usb.rate = rate;
+    p.usb.frames = &p.frames;
     uint8_t bytes[1024];
     struct spa_pod_builder builder = SPA_POD_BUILDER_INIT(bytes, sizeof(bytes));
     struct spa_audio_info_raw config = {
@@ -407,6 +452,9 @@ int main(int argc, char **argv) {
     fprintf(stderr, "spice2tux-pipewire: %u callbacks, %u peak request, %u underruns (%u frames missing)\n",
             pcm_load(&r->callbacks), pcm_load(&r->peak_request),
             pcm_load(&r->underruns), pcm_load(&r->missing));
+    if (pcm_load(&r->card_gaps)) {
+        fprintf(stderr, "spice2tux-pipewire: the USB sound card ran dry %u times\n", pcm_load(&r->card_gaps));
+    }
     munmap(r, sizeof(*r));
     return p.ready ? 0 : 1;
 }

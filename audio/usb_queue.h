@@ -8,6 +8,8 @@
 //
 // Other apps still play meanwhile, because PipeWire keeps its cycle below half of the card's buffer. The old values
 // are put back when the game's stream moves to another card or ends.
+//
+// The card runs dry if PipeWire is late by more than the queue holds, so a card can get a longer one.
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 #include <spa/param/props.h>
@@ -20,16 +22,23 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "card_watch.h"
 #include "pcm_ring.h"
 #include "usb_queue_size.h"
 
 #define USB_QUEUE_LINKS 16
 #define USB_QUEUE_CHECKS 4
+#define USB_QUEUE_CARDS 8
 
 struct usb_queue_link {
     uint32_t id;  // 0 for none.
     uint32_t node;
     bool skip;  // The node isn't a USB sound card, but another kind of card or an app that records the stream.
+};
+
+struct usb_queue_card {
+    uint32_t card;  // From usb_queue_card_number, or 0 for none.
+    enum usb_queue_level level;
 };
 
 struct usb_queue {
@@ -47,7 +56,13 @@ struct usb_queue {
     uint32_t stream_id;
     uint32_t sink_id;
     struct usb_queue_link links[USB_QUEUE_LINKS];  // From the stream to other nodes, one per channel.
+    struct usb_queue_card cards[USB_QUEUE_CARDS];  // The ones that need a longer queue.
+    struct card_watch watch;
     struct usb_queue_size old;
+    enum usb_queue_level level;
+    uint32_t card;  // 0 until the card runs the way it will stay.
+    uint32_t number;
+    uint32_t cycle;
     uint32_t sink_rate;
     bool known, usb, asked, eligible, changed;
     bool late;  // Set this once the game can play. From then on, the stream may have moved from another card.
@@ -56,8 +71,39 @@ struct usb_queue {
     int sync;
 };
 
+static inline uint32_t usb_queue_id(const struct spa_dict *props, const char *key) {
+    const char *text = props ? spa_dict_lookup(props, key) : NULL;
+    return text ? (uint32_t)strtoul(text, NULL, 10) : PW_ID_ANY;
+}
+
+// A number to recognize the same card by later. FNV-1a.
+static inline uint32_t usb_queue_card_number(const char *name) {
+    uint32_t number = 2166136261u;
+    for (; name && *name; ++name) {
+        number = (number ^ (unsigned char)*name) * 16777619u;
+    }
+    return number ? number : 1u;
+}
+
+static inline struct usb_queue_card *usb_queue_card(struct usb_queue *q, uint32_t card) {
+    for (unsigned i = 0; i < USB_QUEUE_CARDS; ++i) {
+        if (!q->cards[i].card || q->cards[i].card == card) {
+            return &q->cards[i];
+        }
+    }
+    return NULL;
+}
+
+static inline void usb_queue_remember(struct usb_queue *q, uint32_t card, enum usb_queue_level level) {
+    struct usb_queue_card *known = usb_queue_card(q, card);
+    if (known) {
+        *known = (struct usb_queue_card){ .card = card, .level = level };
+    }
+}
+
 static inline void usb_queue_done(struct usb_queue *q) {
     q->reopening = 0;
+    q->card = q->sink && q->usb ? q->number : 0;
     if (q->settled) {
         q->settled(q->data);
     }
@@ -79,6 +125,12 @@ static inline void usb_queue_set(struct usb_queue *q, struct usb_queue_size size
     const struct spa_pod *props = spa_pod_builder_pop(&b, &object);
     pw_node_set_param(q->sink, SPA_PARAM_Props, 0, props);
     pw_node_send_command(q->sink, &SPA_NODE_COMMAND_INIT(SPA_NODE_COMMAND_Suspend));
+}
+
+static inline void usb_queue_reopen(struct usb_queue *q, struct usb_queue_size size) {
+    q->reopening = USB_QUEUE_CHECKS;
+    card_watch_forget(&q->watch);
+    usb_queue_set(q, size);
 }
 
 static inline bool usb_queue_linked(const struct usb_queue *q) {
@@ -103,6 +155,8 @@ static inline void usb_queue_leave(struct usb_queue *q) {
     q->sink_id = PW_ID_ANY;
     q->known = q->usb = q->asked = q->changed = false;
     q->reopening = q->asking = 0;
+    q->card = 0;
+    q->watch = (struct card_watch){0};
 }
 
 static inline void usb_queue_ask(struct usb_queue *q) {
@@ -119,6 +173,9 @@ static inline void usb_queue_ask(struct usb_queue *q) {
 
 static inline void usb_queue_sink_info(void *data, const struct pw_node_info *info) {
     struct usb_queue *q = data;
+    if (info->state != PW_NODE_STATE_RUNNING) {
+        card_watch_forget(&q->watch);
+    }
     if (q->reopening && (info->change_mask & PW_NODE_CHANGE_MASK_STATE) && info->state == PW_NODE_STATE_RUNNING) {
         usb_queue_done(q);
     }
@@ -128,6 +185,13 @@ static inline void usb_queue_sink_info(void *data, const struct pw_node_info *in
         const char *pro = spa_dict_lookup(info->props, "device.profile.pro");  // Shares its timing with other nodes.
         q->known = true;
         q->usb = api && !strcmp(api, "alsa") && bus && !strcmp(bus, "usb") && !(pro && spa_atob(pro));
+        q->number = usb_queue_card_number(spa_dict_lookup(info->props, PW_KEY_NODE_NAME));
+        const uint32_t card = usb_queue_id(info->props, "alsa.card");
+        const uint32_t device = usb_queue_id(info->props, "alsa.device");
+        const uint32_t subdevice = usb_queue_id(info->props, "alsa.subdevice");
+        if (card != PW_ID_ANY && device != PW_ID_ANY) {
+            card_watch_start(&q->watch, card, device, subdevice != PW_ID_ANY ? subdevice : 0);
+        }
         if (!q->usb) {
             usb_queue_ask(q);
         }
@@ -221,27 +285,39 @@ static inline void usb_queue_core_done(void *data, uint32_t id, int seq) {
         return;
     }
     // PipeWire counts these in frames of the card, which can run at another rate than the rest.
-    const uint32_t cycle = usb_queue_cycle(q->quantum, q->latency_rate, pcm_load(q->frames), q->rate, q->sink_rate);
-    const struct usb_queue_size size = usb_queue_size(cycle, q->old);
-    if (!q->eligible || !q->sink_rate || (size.period == q->old.period && size.count == q->old.count)) {
+    q->cycle = usb_queue_cycle(q->quantum, q->latency_rate, pcm_load(q->frames), q->rate, q->sink_rate);
+    const struct usb_queue_card *known = usb_queue_card(q, q->number);
+    q->level = known ? known->level : USB_QUEUE_SHORT;
+    if (!q->eligible || !q->sink_rate) {
+        q->level = USB_QUEUE_UNTOUCHED;
+    }
+    const struct usb_queue_size size = usb_queue_size_at(&q->level, q->cycle, q->old);
+    if (q->level == USB_QUEUE_UNTOUCHED) {
         usb_queue_done(q);
         return;
     }
     q->changed = true;
-    q->reopening = USB_QUEUE_CHECKS;
-    usb_queue_set(q, size);
+    usb_queue_reopen(q, size);
     fprintf(stderr, "spice2tux-pipewire: opened the USB sound card with %u short periods\n", size.count);
+}
+
+// Give the card a longer queue, because it keeps running dry. The sound stops for a moment.
+static inline void usb_queue_lengthen(struct usb_queue *q) {
+    if (!q->card || !q->changed || q->reopening) {
+        return;
+    }
+    ++q->level;
+    const struct usb_queue_size size = usb_queue_size_at(&q->level, q->cycle, q->old);
+    usb_queue_remember(q, q->number, q->level);
+    q->changed = q->level != USB_QUEUE_UNTOUCHED;
+    usb_queue_reopen(q, size);
+    fputs("spice2tux-pipewire: the USB sound card kept running dry, so it gets a longer queue\n", stderr);
 }
 
 static const struct pw_core_events usb_queue_core_events = {
     PW_VERSION_CORE_EVENTS,
     .done = usb_queue_core_done,
 };
-
-static inline uint32_t usb_queue_id(const struct spa_dict *props, const char *key) {
-    const char *text = props ? spa_dict_lookup(props, key) : NULL;
-    return text ? (uint32_t)strtoul(text, NULL, 10) : PW_ID_ANY;
-}
 
 static inline void usb_queue_global(void *data, uint32_t id, uint32_t permissions, const char *type, uint32_t version,
                                     const struct spa_dict *props) {
@@ -305,6 +381,8 @@ static inline void usb_queue_check(struct usb_queue *q) {
         fputs("spice2tux-pipewire: the USB sound card didn't start again, so it gets its old settings back\n", stderr);
         usb_queue_set(q, q->old);
         q->changed = false;
+        q->level = USB_QUEUE_UNTOUCHED;
+        usb_queue_remember(q, q->number, q->level);
         usb_queue_done(q);
     }
     // PipeWire only tries to open it again when something changes.
@@ -324,6 +402,11 @@ static inline bool usb_queue_start(struct usb_queue *q) {
     pw_core_add_listener(q->core, &q->core_listener, &usb_queue_core_events, q);
     pw_registry_add_listener(q->registry, &q->registry_listener, &usb_queue_registry_events, q);
     return true;
+}
+
+// Call this a few times a second. Returns whether the card ran dry.
+static inline bool usb_queue_gap(struct usb_queue *q) {
+    return q->card && !q->reopening && card_watch_look(&q->watch);
 }
 
 // Returns whether something was put back, which takes one more round trip to the server.

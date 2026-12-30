@@ -2,6 +2,10 @@
 
 The PipeWire bridge counts every time it runs out of sound to play. Following that count during a session
 tells dropouts in play apart from the ones while a game loads or closes, which nobody hears as crackling.
+
+A USB sound card can also run dry after the bridge, when PipeWire is late. The bridge makes the card's queue longer
+if that goes on, and this remembers how long it has to be. It stays that way until the player changes the buffer,
+because the delay shouldn't change by itself.
 """
 from __future__ import annotations
 
@@ -26,6 +30,8 @@ MIN_SESSION = 60  # Anything shorter was a failed launch or a quick look.
 MIN_PLAY = 180  # Seconds of play needed to judge a buffer.
 MAX_TIMES = 60  # Moments with dropouts to list in the log.
 
+QUEUES = ("short", "longer", "PipeWire’s")  # From enum usb_queue_level in audio/usb_queue_size.h.
+
 PIPEWIRE = "PipeWire"
 Size = tuple[int, int]  # PipeWire's buffer, then the game's.
 
@@ -42,6 +48,11 @@ class Session:
     starting: int = 0
     closing: int = 0
     trial: str = ""  # The preset, if it was only used for this session.
+    card: int = 0  # The bridge's number for the USB sound card at the end, if there was one.
+    queue: int = 0  # Its place in QUEUES.
+    lengthened: int = 0  # 1 if the bridge had to make it longer during the session.
+    card_seconds: int = 0  # Of play with that card and queue.
+    card_gaps: int = 0  # Times the card ran dry in those.
 
     @property
     def size(self) -> Size:
@@ -54,7 +65,11 @@ class Session:
     @property
     def crackled(self) -> bool:
         """Whether dropouts were common enough to notice: at least three, and one every five minutes."""
-        return self.dropouts >= 3 and self.dropouts * 300 >= self.seconds
+        return _often(self.dropouts, self.seconds)
+
+    @property
+    def card_crackled(self) -> bool:
+        return self.card_seconds >= MIN_PLAY and _often(self.card_gaps, self.card_seconds)
 
     def summary(self) -> str:
         if self.backend != PIPEWIRE:
@@ -71,15 +86,23 @@ class Session:
         if self.backend != PIPEWIRE:
             return self.summary()
         more = " more" if self.seconds >= MIN_SESSION else ""
+        card = ""
+        if self.card and self.queue < len(QUEUES):
+            count = f"{self.card_gaps or 'no'} gap{'' if self.card_gaps == 1 else 's'}"
+            card = f"; USB sound card with {QUEUES[self.queue]} queue, {count}"
         return (f"{self.summary()} (PipeWire buffer {self.quantum}, "
-                f"{self.starting}{more} while starting, {self.closing} while closing)")
+                f"{self.starting}{more} while starting, {self.closing} while closing{card})")
+
+
+def _often(count: int, seconds: int) -> bool:
+    return count >= 3 and count * 300 >= seconds
 
 
 @dataclass
 class Dropouts:
     at: float  # When they were noticed, up to a second later.
     count: int
-    missing: int  # Frames.
+    missing: int = 0  # Frames.
 
 
 class Monitor:
@@ -91,11 +114,17 @@ class Monitor:
     _RATE = 24
     _UNDERRUNS = 68
     _MISSING = 72
+    _CARD = 100  # The gaps and the queue come next.
 
     def __init__(self) -> None:
         self.first: float | None = None  # When the game started playing sound.
         self.last = 0.0  # When it last did.
         self.events: list[Dropouts] = []
+        self.gaps: list[Dropouts] = []  # At the sound card.
+        self.card = self.queue = 0
+        self.lengthened = False
+        self._card_since = 0.0
+        self._card_gaps = 0
         self._written = self._underruns = self._missing = 0
         self._rate = 0
 
@@ -113,6 +142,16 @@ class Monitor:
         if missing != self._missing and self.events:
             self.events[-1].missing += (missing - self._missing) % 2**32  # A long one can still be going on.
         self._missing = missing
+        self._sample_card(fd, now)
+
+    def _sample_card(self, fd: int, now: float) -> None:
+        card, gaps, queue = struct.unpack("<III", os.pread(fd, 12, self._CARD))
+        if gaps != self._card_gaps:
+            self.gaps.append(Dropouts(now, (gaps - self._card_gaps) % 2**32))
+            self._card_gaps = gaps
+        if card and (card, queue) != (self.card, self.queue):
+            self.lengthened = card == self.card and queue > self.queue
+            self.card, self.queue, self._card_since = card, queue, now
 
     @contextlib.contextmanager
     def watch(self, fd: int, interval: float = 1.0):
@@ -140,15 +179,21 @@ class Monitor:
         starting = sum(event.count for event in self.events if event.at < begin)
         closing = sum(event.count for event in self.events if event.at >= begin and event.at > end)
         total = sum(event.count for event in self.events)
-        return {"seconds": max(0, round(end - begin)), "dropouts": total - starting - closing,
-                "starting": starting, "closing": closing}
+        counts = {"seconds": max(0, round(end - begin)), "dropouts": total - starting - closing,
+                  "starting": starting, "closing": closing}
+        if self.card:
+            begin = max(begin, self._card_since)
+            counts |= {"card": self.card, "queue": self.queue, "lengthened": int(self.lengthened),
+                       "card_seconds": max(0, round(end - begin)),
+                       "card_gaps": sum(gap.count for gap in self.gaps if begin < gap.at <= end)}
+        return counts
 
-    def times(self) -> str:
-        """When the latest dropouts were, to compare with what the player noticed and the rest of the log."""
+    def times(self, events: list[Dropouts]) -> str:
+        """When the latest of these were, to compare with what the player noticed and the rest of the log."""
         since = time.time() - time.monotonic()
         listed = []
-        for event in self.events[-MAX_TIMES:]:
-            length = f", {event.missing * 1000 / self._rate:.1f} ms" if self._rate else ""
+        for event in events[-MAX_TIMES:]:
+            length = f", {event.missing * 1000 / self._rate:.1f} ms" if self._rate and event.missing else ""
             listed.append(f"{time.strftime('%H:%M:%S', time.localtime(since + event.at))} ({event.count}{length})")
         return ", ".join(listed)
 
@@ -198,14 +243,61 @@ def _editing(state_dir: Path):
             config._atomic_write(_path(state_dir), json.dumps(data, indent=2) + "\n")
 
 
-def record(state_dir: Path, session: Session) -> None:
+def record(state_dir: Path, session: Session) -> bool:
+    """Save a session. Returns whether the sound card gets a longer queue from the next launch on."""
     with _editing(state_dir) as data:
-        data["sessions"] = [asdict(item) for item in [session, *_sessions(data)][:KEEP]]
+        recent = [session, *_sessions(data)][:KEEP]
+        data["sessions"] = [asdict(item) for item in recent]
+        queues = _queues(data)
+        since = data.get("since") if _valid(data.get("since"), "float") else 0
+        found = _queue_needed([item for item in recent if item is session or item.ended > since])
+        longer = found > queues.get((session.card, session.size), 0)
+        if longer:
+            queues.pop((session.card, session.size), None)
+            queues[session.card, session.size] = found
+            data["queues"] = _queue_list(queues)[-KEEP:]
         # A launch that failed or couldn't use PipeWire didn't test the buffer, so the next one still will.
         upcoming = data.get("next")
         if (session.backend == PIPEWIRE and isinstance(upcoming, dict) and upcoming.get("preset") == session.trial
                 and upcoming.get("size") == list(session.size)):
             data["next"] = None
+    return longer
+
+
+def _queue_needed(recent: list[Session]) -> int:
+    """The queue the newest session shows its card needs, or 0 if it shows nothing."""
+    newest = recent[0]
+    if not newest.card or newest.trial:
+        return 0
+    if newest.lengthened:
+        return newest.queue
+    same = [session for session in recent if session.card_seconds >= MIN_PLAY and
+            (session.card, session.size, session.queue) == (newest.card, newest.size, newest.queue)][:3]
+    if newest.card_crackled and sum(session.card_crackled for session in same) >= 2 and newest.queue < len(QUEUES) - 1:
+        return newest.queue + 1
+    return 0
+
+
+def _queues(data: dict) -> dict[tuple[int, Size], int]:
+    saved = data.get("queues")
+    found = {}
+    for item in saved if isinstance(saved, list) else []:
+        if not isinstance(item, dict):
+            continue
+        card, size, queue = item.get("card"), item.get("size"), item.get("queue")
+        if (type(card) is int and 0 < card < 2**32 and isinstance(size, list) and len(size) == 2
+                and all(type(frames) is int for frames in size) and type(queue) is int and 0 < queue < len(QUEUES)):
+            found[card, tuple(size)] = queue
+    return found
+
+
+def _queue_list(queues: dict[tuple[int, Size], int]) -> list[dict]:
+    return [{"card": card, "size": list(size), "queue": queue} for (card, size), queue in queues.items()]
+
+
+def queues(state_dir: Path, size: Size) -> dict[int, int]:
+    """The USB sound cards that need a longer queue with this buffer."""
+    return {card: queue for (card, used), queue in _queues(_load(state_dir)).items() if used == size}
 
 
 def _at_least(new: Size, old: Size) -> bool:
@@ -295,7 +387,8 @@ def try_next(state_dir: Path, profile: str | None, saved: config.GameConfig) -> 
 def settings_changed(state_dir: Path, profile: str | None, saved: config.GameConfig) -> None:
     """Forget a waiting trial for good once the player picks another buffer or backend.
 
-    Another buffer also brings back ignored suggestions, but only for what happens from now on.
+    Another buffer also brings back ignored suggestions, but only for what happens from now on. And sound cards get
+    their short queue again.
     """
     if profile not in config.ASIO_DEFAULTS:
         return
@@ -304,8 +397,13 @@ def settings_changed(state_dir: Path, profile: str | None, saved: config.GameCon
     if saved_data.get("next") and (
             saved.audio not in ("auto", "pipewire") or not next_preset(state_dir, profile, saved)):
         changes["next"] = None
-    if saved_data.get("ignored") and saved_data["ignored"] != list(_sizes(state_dir, profile)(saved.audio_preset)):
+    current = _sizes(state_dir, profile)(saved.audio_preset)
+    if saved_data.get("ignored") and saved_data["ignored"] != list(current):
         changes |= {"ignored": None, "since": time.time()}
+    known = _queues(saved_data)
+    kept = {key: queue for key, queue in known.items() if key[1] == current}
+    if kept != known:
+        changes |= {"queues": _queue_list(kept), "since": time.time()}
     if changes:
         with _editing(state_dir) as data:
             data.update(changes)

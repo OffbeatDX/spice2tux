@@ -68,7 +68,10 @@ struct pcm_ring {
     uint32_t output_delay; // estimated downstream delay in stream frames
     uint32_t priority_requests; // threads that asked for a higher priority so far
     uint32_t thread_tag; // tells the threads of this launch from others
-    uint32_t reserved[7];
+    uint32_t card; // a number for the USB sound card in use, or 0
+    uint32_t card_gaps; // times it ran dry
+    uint32_t card_queue; // how far ahead it gets its sound, from enum usb_queue_level
+    uint32_t reserved[4];
     struct stereo_frame samples[PCM_CAPACITY];
 };
 

@@ -22,7 +22,7 @@ $(OUT):
 
 pipewire: $(OUT)/spice2tux-pipewire
 
-$(OUT)/spice2tux-pipewire: audio/pipewire_daemon.c audio/pcm_ring.h audio/priority.h audio/usb_queue.h audio/usb_queue_size.h | $(OUT)
+$(OUT)/spice2tux-pipewire: audio/pipewire_daemon.c audio/card_watch.h audio/pcm_ring.h audio/priority.h audio/usb_queue.h audio/usb_queue_size.h | $(OUT)
 	$(CC) $(CFLAGS) $(PW_CFLAGS) audio/pipewire_daemon.c $(PW_LIBS) -o $@
 
 pcsc-filter: $(PCSC_FILTER)

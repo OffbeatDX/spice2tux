@@ -20,9 +20,11 @@ class MonitorTests(unittest.TestCase):
     def monitor(self, *samples):
         monitor = Monitor()
         with tempfile.TemporaryFile() as ring:
-            for now, running, written, underruns, *missing in samples:
+            for now, running, written, underruns, *more in samples:
+                missing, card, gaps, queue = (*more, 0, 0, 0, 0)[:4]
                 ring.seek(0)
-                ring.write(struct.pack("<4I3I40x2I", 0, 0, 0, 0, running, written, 44100, underruns, *missing or [0]))
+                ring.write(struct.pack("<4I3I40x2I24x3I", 0, 0, 0, 0, running, written, 44100, underruns, missing,
+                                       card, gaps, queue))
                 ring.flush()
                 monitor.sample(ring.fileno(), now)
         return monitor
@@ -59,15 +61,31 @@ class MonitorTests(unittest.TestCase):
         clock = lambda now: mock.patch.multiple(audio_health.time, time=lambda: now + 1e9, monotonic=lambda: now)
         first, second = (time.strftime("%H:%M:%S", time.localtime(1e9 + at)) for at in (200, 3800))
         with clock(4000):
-            self.assertEqual(monitor.times(), f"{first} (2, 20.0 ms), {second} (1, 1.0 ms)")
-            monitor.events *= audio_health.MAX_TIMES
-            self.assertEqual(monitor.times().count("ms"), audio_health.MAX_TIMES)
-        self.assertEqual(self.monitor((100, 1, 1, 0), (200, 1, 2, 0)).times(), "")
+            self.assertEqual(monitor.times(monitor.events), f"{first} (2, 20.0 ms), {second} (1, 1.0 ms)")
+            self.assertEqual(monitor.times(monitor.events * audio_health.MAX_TIMES).count("ms"), audio_health.MAX_TIMES)
+        self.assertEqual(self.monitor((100, 1, 1, 0), (200, 1, 2, 0)).events, [])
+
+    def test_gaps_at_the_sound_card(self):
+        monitor = self.monitor(
+            (0, 1, 1, 0, 0, 7, 0, 0),
+            (30, 1, 2, 0, 0, 7, 9, 0),  # Still loading.
+            (100, 1, 3, 0, 0, 7, 11, 0),
+            (200, 1, 4, 0, 0, 7, 40, 1),  # The bridge had enough of it.
+            (300, 1, 5, 0, 0, 7, 41, 1),
+            (605, 1, 6, 0, 0, 7, 42, 1),  # Closing.
+        )
+        self.assertEqual(monitor.counts(), {"seconds": 540, "dropouts": 0, "starting": 0, "closing": 0, "card": 7,
+                                            "queue": 1, "lengthened": 1, "card_seconds": 400, "card_gaps": 1})
+        self.assertEqual([(gap.at, gap.count) for gap in monitor.gaps], [(30, 9), (100, 2), (200, 29), (300, 1), (605, 1)])
+        self.assertNotIn("ms", monitor.times(monitor.gaps))
+        # Another card starts from the queue it needed before.
+        moved = self.monitor((0, 1, 1, 0, 0, 7, 0, 0), (70, 1, 2, 0, 0, 0, 3, 0), (80, 1, 3, 0, 0, 9, 3, 1)).counts()
+        self.assertEqual((moved["card"], moved["queue"], moved["lengthened"]), (9, 1, 0))
 
     def test_following_stops_with_the_session(self):
         monitor = Monitor()
         with tempfile.TemporaryFile() as ring:
-            ring.write(struct.pack("<4I3I40x2I", 0, 0, 0, 0, 1, 5, 44100, 0, 0))
+            ring.write(struct.pack("<4I3I40x2I32x", 0, 0, 0, 0, 1, 5, 44100, 0, 0) + bytes(16))
             ring.flush()
             before = threading.active_count()
             with self.assertRaises(SystemExit), monitor.watch(ring.fileno(), 60):
@@ -89,6 +107,8 @@ class MonitorTests(unittest.TestCase):
                 offset += 4 * int(size.rstrip("]") or 1)
         self.assertEqual([found[name] for name in ("running", "written", "rate", "underruns", "missing")],
                          [Monitor._RUNNING, Monitor._WRITTEN, Monitor._RATE, Monitor._UNDERRUNS, Monitor._MISSING])
+        self.assertEqual([found[name] - Monitor._CARD for name in ("card", "card_gaps", "card_queue")], [0, 4, 8])
+        self.assertEqual(offset, 128)
 
 
 class AdviceTests(unittest.TestCase):
@@ -243,6 +263,52 @@ class AdviceTests(unittest.TestCase):
         play()
         self.assertEqual(advice()["kind"], "try")
 
+    def test_a_card_that_runs_dry_keeps_a_longer_queue(self):
+        def play(gaps=0, queue=0, card=7, size=(16, 16), seconds=600, **values):
+            return audio_health.record(self.state, session(
+                size, card=card, queue=queue, card_seconds=seconds, card_gaps=gaps, **values))
+
+        queues = lambda size=(16, 16): audio_health.queues(self.state, size)
+        self.assertFalse(play(12))
+        self.assertFalse(play(2))
+        self.assertFalse(play(12, seconds=100))
+        self.assertFalse(play(12, card=8))
+        self.assertFalse(play(12, size=(32, 32)))
+        self.assertEqual(queues(), {})
+        self.assertTrue(play(12))  # The second bad one of the last three with this card, buffer and queue.
+        self.assertEqual((queues(), queues((32, 32))), ({7: 1}, {}))
+        for _ in range(audio_health.KEEP):
+            self.assertFalse(play(queue=1))
+        self.assertEqual(queues(), {7: 1})  # The delay never changes back by itself.
+        play(12, queue=1)
+        self.assertTrue(play(12, queue=1))
+        self.assertFalse(play(12, queue=2) or play(12, queue=2))  # There is no longer one.
+        self.assertEqual(queues(), {7: 2})
+        self.assertTrue(play(card=9, queue=1, lengthened=1))  # Once is enough if the bridge couldn't wait.
+        self.assertEqual(queues(), {7: 2, 9: 1})
+        self.assertFalse(play(card=9, queue=1, lengthened=1))
+        self.assertFalse(audio_health.record(self.state, session()))
+        self.assertFalse(play(size=(32, 32), queue=2, lengthened=1, trial="low"))
+
+        # Saving another setting keeps it, and another buffer forgets it.
+        audio_health.settings_changed(self.state, "LDJ", self.saved)
+        self.assertEqual(queues(), {7: 2, 9: 1})
+        audio_health.settings_changed(self.state, "LDJ", config.GameConfig(audio_preset="low"))
+        self.assertEqual(queues(), {})
+        self.assertFalse(play(12))  # What happened before that doesn't count either.
+        self.assertEqual(queues(), {})
+
+    def test_damaged_queues_are_ignored(self):
+        good = {"card": 7, "size": [16, 16], "queue": 1}
+        for value in (5, [3], [good | {"card": 0}], [good | {"card": "7"}], [good | {"size": 16}],
+                      [good | {"size": [16, []]}], [good | {"queue": 3}], [good | {"queue": True}]):
+            with self.subTest(value=value):
+                (self.state / "audio.json").write_text(json.dumps({"queues": value}))
+                self.assertEqual(audio_health.queues(self.state, (16, 16)), {})
+                audio_health.settings_changed(self.state, "LDJ", self.saved)
+        (self.state / "audio.json").write_text(json.dumps({"queues": [3, good]}))
+        self.assertEqual(audio_health.queues(self.state, (16, 16)), {7: 1})
+
     def test_history_is_short_and_survives_damage(self):
         self.advice(*(session(dropouts=count) for count in range(audio_health.KEEP + 3)))
         kept = audio_health.sessions(self.state)
@@ -261,6 +327,8 @@ class AdviceTests(unittest.TestCase):
         self.assertEqual(session(seconds=20).summary(), "PipeWire, 16 frames")
         self.assertIn("(PipeWire buffer 16, 2 while starting", session(seconds=30, starting=2).details())
         self.assertIn("3 more while starting, 1 while closing", session(starting=3, closing=1).details())
+        self.assertIn("0 while closing; USB sound card with short queue, no gaps)", session(card=7).details())
+        self.assertIn("with PipeWire’s queue, 1 gap)", session(card=7, queue=2, card_gaps=1).details())
         self.assertEqual(Session(1.0, "Wine WASAPI", "PipeWire didn’t start").details(),
                          "Wine WASAPI (PipeWire didn’t start)")
 
