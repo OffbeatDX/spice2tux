@@ -22,6 +22,7 @@
 #include "usb_queue_size.h"
 
 #define USB_QUEUE_LINKS 8
+#define USB_QUEUE_CHECKS 4
 
 struct usb_queue {
     struct pw_core *core;
@@ -35,12 +36,13 @@ struct usb_queue {
     uint32_t sink_id;
     uint32_t links[USB_QUEUE_LINKS];  // From the stream to the card, one per channel.
     struct usb_queue_size old;
-    bool asked, eligible, changed, reopening;
+    bool asked, eligible, changed;
+    unsigned reopening;  // Checks left for the card to start again, or 0.
     int sync;
 };
 
 static inline void usb_queue_done(struct usb_queue *q) {
-    q->reopening = false;
+    q->reopening = 0;
     if (q->settled) {
         q->settled(q->data);
     }
@@ -96,7 +98,8 @@ static inline void usb_queue_leave(struct usb_queue *q) {
     pw_proxy_destroy((struct pw_proxy *)q->sink);
     q->sink = NULL;
     q->sink_id = PW_ID_ANY;
-    q->asked = q->eligible = q->changed = q->reopening = false;
+    q->asked = q->eligible = q->changed = false;
+    q->reopening = 0;
 }
 
 static inline void usb_queue_sink_info(void *data, const struct pw_node_info *info) {
@@ -173,7 +176,7 @@ static inline void usb_queue_core_done(void *data, uint32_t id, int seq) {
         return;
     }
     q->changed = true;
-    q->reopening = true;
+    q->reopening = USB_QUEUE_CHECKS;
     usb_queue_set(q, size);
     fprintf(stderr, "spice2tux-pipewire: opened the USB sound card with %u short periods\n", size.count);
 }
@@ -229,13 +232,13 @@ static const struct pw_registry_events usb_queue_registry_events = {
     .global_remove = usb_queue_global_remove,
 };
 
-// The card should have reopened by now. If it hasn't, it may not like the new size.
-static inline void usb_queue_timeout(struct usb_queue *q) {
-    if (q->reopening) {
+// Call this a few times a second. A card that doesn't start again may not like the new size.
+static inline void usb_queue_check(struct usb_queue *q) {
+    if (q->reopening && !--q->reopening) {
         fputs("spice2tux-pipewire: the USB sound card didn't start again, so it gets its old settings back\n", stderr);
         usb_queue_set(q, q->old);
         q->changed = false;
-        q->reopening = false;
+        usb_queue_done(q);
     }
 }
 

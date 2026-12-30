@@ -18,12 +18,14 @@ static void check_size(uint32_t quantum, struct usb_queue_size old, uint32_t per
 }
 
 static void test_usb_queue_cycle(void) {
-    assert(usb_queue_cycle(16, 48000, 16, 48000) == 16);
-    assert(usb_queue_cycle(16, 48000, 0, 0) == 16);
-    assert(usb_queue_cycle(16, 48000, 16, 44100) == 16);
-    assert(usb_queue_cycle(16, 48000, 32, 96000) == 32);
-    assert(usb_queue_cycle(16, 48000, 1024, 48000) == 1024);  // A fixed quantum.
-    assert(usb_queue_cycle(64, 48000, 16, 48000) == 64);  // Another app wants less for now.
+    // 44.1 kHz in a 48 kHz graph gets 14 or 15 frames for a cycle of 16.
+    assert(usb_queue_cycle(16, 48000, 14, 44100, 48000) == 16);
+    assert(usb_queue_cycle(16, 48000, 15, 44100, 48000) == 16);
+    assert(usb_queue_cycle(16, 48000, 16, 48000, 96000) == 32);
+    assert(usb_queue_cycle(16, 48000, 15, 44100, 44100) == 15);
+    // A fixed quantum, and another app that wants less for now.
+    assert(usb_queue_cycle(16, 48000, 1024, 48000, 48000) == 1024);
+    assert(usb_queue_cycle(64, 48000, 16, 48000, 48000) == 64);
 }
 
 static void test_usb_queue_size(void) {
