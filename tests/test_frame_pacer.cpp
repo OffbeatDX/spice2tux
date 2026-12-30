@@ -26,13 +26,15 @@ namespace {
         double returned = 1e9;      // When Present last returned.
         double take_time = 0.3 * ms;  // How long before that the picture has to be there.
         double jitter = 0;          // How much later than the refresh Present can return.
+        double hiccup = 0;          // The same, but only once.
         FramePacer pacer;
         int waited = 0, late = 0, count = 0;
         double wait = 0;            // Of the last frame.
 
         // `work` is how long the frame takes.
         void frame(double work, double noise = 0) {
-            const double back = returned + jitter * ::noise(count++);
+            const double back = returned + jitter * ::noise(count++) + hiccup;
+            hiccup = 0;
             const double start = back + noise;
             const ns until = pacer.frame_start(static_cast<ns>(start));
             double poll = start;
@@ -330,7 +332,7 @@ namespace {
                             frames(100, 0);
                             assert(game.waited == waited + length + 100);
                         } else {
-                            frames(600, 0);  // If it paused, that's over too.
+                            frames(1000, 0);  // If it paused, that's over too.
                         }
                         assert(!game.late && !game.pacer.pause_count(FramePacer::Cause::early));
                         assert(std::abs(game.wait - before) < 0.15 * ms);
@@ -352,6 +354,16 @@ namespace {
                         game.frame((1.8 + 0.7 * noise(i)) * ms, (gap + 0.1 * noise(i * 7)) * ms);
                     }
                     assert(game.waited > 4900 && !game.late && !game.pacer.pauses());
+                    // Its work can always be the same in the end, which shows less about when Present returned.
+                    for (double work = 0.3; work < 2.3; work += 0.05) {
+                        game.frame(100 * ms);
+                        game.late = 0;
+                        const int waited = game.waited;
+                        for (int i = 0; i < 200; ++i) {
+                            game.frame((work + 0.05 * noise(i)) * ms, (gap + 0.05 * noise(i * 7)) * ms);
+                        }
+                        assert(game.waited > waited + 120 && !game.late);
+                    }
                 }
             }
         }
@@ -368,6 +380,32 @@ namespace {
                 game.jitter = jitter * ms;
                 game.frames(20000, steady);
                 assert(game.waited > 19900 && !game.pacer.stats().missed && !game.pacer.pauses());
+            }
+        }
+    }
+
+    // Present returns late now and then, although the picture was on time.
+    void late_returns() {
+        for (const double fps : { 120.0, 60.0 }) {
+            for (const int row : { 1, 2, 3 }) {
+                for (double late = 0.4; late < 2.6; late += 0.1) {
+                    Game game;
+                    game.fps = fps;
+                    game.period = 1e9 / fps;
+                    const auto work = [](int i) { return (1.8 + noise(i)) * ms; };
+                    game.frames(1000, work);
+                    const double before = game.wait;
+                    const int waited = game.waited;
+                    for (int i = 0; i < 20; ++i) {
+                        for (int j = 0; j < row; ++j) {
+                            game.hiccup = late * ms;
+                            game.frame(work(i * 3 + j));
+                        }
+                        game.frames(150, work);
+                    }
+                    assert(!game.late && game.waited == waited + 20 * (150 + row));
+                    assert(std::abs(game.wait - before) < 0.1 * ms);
+                }
             }
         }
     }
@@ -482,6 +520,7 @@ int main() {
     late_starts();
     slow_pc();
     jitter();
+    late_returns();
     late_and_slow();
     variable_rate();
     pauses();

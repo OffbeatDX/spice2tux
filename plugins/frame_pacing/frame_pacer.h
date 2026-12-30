@@ -99,12 +99,19 @@ public:
         // doesn't change once it runs, and after that when Present returned.
         const ns rest = sleep_ms * ms + ms;
         if (calm_) {
+            // Move forward slowly, because Present can also return late once. Frames usually start a moment after it, so
+            // ignore a small difference the other way. Following that would make the wait less regular.
             const ns earliest = now + rest - period_;
-            due_ = std::min(std::clamp(due_, earliest, earliest + ms), start_);
-        } else {
+            if (due_ < earliest) {
+                due_ += (earliest - due_) / 16;
+            } else if (due_ > earliest + ms + start_noise) {
+                due_ = earliest + ms;
+            }
+        } else if (const ns least = now - start_ + rest; !period_ || least > period_ + ms / 4) {
+            // Less the rounding, and the time from Present to the start of the frame.
             period_ = 0;
             for (const ns known : {ns(1'000'000'000 / 120), ns(1'000'000'000 / 60)}) {
-                if (now - start_ + rest > known - ms * 5 / 4 && now - start_ + rest < known + ms / 4) {
+                if (least > known * 17 / 20 && least < known + ms / 4) {
                     period_ = known;
                 }
             }
