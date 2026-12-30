@@ -241,6 +241,44 @@ namespace {
         }
     }
 
+    // The game's own sleep skips every other refresh here. Without it, a short frame could come too early.
+    void fast_screen() {
+        for (const double fps : { 120.0, 60.0 }) {
+            Game game;
+            game.fps = fps;
+            game.period = 1e9 / fps / 2;
+            const double frame = 1e9 / fps;
+            int early = 0;
+            const auto run = [&](int count, double work) {
+                for (int i = 0; i < count; ++i) {
+                    const double before = game.returned;
+                    game.frame(work);
+                    early += game.returned - before < frame * 0.75;
+                }
+            };
+            run(500, 1.3 * ms);
+            run(20, frame * 0.54);  // A heavier moment makes the wait shorter.
+            run(20000, 1.3 * ms);
+            assert(early <= 1);
+        }
+    }
+
+    // Other calls from the same place must not look like a new frame, however long the wait was.
+    void slow_frames_end() {
+        for (const double fps : { 120.0, 60.0 }) {
+            Game game;
+            game.fps = fps;
+            game.period = 1e9 / fps;
+            assert(!game.pacer.slow_frame_over(static_cast<ns>(game.returned)));
+            game.frames(500, steady);
+            const double start = game.returned;
+            game.frame(1.3 * ms);
+            assert(game.wait);
+            assert(!game.pacer.slow_frame_over(static_cast<ns>(start + game.wait + 1.3 * ms)));
+            assert(game.pacer.slow_frame_over(static_cast<ns>(start + game.period - 0.9 * ms)));
+        }
+    }
+
     // It must never ask to wait past the time the game would have presented at.
     void never_too_long() {
         Game game;
@@ -265,5 +303,7 @@ int main() {
     wrong_rate();
     changed_rate();
     clock_jumps();
+    fast_screen();
+    slow_frames_end();
     never_too_long();
 }

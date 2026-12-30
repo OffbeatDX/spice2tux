@@ -58,14 +58,16 @@ namespace {
     BOOL WINAPI hooked_peek(LPMSG message, HWND window, UINT first, UINT last, UINT remove) {
         if (game_thread.load(std::memory_order_relaxed) == GetCurrentThreadId()) {
             // The game calls this elsewhere in a frame too. After a sleep it's always the main loop. When a frame
-            // was too slow for one, go by the place it's called from.
+            // was too slow for one, go by the place it's called from. That can be another plugin's hook, which looks
+            // the same for every call, so go by the time too.
             const void *caller = __builtin_return_address(0);
-            if (presented || caller == loop_start) {
+            const auto start = now();
+            if (presented || (caller == loop_start && pacer.slow_frame_over(start))) {
                 loop_start = caller;
                 presented = false;
-                if (const auto until = pacer.frame_start(now())) {
+                if (const auto until = pacer.frame_start(start)) {
                     LARGE_INTEGER wait;
-                    wait.QuadPart = -(until - now() - wake_delay) / 100;
+                    wait.QuadPart = -(until - start - wake_delay) / 100;
                     if (wait.QuadPart < 0) {
                         delay(FALSE, &wait);
                     }
