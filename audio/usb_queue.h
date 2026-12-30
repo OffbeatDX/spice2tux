@@ -49,13 +49,16 @@ struct usb_queue {
     struct usb_queue_link links[USB_QUEUE_LINKS];  // From the stream to other nodes, one per channel.
     struct usb_queue_size old;
     uint32_t sink_rate;
-    bool asked, usb, eligible, changed;
+    bool known, usb, running, asked, eligible, changed;
+    bool late;  // The game already plays, so the stream may have moved from another card.
+    unsigned asking;  // Checks left before asking a card that the stream moved to, or 0.
     unsigned reopening;  // Checks left for the card to start again, or 0.
     int sync;
 };
 
 static inline void usb_queue_done(struct usb_queue *q) {
     q->reopening = 0;
+    q->late = true;
     if (q->settled) {
         q->settled(q->data);
     }
@@ -99,23 +102,12 @@ static inline void usb_queue_leave(struct usb_queue *q) {
     pw_proxy_destroy((struct pw_proxy *)q->sink);
     q->sink = NULL;
     q->sink_id = PW_ID_ANY;
-    q->asked = q->changed = false;
-    q->reopening = 0;
+    q->known = q->usb = q->running = q->asked = q->changed = false;
+    q->reopening = q->asking = 0;
 }
 
-static inline void usb_queue_sink_info(void *data, const struct pw_node_info *info) {
-    struct usb_queue *q = data;
-    if (q->reopening && (info->change_mask & PW_NODE_CHANGE_MASK_STATE) && info->state == PW_NODE_STATE_RUNNING) {
-        usb_queue_done(q);
-    }
-    if (q->asked || !info->props) {
-        return;
-    }
+static inline void usb_queue_ask(struct usb_queue *q) {
     q->asked = true;
-    const char *api = spa_dict_lookup(info->props, PW_KEY_DEVICE_API);
-    const char *bus = spa_dict_lookup(info->props, PW_KEY_DEVICE_BUS);
-    const char *pro = spa_dict_lookup(info->props, "device.profile.pro");  // Shares its timing with other nodes.
-    q->usb = api && !strcmp(api, "alsa") && bus && !strcmp(bus, "usb") && !(pro && spa_atob(pro));
     q->eligible = false;
     q->sink_rate = 0;
     q->old = (struct usb_queue_size){0};
@@ -124,6 +116,32 @@ static inline void usb_queue_sink_info(void *data, const struct pw_node_info *in
         pw_node_enum_params(q->sink, 0, SPA_PARAM_Format, 0, UINT32_MAX, NULL);
     }
     q->sync = pw_core_sync(q->core, PW_ID_CORE, 0);
+}
+
+static inline void usb_queue_sink_info(void *data, const struct pw_node_info *info) {
+    struct usb_queue *q = data;
+    if (q->reopening && (info->change_mask & PW_NODE_CHANGE_MASK_STATE) && info->state == PW_NODE_STATE_RUNNING) {
+        usb_queue_done(q);
+    }
+    if (!q->known && info->props) {
+        const char *api = spa_dict_lookup(info->props, PW_KEY_DEVICE_API);
+        const char *bus = spa_dict_lookup(info->props, PW_KEY_DEVICE_BUS);
+        const char *pro = spa_dict_lookup(info->props, "device.profile.pro");  // Shares its timing with other nodes.
+        q->known = true;
+        q->usb = api && !strcmp(api, "alsa") && bus && !strcmp(bus, "usb") && !(pro && spa_atob(pro));
+        if (!q->usb) {
+            usb_queue_ask(q);
+        }
+    }
+    // Its rate is only known once it runs, and the stream needs a moment to get the new cycle.
+    q->running = info->state == PW_NODE_STATE_RUNNING;
+    if (q->usb && !q->asked && q->running && !q->asking) {
+        if (q->late) {
+            q->asking = USB_QUEUE_CHECKS / 2u;
+        } else {
+            usb_queue_ask(q);
+        }
+    }
 }
 
 static inline void usb_queue_sink_param(void *data, int seq, uint32_t id, uint32_t index, uint32_t next,
@@ -277,6 +295,9 @@ static const struct pw_registry_events usb_queue_registry_events = {
 // Call this a few times a second. A card that doesn't start again may not like the new size, or another program took
 // it in the meantime.
 static inline void usb_queue_check(struct usb_queue *q) {
+    if (q->asking && !--q->asking && q->running) {
+        usb_queue_ask(q);
+    }
     if (!q->reopening || --q->reopening) {
         return;
     }

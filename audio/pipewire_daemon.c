@@ -120,7 +120,7 @@ static void on_process(void *data) {
 
 static void on_settled(void *data) {
     struct playback *p = data;
-    if (p->ready) {
+    if (p->ready || p->stopping) {
         return;
     }
     p->ready = true;
