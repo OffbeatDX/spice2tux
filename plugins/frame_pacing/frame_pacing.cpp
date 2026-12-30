@@ -229,7 +229,7 @@ static SYSTEMTIME time_of_day(FILETIME file, FramePacer::ns ago) {
 // spice2x calls this when the game closes. It then ends the process without unloading DLLs.
 static void __cdecl stop() {
     static constexpr const char *causes[FramePacer::causes] = {
-        "loading", "slow frame", "late frame", "early frame", "uneven frames", "no time left",
+        "long frame", "slow frame", "late frame", "early frame", "uneven frames", "no time left",
     };
     const FramePacer last = copy_pacer();
     const auto end = now();

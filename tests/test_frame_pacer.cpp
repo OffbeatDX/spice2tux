@@ -461,14 +461,15 @@ namespace {
         using Cause = FramePacer::Cause;
         Game game;
         game.frames(500, steady);
-        game.frame(100 * ms);  // Loading isn't kept.
+        game.frame(100 * ms);
         game.frames(500, steady);
-        assert(!game.pacer.pauses() && game.pacer.pause_count(Cause::loading) == 1);
+        assert(game.pacer.pauses() == 1 && game.pacer.pause_count(Cause::loading) == 1);
+        assert(game.pacer.pause(0).interval > 99 * ms && game.pacer.pause(0).work > 99 * ms);
         game.returned += game.period;
         const double at = game.returned;
         game.frames(500, steady);
-        assert(game.pacer.pauses() == 1 && game.pacer.pause_count(Cause::late) == 1);
-        const FramePacer::Pause &pause = game.pacer.pause(0);
+        assert(game.pacer.pauses() == 2 && game.pacer.pause_count(Cause::late) == 1);
+        const FramePacer::Pause &pause = game.pacer.pause(1);
         assert(pause.cause == Cause::late && pause.start == static_cast<ns>(at));
         assert(std::abs(static_cast<double>(pause.interval) - 2 * game.period) < 0.01 * ms);
         assert(pause.frames >= FramePacer::calm_frames && pause.frames < 2 * FramePacer::calm_frames);
@@ -477,11 +478,11 @@ namespace {
         slow.frame(5 * ms);
         slow.frame(1.3 * ms);
         assert(slow.pacer.pause(0).cause == Cause::slow && slow.pacer.pause(0).work > 5 * ms);
-        for (int i = 0; i < 100; ++i) {
+        for (int i = 0; i < 300; ++i) {
             game.returned += game.period;
             game.frames(1000, steady);
         }
-        assert(game.pacer.pauses() == FramePacer::max_pauses && game.pacer.pause_count(Cause::late) == 101);
+        assert(game.pacer.pauses() == FramePacer::max_pauses && game.pacer.pause_count(Cause::late) == 301);
         for (unsigned i = 1; i < game.pacer.pauses(); ++i) {
             assert(game.pacer.pause(i).start > game.pacer.pause(i - 1).start);
         }

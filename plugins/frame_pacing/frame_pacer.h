@@ -38,7 +38,8 @@ public:
         ns wait_total = 0;
     };
 
-    // Why it stopped waiting for a while.
+    // Why it stopped waiting for a while. For loading, a frame took much longer than the ones it can judge. That also
+    // happens when something holds up the whole game.
     enum class Cause { loading, slow, late, early, drift, no_room };
     static constexpr int causes = 6;
 
@@ -49,7 +50,7 @@ public:
         std::uint32_t frames = 0;
         Cause cause = Cause::loading;
     };
-    static constexpr std::uint32_t max_pauses = 64;
+    static constexpr std::uint32_t max_pauses = 256;
 
     // The game leaves out its sleep once a frame has taken all but the last millisecond, counted from when Present
     // returned. Could such a frame be over?
@@ -71,11 +72,8 @@ public:
         }
         if (had_waited) {
             ++cause_counts_[static_cast<int>(cause)];
-            // Every loading screen has one, so only keep the others.
-            if (cause != Cause::loading) {
-                pause_ = &pauses_[pause_count_++ % max_pauses];
-                *pause_ = { now, interval, work, 0, cause };
-            }
+            pause_ = &pauses_[pause_count_++ % max_pauses];
+            *pause_ = { now, interval, work, 0, cause };
         }
         if (pause_) {
             ++pause_->frames;
@@ -123,7 +121,7 @@ public:
     const Stats &stats() const { return stats_; }
     std::uint64_t pause_count(Cause cause) const { return cause_counts_[static_cast<int>(cause)]; }
 
-    // The last pauses that weren't for loading, oldest first.
+    // The last pauses, oldest first.
     std::uint32_t pauses() const { return std::min(pause_count_, max_pauses); }
     const Pause &pause(std::uint32_t i) const { return pauses_[(pause_count_ - pauses() + i) % max_pauses]; }
 
