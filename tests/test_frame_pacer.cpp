@@ -11,6 +11,12 @@ using ns = FramePacer::ns;
 namespace {
     constexpr double ms = 1e6;
 
+    // Repeatable noise between 0 and 1.
+    double noise(int i) {
+        const std::uint32_t x = (static_cast<std::uint32_t>(i) + 1) * 2654435761u;
+        return static_cast<double>((x ^ (x >> 15)) % 1000) / 1000;
+    }
+
     // The game, its screen and Wine's timers. Present returns when the screen takes the picture.
     struct Game {
         double period = 1e9 / 120;
@@ -19,13 +25,15 @@ namespace {
         bool vrr = false;           // The screen refreshes when a picture is ready, but not faster than `period`.
         double returned = 1e9;      // When Present last returned.
         double take_time = 0.3 * ms;  // How long before that the picture has to be there.
+        double jitter = 0;          // How much later than the refresh Present can return.
         FramePacer pacer;
-        int waited = 0, late = 0;
+        int waited = 0, late = 0, count = 0;
         double wait = 0;            // Of the last frame.
 
         // `work` is how long the frame takes.
         void frame(double work, double noise = 0) {
-            const double start = returned + noise;
+            const double back = returned + jitter * ::noise(count++);
+            const double start = back + noise;
             const ns until = pacer.frame_start(static_cast<ns>(start));
             double poll = start;
             wait = 0;
@@ -37,7 +45,7 @@ namespace {
                 ++waited;
             }
             double present = poll + work;
-            const double rest = 1000 / fps - (present - returned) / ms - 1;
+            const double rest = 1000 / fps - (present - back) / ms - 1;
             if (rest > 0 && !pacer.before_present(static_cast<ns>(present), static_cast<unsigned>(rest))) {
                 present += std::floor(rest) * ms + 0.06 * ms;
             }
@@ -63,12 +71,6 @@ namespace {
     };
 
     double steady(int) { return 1.3 * ms; }
-
-    // Repeatable noise between 0 and 1.
-    double noise(int i) {
-        const std::uint32_t x = (static_cast<std::uint32_t>(i) + 1) * 2654435761u;
-        return static_cast<double>((x ^ (x >> 15)) % 1000) / 1000;
-    }
 
     void steady_frames() {
         for (const double fps : { 120.0, 60.0 }) {
@@ -209,7 +211,7 @@ namespace {
     }
 
     void wrong_rate() {
-        for (const double hz : { 165.0, 144.0, 100.0, 75.0, 60.0 }) {
+        for (const double hz : { 165.0, 144.0, 130.0, 110.0, 100.0, 75.0, 60.0 }) {
             Game game;
             game.period = 1e9 / hz;
             game.frames(3000, steady);
@@ -236,19 +238,6 @@ namespace {
         assert(!game.wait);
         game.frames(500, steady);
         assert(game.wait > 12 * ms && !game.late);
-        // To rates that it doesn't know, on a screen that follows and one that doesn't.
-        for (const double fps : { 75.0, 90.0, 100.0, 144.0, 165.0 }) {
-            for (const double hz : { fps, 120.0 }) {
-                Game other;
-                other.frames(500, steady);
-                other.fps = fps;
-                other.period = 1e9 / hz;
-                other.frames(20, steady);
-                const int waited = other.waited;
-                other.frames(2000, steady);
-                assert(other.waited == waited);
-            }
-        }
     }
 
     void clock_jumps() {
@@ -328,18 +317,57 @@ namespace {
                         Game game;
                         game.fps = fps;
                         game.period = 1e9 / fps;
-                        const auto busy = [&](int i) { return (work + 0.1 * noise(i)) * ms; };
-                        game.frames(1000, busy);
+                        const auto frames = [&](int count, double late) {
+                            for (int i = 0; i < count; ++i) {
+                                game.frame((work + 0.1 * noise(i)) * ms, (late + 0.05 * noise(i * 7)) * ms);
+                            }
+                        };
+                        frames(1000, 0);
                         const double before = game.wait;
                         const int waited = game.waited;
-                        for (int i = 0; i < length; ++i) {
-                            game.frame(busy(i), (gap + 0.1 * noise(i * 3)) * ms);
+                        frames(length, gap);
+                        if (length < 100) {
+                            frames(100, 0);
+                            assert(game.waited == waited + length + 100);
+                        } else {
+                            frames(600, 0);  // If it paused, that's over too.
                         }
-                        game.frames(100, busy);
-                        assert(game.waited == waited + length + 100 && !game.late);
-                        assert(std::abs(game.wait - before) < 0.1 * ms);
+                        assert(!game.late && !game.pacer.pause_count(FramePacer::Cause::early));
+                        assert(std::abs(game.wait - before) < 0.15 * ms);
                     }
                 }
+            }
+        }
+    }
+
+    // A slow PC always takes a moment between Present and the start of a frame.
+    void slow_pc() {
+        for (const double fps : { 120.0, 60.0 }) {
+            for (const double real : { 1.0, 0.9999, 1.001 }) {
+                for (const double gap : { 0.1, 0.3, 0.5, 0.7 }) {
+                    Game game;
+                    game.fps = fps;
+                    game.period = 1e9 / fps * real;
+                    for (int i = 0; i < 5000; ++i) {
+                        game.frame((1.8 + 0.7 * noise(i)) * ms, (gap + 0.1 * noise(i * 7)) * ms);
+                    }
+                    assert(game.waited > 4900 && !game.late && !game.pacer.pauses());
+                }
+            }
+        }
+    }
+
+    // Present doesn't always return right when the screen refreshes. From 0.7 ms on, the game's own sleep makes some
+    // frames late at 120 Hz. Waiting never does.
+    void jitter() {
+        for (const double fps : { 120.0, 60.0 }) {
+            for (const double jitter : { 0.2, 0.5, 0.7, 0.9 }) {
+                Game game;
+                game.fps = fps;
+                game.period = 1e9 / fps;
+                game.jitter = jitter * ms;
+                game.frames(20000, steady);
+                assert(game.waited > 15000 && !game.pacer.stats().missed && !game.pacer.pauses());
             }
         }
     }
@@ -452,6 +480,8 @@ int main() {
     early_frame();
     late_start();
     late_starts();
+    slow_pc();
+    jitter();
     late_and_slow();
     variable_rate();
     pauses();

@@ -39,8 +39,8 @@ public:
     };
 
     // Why it stopped waiting for a while.
-    enum class Cause { loading, rate, slow, late, early, drift, no_room };
-    static constexpr int causes = 7;
+    enum class Cause { loading, slow, late, early, drift, no_room };
+    static constexpr int causes = 6;
 
     struct Pause {
         ns start = 0;
@@ -95,26 +95,19 @@ public:
     bool before_present(ns now, unsigned sleep_ms) {
         work_ = now - work_start_;
         slept_ = true;
-        // It asks for 1000 / fps - time since Present returned - 1, rounded down. That gives away its frame rate, as
-        // long as Present returned between when it was due and the start of the frame.
+        // It asks for 1000 / fps - time since Present returned - 1, rounded down. That gives away its frame rate, which
+        // doesn't change once it runs, and after that when Present returned.
         const ns rest = sleep_ms * ms + ms;
-        ns period = 0;
-        for (const ns known : {ns(1'000'000'000 / 120), ns(1'000'000'000 / 60)}) {
-            if (now - returned() + rest > known - ms * 5 / 4 && now - start_ + rest < known + ms / 4) {
-                period = known;
-            }
-        }
-        // Only believe a few in a row, because something can hold up the game in between.
-        other_rate_ = period == period_ ? 0 : other_rate_ + 1;
-        if (other_rate_ && (!period_ || other_rate_ == rate_frames)) {
-            period_ = period;
-            other_rate_ = 0;
-            calm_ = 0;
-        }
-        // It also gives away when Present returned, short of the rounding.
-        if (calm_ && period == period_) {
+        if (calm_) {
             const ns earliest = now + rest - period_;
             due_ = std::min(std::clamp(due_, earliest, earliest + ms), start_);
+        } else {
+            period_ = 0;
+            for (const ns known : {ns(1'000'000'000 / 120), ns(1'000'000'000 / 60)}) {
+                if (now - start_ + rest > known - ms * 5 / 4 && now - start_ + rest < known + ms / 4) {
+                    period_ = known;
+                }
+            }
         }
         return waiting_;
     }
@@ -129,7 +122,6 @@ public:
 private:
     static constexpr int blocks = 8;
     static constexpr int block_frames = 64;
-    static constexpr int rate_frames = 4;
     static constexpr ns start_noise = 300'000;
 
     ns plan(ns now, Cause &cause) {
@@ -142,7 +134,6 @@ private:
         ++stats_.frames;
         if (first || !period_) {
             calm_ = 0;
-            cause = Cause::rate;
             return 0;
         }
 
@@ -175,20 +166,22 @@ private:
             return 0;
         }
 
-        // Follow early returns at once, and slightly late ones slowly. Anything later says more about the PC than about
-        // the screen. If the screen did move, before_present notices.
-        const bool on_time = error < start_noise;
         if (calm_++ == 0) {
             due_ = now;
             average_ = period_;
         } else {
-            if (on_time && was_on_time_) {
-                average_ += (interval - average_) / 32;  // Not exactly the game's rate, 59.94 Hz for example.
-            }
+            // Not exactly the game's rate, 59.94 Hz for example. A late start makes one interval long and a later one
+            // short, so limit both.
+            average_ += std::clamp(interval - average_, -start_noise, start_noise) / 32;
             due_ += average_;
-            due_ = now < due_ ? now : on_time ? due_ + (now - due_) / 16 : due_;
+            // Follow early returns at once, and slightly late ones slowly. Anything later says more about the PC than
+            // about the screen. If the screen did move, before_present notices.
+            if (now < due_) {
+                due_ = now;
+            } else if (now - due_ < start_noise) {
+                due_ += (now - due_) / 16;
+            }
         }
-        was_on_time_ = on_time;
         margin_ = std::max(margin_ - margin_relax, base_margin);
         const ns drift = average_ - period_;
         if (hold_ || calm_ < calm_frames || drift > period_ / 64 || drift < -period_ / 64) {
@@ -238,8 +231,6 @@ private:
     int calm_ = 0;
     int hold_ = 0;          // Frames left before it may wait again.
     int next_hold_ = min_hold;
-    int other_rate_ = 0;    // Frames in a row that didn't look like period_.
-    bool was_on_time_ = true;
     bool slept_ = false;
     bool waiting_ = false;
     Stats stats_;
