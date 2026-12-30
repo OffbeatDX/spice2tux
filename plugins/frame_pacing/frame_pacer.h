@@ -54,7 +54,7 @@ public:
     // The game leaves out its sleep once a frame has taken all but the last millisecond, counted from when Present
     // returned. Could such a frame be over?
     bool slow_frame_over(ns now) const {
-        return period_ && now - start_ > period_ - ms * 3 / 2;
+        return period_ && now - returned() > period_ - ms * 3 / 2;
     }
 
     // A frame starts: Present has returned and the controls haven't been read yet.
@@ -62,6 +62,7 @@ public:
     ns frame_start(ns now) {
         const bool had_waited = waiting_;
         const ns interval = now - start_;
+        const ns work = slept_ ? work_ : now - work_start_;
         Cause cause = Cause::loading;
         const ns until = plan(now, cause);
         if (until) {
@@ -73,7 +74,7 @@ public:
             // Every loading screen has one, so only keep the others.
             if (cause != Cause::loading) {
                 pause_ = &pauses_[pause_count_++ % max_pauses];
-                *pause_ = { now, interval, work_, 0, cause };
+                *pause_ = { now, interval, work, 0, cause };
             }
         }
         if (pause_) {
@@ -94,21 +95,25 @@ public:
     bool before_present(ns now, unsigned sleep_ms) {
         work_ = now - work_start_;
         slept_ = true;
-        // It asks for 1000 / fps - time since the last Present - 1, rounded down. That gives away its frame rate, short
-        // of the rounding and the time from Present to the start of the frame, which is usually a few hundredths.
-        const ns least = now - start_ + sleep_ms * ms + ms;
+        // It asks for 1000 / fps - time since Present returned - 1, rounded down. That gives away its frame rate.
+        const ns least = now - returned() + sleep_ms * ms + ms;
         ns period = 0;
         for (const ns known : {ns(1'000'000'000 / 120), ns(1'000'000'000 / 60)}) {
-            if (least > known - ms * 5 / 2 && least < known + ms / 2) {
+            if (least > known - ms * 5 / 4 && least < known + ms / 2) {
                 period = known;
             }
         }
-        // A frame that starts very late looks like another rate, so only believe a few in a row.
+        // Something can hold up the game between Present and the start of a frame, which looks like another rate too.
+        // Only believe a few in a row.
         other_rate_ = period == period_ ? 0 : other_rate_ + 1;
         if (other_rate_ && (!period_ || other_rate_ == rate_frames)) {
             period_ = period;
             other_rate_ = 0;
             calm_ = 0;
+        }
+        // Rounding hides less than 1 ms. If more is missing, Present returned before due_, and the frames start late.
+        if (calm_ && least < period_ - ms) {
+            due_ -= period_ - ms - least;
         }
         return waiting_;
     }
@@ -194,6 +199,9 @@ private:
         waiting_ = true;
         return until;
     }
+
+    // About when Present last returned.
+    ns returned() const { return calm_ ? due_ : start_; }
 
     // The slowest of the last 450 to 512 frames, about 4 seconds at 120 Hz.
     void add_work(ns work) {

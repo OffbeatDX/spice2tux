@@ -27,8 +27,23 @@ namespace {
     LONGLONG ticks_per_second = 1;
     const void *presenter = nullptr;     // Where the game's only SleepEx call returns to.
 
-    // Only the thread that presents uses these.
+    // Only the thread that presents changes this. The lock is for the one that reads it when the game closes.
     FramePacer pacer;
+    SRWLOCK pacer_lock = SRWLOCK_INIT;
+
+    struct Lock {
+        Lock() { AcquireSRWLockExclusive(&pacer_lock); }
+        ~Lock() { ReleaseSRWLockExclusive(&pacer_lock); }
+        Lock(const Lock &) = delete;
+        Lock &operator=(const Lock &) = delete;
+    };
+
+    FramePacer copy_pacer() {
+        Lock lock;
+        return pacer;
+    }
+
+    // Only the thread that presents uses these.
     const void *loop_start = nullptr;    // Where the main loop's PeekMessageA call returns to.
     bool presented = false;
     std::atomic<DWORD> game_thread { 0 };
@@ -43,6 +58,7 @@ namespace {
     DWORD WINAPI hooked_sleep(DWORD ms, BOOL alertable) {
         if (__builtin_return_address(0) == presenter) {
             const DWORD thread = GetCurrentThreadId();
+            Lock lock;
             if (game_thread.load(std::memory_order_relaxed) != thread) {
                 pacer = {};
                 game_thread.store(thread, std::memory_order_relaxed);
@@ -65,12 +81,18 @@ namespace {
             if (presented || (caller == loop_start && pacer.slow_frame_over(start))) {
                 loop_start = caller;
                 presented = false;
-                if (const auto until = pacer.frame_start(start)) {
+                FramePacer::ns until;
+                {
+                    Lock lock;
+                    until = pacer.frame_start(start);
+                }
+                if (until) {
                     LARGE_INTEGER wait;
                     wait.QuadPart = -(until - start - wake_delay) / 100;
                     if (wait.QuadPart < 0) {
                         delay(FALSE, &wait);
                     }
+                    Lock lock;
                     pacer.wait_done(now());
                 }
             }
@@ -191,9 +213,7 @@ static struct {
 } sdk;
 
 // The time of day, to compare with the rest of the log.
-static SYSTEMTIME time_of_day(FramePacer::ns ago) {
-    FILETIME file;
-    GetSystemTimeAsFileTime(&file);
+static SYSTEMTIME time_of_day(FILETIME file, FramePacer::ns ago) {
     ULARGE_INTEGER time;
     time.LowPart = file.dwLowDateTime;
     time.HighPart = file.dwHighDateTime;
@@ -211,7 +231,11 @@ static void __cdecl stop() {
     static constexpr const char *causes[FramePacer::causes] = {
         "loading", "another frame rate", "slow frame", "late frame", "early frame", "uneven frames", "no time left",
     };
-    const FramePacer::Stats stats = pacer.stats();
+    const FramePacer last = copy_pacer();
+    const auto end = now();
+    FILETIME end_time;
+    GetSystemTimeAsFileTime(&end_time);
+    const FramePacer::Stats &stats = last.stats();
     char text[256];
     std::snprintf(text, sizeof(text), "%llu of %llu frames read the controls later, by %.1f ms on average, and %llu were late",
             static_cast<unsigned long long>(stats.waited), static_cast<unsigned long long>(stats.frames),
@@ -221,13 +245,12 @@ static void __cdecl stop() {
     int size = std::snprintf(text, sizeof(text), "pauses:");
     for (int i = 0; i < FramePacer::causes; ++i) {
         size += std::snprintf(text + size, sizeof(text) - size, "%s %llu %s", i ? "," : "",
-                static_cast<unsigned long long>(pacer.pause_count(static_cast<FramePacer::Cause>(i))), causes[i]);
+                static_cast<unsigned long long>(last.pause_count(static_cast<FramePacer::Cause>(i))), causes[i]);
     }
     sdk.log(1, "SpicePacing", text);
-    const auto end = now();
-    for (std::uint32_t i = 0; i < pacer.pauses(); ++i) {
-        const FramePacer::Pause &pause = pacer.pause(i);
-        const SYSTEMTIME at = time_of_day(end - pause.start);
+    for (std::uint32_t i = 0; i < last.pauses(); ++i) {
+        const FramePacer::Pause &pause = last.pause(i);
+        const SYSTEMTIME at = time_of_day(end_time, end - pause.start);
         std::snprintf(text, sizeof(text), "paused at %02u:%02u:%02u.%03u for %u frames: %s (%.2f ms, work %.2f ms)",
                 at.wHour, at.wMinute, at.wSecond, at.wMilliseconds, pause.frames, causes[static_cast<int>(pause.cause)],
                 static_cast<double>(pause.interval) / 1e6, static_cast<double>(pause.work) / 1e6);

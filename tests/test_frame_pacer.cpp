@@ -214,11 +214,15 @@ namespace {
             game.frames(3000, steady);
             assert(!game.waited);
         }
-        Game game;  // An unusual rate that the game does ask for.
-        game.fps = 90;
-        game.period = 1e9 / 90;
-        game.frames(3000, steady);
-        assert(!game.waited);
+        for (const double fps : { 75.0, 90.0, 100.0, 144.0, 165.0 }) {  // Unusual rates that the game does ask for.
+            for (const double hz : { fps, 120.0 }) {
+                Game game;
+                game.fps = fps;
+                game.period = 1e9 / hz;
+                game.frames(3000, [](int i) { return (0.5 + 2 * noise(i)) * ms; });
+                assert(!game.waited);
+            }
+        }
     }
 
     void changed_rate() {
@@ -301,6 +305,45 @@ namespace {
         }
     }
 
+    // The same for every frame for a while, such as when the PC is busy.
+    void late_starts() {
+        for (const double fps : { 120.0, 60.0 }) {
+            for (const double gap : { 0.4, 0.9, 1.5, 2.0, 2.6 }) {
+                for (const double work : { 0.4, 1.3, 2.0, 2.8 }) {
+                    for (const bool spikes : { false, true }) {
+                        Game game;
+                        game.fps = fps;
+                        game.period = 1e9 / fps;
+                        const auto busy = [&](int i) { return (work + 0.1 * noise(i)) * ms; };
+                        game.frames(1000, busy);
+                        const double before = game.wait;
+                        const int waited = game.waited;
+                        for (int i = 0; i < 5000; ++i) {
+                            game.frame(spikes && i % 97 == 0 ? 2.8 * ms : busy(i), (gap + 0.1 * noise(i * 3)) * ms);
+                        }
+                        game.frames(500, busy);
+                        assert(!game.late && !game.pacer.pause_count(FramePacer::Cause::early));
+                        assert(!game.pacer.pause_count(FramePacer::Cause::rate));
+                        if (!spikes && work < 2) {  // There's enough time to keep waiting.
+                            assert(game.waited == waited + 5500 && std::abs(game.wait - before) < 0.1 * ms);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // A late start and then so much work that the game leaves out its sleep. The next frame still counts.
+    void late_and_slow() {
+        for (const double gap : { 1.6, 2.0, 2.6 }) {
+            Game game;
+            game.frames(1000, steady);
+            game.frame(3.5 * ms, gap * ms);
+            assert(!game.late);
+            assert(game.pacer.slow_frame_over(static_cast<ns>(game.returned)));
+        }
+    }
+
     // A screen with a variable rate. At its highest rate it's like any other. A faster one follows the game's own
     // sleep, so that has to stay.
     void variable_rate() {
@@ -339,6 +382,11 @@ namespace {
         assert(pause.cause == Cause::late && pause.start == static_cast<ns>(at));
         assert(std::abs(static_cast<double>(pause.interval) - 2 * game.period) < 0.01 * ms);
         assert(pause.frames >= FramePacer::calm_frames && pause.frames < 2 * FramePacer::calm_frames);
+        Game slow;
+        slow.frames(500, steady);
+        slow.frame(5 * ms);
+        slow.frame(1.3 * ms);
+        assert(slow.pacer.pause(0).cause == Cause::slow && slow.pacer.pause(0).work > 5 * ms);
         for (int i = 0; i < 100; ++i) {
             game.returned += game.period;
             game.frames(1000, steady);
@@ -392,6 +440,8 @@ int main() {
     fast_screen();
     early_frame();
     late_start();
+    late_starts();
+    late_and_slow();
     variable_rate();
     pauses();
     slow_frames_end();
