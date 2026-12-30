@@ -27,6 +27,8 @@ public:
     static constexpr ns room_relax = 10'000;        // Per frame, so that the wait never grows with a jump.
     static constexpr ns min_wait = ms / 2;
     static constexpr int calm_frames = 64;          // Regular frames in a row before waiting.
+    static constexpr int min_hold = 512;            // After an early frame, about 4 seconds at 120 Hz.
+    static constexpr int max_hold = 512 * 512;      // Over half an hour.
 
     struct Stats {
         std::uint64_t frames = 0;
@@ -35,7 +37,8 @@ public:
         ns wait_total = 0;
     };
 
-    // The game leaves out its sleep once a frame has taken all but the last millisecond. Could such a frame be over?
+    // The game leaves out its sleep once a frame has taken all but the last millisecond, counted from when Present
+    // returned. Could such a frame be over?
     bool slow_frame_over(ns now) const {
         return period_ && now - start_ > period_ - ms * 3 / 2;
     }
@@ -65,13 +68,15 @@ public:
                 margin_ = std::min(margin_ + missed_step, max_margin);
             }
         }
-        // Present came back a refresh early, so the screen runs at twice the game's rate or more. Only the game's
-        // own sleep keeps the pace there.
-        if (had_waited && interval > 0 && interval < period_ * 5 / 8) {
-            fast_screen_ = true;
-        }
         const ns error = interval - period_;
-        if (fast_screen_ || long_work || error > period_ / 8 || error < -period_ / 8) {
+        // Present came back early. If the screen is faster than the game, only the game's own sleep keeps the pace.
+        // It can also be a hiccup, so try again later, but less and less often.
+        if (had_waited && interval > 0 && error < -period_ / 8) {
+            hold_ = next_hold_;
+            next_hold_ = std::min(next_hold_ * 8, max_hold);
+        }
+        hold_ = std::max(hold_ - 1, 0);
+        if (long_work || error > period_ / 8 || error < -period_ / 8) {
             calm_ = 0;
             return 0;
         }
@@ -88,7 +93,7 @@ public:
         }
         margin_ = std::max(margin_ - margin_relax, base_margin);
         const ns drift = average_ - period_;
-        if (calm_ < calm_frames || drift > period_ / 64 || drift < -period_ / 64) {
+        if (hold_ || calm_ < calm_frames || drift > period_ / 64 || drift < -period_ / 64) {
             return 0;
         }
 
@@ -125,7 +130,6 @@ public:
         if (period != period_) {
             period_ = period;
             calm_ = 0;
-            fast_screen_ = false;
         }
         return waiting_;
     }
@@ -162,7 +166,8 @@ private:
     int block_ = 0;
     int block_count_ = 0;
     int calm_ = 0;
-    bool fast_screen_ = false;
+    int hold_ = 0;          // Frames left before it may wait again.
+    int next_hold_ = min_hold;
     bool slept_ = false;
     bool waiting_ = false;
     Stats stats_;

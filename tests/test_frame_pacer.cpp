@@ -241,26 +241,37 @@ namespace {
         }
     }
 
-    // The game's own sleep skips every other refresh here. Without it, a short frame could come too early.
+    // The game's own sleep skips the refreshes in between here. Without it, a short frame could come too early.
     void fast_screen() {
         for (const double fps : { 120.0, 60.0 }) {
-            Game game;
-            game.fps = fps;
-            game.period = 1e9 / fps / 2;
-            const double frame = 1e9 / fps;
-            int early = 0;
-            const auto run = [&](int count, double work) {
-                for (int i = 0; i < count; ++i) {
+            for (const int times : { 2, 3, 4 }) {
+                Game game;
+                game.fps = fps;
+                game.period = 1e9 / fps / times;
+                const double frame = 1e9 / fps;
+                int early = 0;
+                for (int i = 0; i < 200000; ++i) {  // Almost half an hour at 120 FPS, with a heavier moment now and then.
                     const double before = game.returned;
-                    game.frame(work);
-                    early += game.returned - before < frame * 0.75;
+                    game.frame(i % 5000 < 20 ? frame * 0.54 : 1.3 * ms, (i % 700 == 0 ? 0.7 : 0.1) * ms * noise(i));
+                    early += game.returned - before < frame * 0.9;
                 }
-            };
-            run(500, 1.3 * ms);
-            run(20, frame * 0.54);  // A heavier moment makes the wait shorter.
-            run(20000, 1.3 * ms);
-            assert(early <= 1);
+                assert(early <= 4);
+            }
         }
+    }
+
+    // Present doesn't wait for the screen for a moment, such as when switching to another window.
+    void early_frame() {
+        Game game;
+        game.frames(1000, steady);
+        const double before = game.wait;
+        game.vsync = false;
+        game.frame(1.3 * ms);
+        game.vsync = true;
+        game.frames(500, steady);
+        assert(!game.wait);
+        game.frames(500, steady);
+        assert(std::abs(game.wait - before) < 0.1 * ms && !game.late);
     }
 
     // Other calls from the same place must not look like a new frame, however long the wait was.
@@ -304,6 +315,7 @@ int main() {
     changed_rate();
     clock_jumps();
     fast_screen();
+    early_frame();
     slow_frames_end();
     never_too_long();
 }
