@@ -59,6 +59,6 @@ ff="$build_dir/$src"
     "$script_dir/wma_decode.cpp" -o "$out_dir/SpiceWMA.dll" \
     "$ff/libavformat/libavformat.a" "$ff/libavcodec/libavcodec.a" \
     "$ff/libswresample/libswresample.a" "$ff/libavutil/libavutil.a" \
-    -lshlwapi -lole32 -luser32 -lbcrypt -latomic
+    -lmfplat -lshlwapi -lole32 -luuid -luser32 -lbcrypt -latomic
 
 echo "Built $out_dir/SpiceWMA.dll"

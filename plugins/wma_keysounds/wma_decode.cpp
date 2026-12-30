@@ -1,21 +1,26 @@
 // Standalone Wine adapter for IIDX WMAv2 keysounds.
-// Decodes seekable single-stream ASF/WMAv2 in memory via static FFmpeg into a
-// standard WAV IMFByteStream so Media Foundation reads it without late starts
-// or truncated tails.
+// Decodes seekable single-stream ASF/WMAv2 in memory via static FFmpeg, without
+// late starts or truncated tails, and hands the game the PCM through a source
+// reader of its own. Setting up Wine's reader takes longer than decoding does,
+// so that one only gets a WAV of the sound if the game asks for anything unusual.
 //
 // Works standalone with unmodified spice64.exe via `-k SpiceWMA.dll`: on attach
 // under Wine, patches bm2dx.dll's MFCreateSourceReaderFromByteStream IAT entry.
 #define _WIN32_WINNT 0x0602
 #include <windows.h>
-#include <mfobjects.h>
+#include <initguid.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <mferror.h>
 #include <shlwapi.h>
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <new>
+#include <utility>
 #include <vector>
-
-struct IMFSourceReader;
 
 extern "C" {
 #include <libavformat/avformat.h>
@@ -23,6 +28,9 @@ extern "C" {
 #include <libavutil/log.h>
 #include <libswresample/swresample.h>
 }
+
+// Missing from the headers of some mingw versions.
+STDAPI MFCreateMFByteStreamOnStream(IStream *, IMFByteStream **);
 
 namespace {
     constexpr size_t max_input = 16 * 1024 * 1024;
@@ -186,81 +194,296 @@ namespace {
     };
 }
 
-extern "C" __declspec(dllexport) HRESULT WINAPI SpiceDecodeWma(
-        IMFByteStream *src, IMFByteStream **out) noexcept {
-    if (!src || !out) {
-        return E_POINTER;
-    }
-    *out = nullptr;
-    using WrapStream = HRESULT (WINAPI *)(IStream *, IMFByteStream **);
-    static const auto wrap = reinterpret_cast<WrapStream>(
-        reinterpret_cast<void *>(GetProcAddress(GetModuleHandleW(L"mfplat.dll"), "MFCreateMFByteStreamOnStream")));
-    if (!wrap) {
-        return E_NOTIMPL;
-    }
-    DWORD caps = 0;
-    QWORD size = 0;
-    QWORD position = 0;
-    if (FAILED(src->GetCapabilities(&caps)) || !(caps & MFBYTESTREAM_IS_SEEKABLE) ||
-            FAILED(src->GetCurrentPosition(&position)) || position != 0 ||
-            FAILED(src->GetLength(&size)) || size < sizeof(asf_header) || size > max_input) {
-        return S_FALSE;
-    }
-    try {
-        BYTE magic[sizeof(asf_header)];
-        ULONG got = 0;
-        HRESULT hr = src->Read(magic, sizeof(magic), &got);
-        if (FAILED(src->SetCurrentPosition(0))) {
-            return E_FAIL;
-        }
-        if (FAILED(hr) || got != sizeof(magic) || std::memcmp(magic, asf_header, sizeof(magic)) != 0) {
-            return S_FALSE;
-        }
-        std::vector<BYTE> bytes(static_cast<size_t>(size));
-        hr = src->Read(bytes.data(), static_cast<ULONG>(size), &got);
-        if (FAILED(src->SetCurrentPosition(0)) || FAILED(hr) || got != size) {
-            return E_FAIL;
-        }
-        Decoder voice(bytes);
-        hr = voice.decode();
-        if (hr != S_OK) {
-            return hr;
-        }
-        IStream *stream = SHCreateMemStream(voice.wave.data(), static_cast<UINT>(voice.wave.size()));
-        if (!stream) {
-            return E_OUTOFMEMORY;
-        }
-        hr = wrap(stream, out);
-        stream->Release();
-        return hr;
-    } catch (...) {
-        return E_OUTOFMEMORY;
-    }
-}
-
 namespace {
     using CreateSourceReaderFn = HRESULT (WINAPI *)(IMFByteStream *, IMFAttributes *, IMFSourceReader **);
     CreateSourceReaderFn create_reader_orig = nullptr;
     std::atomic<bool> logged_first { false };
     std::atomic<bool> logged_fail { false };
 
+    // S_FALSE means that it isn't a keysound, and that Wine should open it.
+    HRESULT decode_keysound(IMFByteStream *src, std::vector<BYTE> &wave) noexcept {
+        DWORD caps = 0;
+        QWORD size = 0;
+        QWORD position = 0;
+        if (!src || FAILED(src->GetCapabilities(&caps)) || !(caps & MFBYTESTREAM_IS_SEEKABLE) ||
+                FAILED(src->GetCurrentPosition(&position)) || position != 0 ||
+                FAILED(src->GetLength(&size)) || size < sizeof(asf_header) || size > max_input) {
+            return S_FALSE;
+        }
+        try {
+            BYTE magic[sizeof(asf_header)];
+            ULONG got = 0;
+            HRESULT hr = src->Read(magic, sizeof(magic), &got);
+            if (FAILED(src->SetCurrentPosition(0))) {
+                return E_FAIL;
+            }
+            if (FAILED(hr) || got != sizeof(magic) || std::memcmp(magic, asf_header, sizeof(magic)) != 0) {
+                return S_FALSE;
+            }
+            std::vector<BYTE> bytes(static_cast<size_t>(size));
+            hr = src->Read(bytes.data(), static_cast<ULONG>(size), &got);
+            if (FAILED(src->SetCurrentPosition(0)) || FAILED(hr) || got != size) {
+                return E_FAIL;
+            }
+            Decoder voice(bytes);
+            hr = voice.decode();
+            if (hr == S_OK) {
+                wave = std::move(voice.wave);
+            }
+            return hr;
+        } catch (...) {
+            return E_OUTOFMEMORY;
+        }
+    }
+
+    // Has Wine read a decoded keysound.
+    HRESULT open_wave(const std::vector<BYTE> &wave, IMFAttributes *attributes, IMFSourceReader **reader) {
+        IStream *stream = SHCreateMemStream(wave.data(), static_cast<UINT>(wave.size()));
+        if (!stream) {
+            return E_OUTOFMEMORY;
+        }
+        IMFByteStream *bytes = nullptr;
+        HRESULT hr = MFCreateMFByteStreamOnStream(stream, &bytes);
+        stream->Release();
+        if (SUCCEEDED(hr)) {
+            hr = create_reader_orig(bytes, attributes, reader);
+            bytes->Release();
+        }
+        return hr;
+    }
+
+    // Gives the game a decoded keysound as a single sample.
+    class PcmReader final : public IMFSourceReader {
+        std::atomic<ULONG> refs { 1 };
+        const std::vector<BYTE> wave;
+        IMFMediaType *type = nullptr;
+        IMFSourceReader *wine = nullptr;
+        bool done = false;
+
+        ~PcmReader() {
+            if (type) {
+                type->Release();
+            }
+            if (wine) {
+                wine->Release();
+            }
+        }
+
+        template<typename T>
+        T field(size_t offset) const {
+            T value;
+            std::memcpy(&value, wave.data() + offset, sizeof(value));
+            return value;
+        }
+
+        DWORD channels() const { return field<uint16_t>(22); }
+        DWORD rate() const { return field<uint32_t>(24); }
+
+        static bool known(DWORD stream) {
+            return stream == static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM) || stream == 0;
+        }
+
+        // Anything the game's loader doesn't do goes to Wine's reader, opened on the same sound.
+        HRESULT use_wine() {
+            return wine ? S_OK : open_wave(wave, nullptr, &wine);
+        }
+
+        bool matches(IMFMediaType *wanted) const {
+            GUID guid;
+            if (FAILED(wanted->GetGUID(MF_MT_MAJOR_TYPE, &guid)) || guid != MFMediaType_Audio ||
+                    FAILED(wanted->GetGUID(MF_MT_SUBTYPE, &guid)) || guid != MFAudioFormat_PCM) {
+                return false;
+            }
+            const auto same = [wanted](REFGUID key, UINT32 expected) {
+                UINT32 value = 0;
+                return SUCCEEDED(wanted->GetUINT32(key, &value)) && value == expected;
+            };
+            return same(MF_MT_AUDIO_BITS_PER_SAMPLE, 16) && same(MF_MT_AUDIO_NUM_CHANNELS, channels()) &&
+                same(MF_MT_AUDIO_SAMPLES_PER_SECOND, rate());
+        }
+
+        HRESULT copy_type(IMFMediaType **out) const {
+            HRESULT hr = MFCreateMediaType(out);
+            if (SUCCEEDED(hr) && FAILED(hr = type->CopyAllItems(*out))) {
+                (*out)->Release();
+                *out = nullptr;
+            }
+            return hr;
+        }
+
+        HRESULT make_sample(IMFSample **out) const {
+            const DWORD size = static_cast<DWORD>(wave.size() - header_size);
+            IMFMediaBuffer *buffer = nullptr;
+            HRESULT hr = MFCreateMemoryBuffer(size, &buffer);
+            if (FAILED(hr)) {
+                return hr;
+            }
+            BYTE *data = nullptr;
+            if (SUCCEEDED(hr = buffer->Lock(&data, nullptr, nullptr))) {
+                std::memcpy(data, wave.data() + header_size, size);
+                buffer->Unlock();
+                hr = buffer->SetCurrentLength(size);
+            }
+            IMFSample *sample = nullptr;
+            if (SUCCEEDED(hr) && SUCCEEDED(hr = MFCreateSample(&sample))) {
+                const LONGLONG frames = size / (2 * channels());
+                if (SUCCEEDED(hr = sample->AddBuffer(buffer)) && SUCCEEDED(hr = sample->SetSampleTime(0)) &&
+                        SUCCEEDED(hr = sample->SetSampleDuration(frames * 10000000 / rate()))) {
+                    *out = sample;
+                } else {
+                    sample->Release();
+                }
+            }
+            buffer->Release();
+            return hr;
+        }
+
+    public:
+        explicit PcmReader(std::vector<BYTE> &&bytes) : wave(std::move(bytes)) {}
+
+        HRESULT initialize() {
+            WAVEFORMATEXTENSIBLE format {};
+            auto &w = format.Format;
+            w.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+            w.nChannels = static_cast<WORD>(channels());
+            w.nSamplesPerSec = rate();
+            w.wBitsPerSample = 16;
+            w.nBlockAlign = static_cast<WORD>(w.nChannels * 2);
+            w.nAvgBytesPerSec = w.nSamplesPerSec * w.nBlockAlign;
+            w.cbSize = sizeof(format) - sizeof(w);
+            format.Samples.wValidBitsPerSample = 16;
+            // The game counts the speakers in here to get the number of channels.
+            format.dwChannelMask = w.nChannels == 1 ? SPEAKER_FRONT_CENTER : SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+            format.SubFormat = MFAudioFormat_PCM;
+            const HRESULT hr = MFCreateMediaType(&type);
+            return FAILED(hr) ? hr : MFInitMediaTypeFromWaveFormatEx(type, &w, sizeof(format));
+        }
+
+        STDMETHODIMP QueryInterface(REFIID id, void **out) override {
+            if (!out) {
+                return E_POINTER;
+            }
+            *out = nullptr;
+            if (id != IID_IUnknown && id != IID_IMFSourceReader) {
+                return E_NOINTERFACE;
+            }
+            *out = static_cast<IMFSourceReader *>(this);
+            AddRef();
+            return S_OK;
+        }
+
+        ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+
+        ULONG STDMETHODCALLTYPE Release() override {
+            const ULONG left = --refs;
+            if (!left) {
+                delete this;
+            }
+            return left;
+        }
+
+        STDMETHODIMP GetStreamSelection(DWORD stream, BOOL *selected) override {
+            const HRESULT hr = use_wine();
+            return FAILED(hr) ? hr : wine->GetStreamSelection(stream, selected);
+        }
+
+        STDMETHODIMP SetStreamSelection(DWORD stream, BOOL selected) override {
+            // Selecting the only stream changes nothing.
+            if (!wine && selected && (known(stream) || stream == static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS))) {
+                return S_OK;
+            }
+            const HRESULT hr = use_wine();
+            return FAILED(hr) ? hr : wine->SetStreamSelection(stream, selected);
+        }
+
+        STDMETHODIMP GetNativeMediaType(DWORD stream, DWORD index, IMFMediaType **out) override {
+            const HRESULT hr = use_wine();
+            return FAILED(hr) ? hr : wine->GetNativeMediaType(stream, index, out);
+        }
+
+        STDMETHODIMP GetCurrentMediaType(DWORD stream, IMFMediaType **out) override {
+            if (!wine && known(stream) && out) {
+                return copy_type(out);
+            }
+            const HRESULT hr = use_wine();
+            return FAILED(hr) ? hr : wine->GetCurrentMediaType(stream, out);
+        }
+
+        STDMETHODIMP SetCurrentMediaType(DWORD stream, DWORD *reserved, IMFMediaType *wanted) override {
+            if (!wine && known(stream) && wanted && matches(wanted)) {
+                return wanted->CopyAllItems(type);
+            }
+            const HRESULT hr = use_wine();
+            return FAILED(hr) ? hr : wine->SetCurrentMediaType(stream, reserved, wanted);
+        }
+
+        STDMETHODIMP SetCurrentPosition(REFGUID format, REFPROPVARIANT position) override {
+            const HRESULT hr = use_wine();
+            return FAILED(hr) ? hr : wine->SetCurrentPosition(format, position);
+        }
+
+        STDMETHODIMP ReadSample(DWORD stream, DWORD control, DWORD *actual, DWORD *flags,
+                LONGLONG *time, IMFSample **sample) override {
+            if (wine || control || !flags || !sample ||
+                    !(known(stream) || stream == static_cast<DWORD>(MF_SOURCE_READER_ANY_STREAM))) {
+                const HRESULT hr = use_wine();
+                return FAILED(hr) ? hr : wine->ReadSample(stream, control, actual, flags, time, sample);
+            }
+            *flags = done ? MF_SOURCE_READERF_ENDOFSTREAM : 0;
+            *sample = nullptr;
+            if (actual) {
+                *actual = 0;
+            }
+            if (time) {
+                *time = 0;
+            }
+            if (done) {
+                return S_OK;
+            }
+            const HRESULT hr = make_sample(sample);
+            done = SUCCEEDED(hr);
+            return hr;
+        }
+
+        STDMETHODIMP Flush(DWORD stream) override { return wine ? wine->Flush(stream) : S_OK; }
+
+        STDMETHODIMP GetServiceForStream(DWORD stream, REFGUID service, REFIID id, void **out) override {
+            const HRESULT hr = use_wine();
+            return FAILED(hr) ? hr : wine->GetServiceForStream(stream, service, id, out);
+        }
+
+        STDMETHODIMP GetPresentationAttribute(DWORD stream, REFGUID attribute, PROPVARIANT *out) override {
+            const HRESULT hr = use_wine();
+            return FAILED(hr) ? hr : wine->GetPresentationAttribute(stream, attribute, out);
+        }
+    };
+
     HRESULT WINAPI hooked_create_source_reader(
             IMFByteStream *source, IMFAttributes *attributes, IMFSourceReader **reader) {
-        IMFByteStream *wave = nullptr;
-        HRESULT conv = SpiceDecodeWma(source, &wave);
-        if (conv == S_OK && wave) {
-            conv = create_reader_orig(wave, attributes, reader);
-            wave->Release();
-            if (SUCCEEDED(conv)) {
+        std::vector<BYTE> wave;
+        HRESULT hr = decode_keysound(source, wave);
+        if (hr == S_OK) {
+            if (attributes || !reader) {
+                hr = open_wave(wave, attributes, reader);
+            } else {
+                auto *pcm = new (std::nothrow) PcmReader(std::move(wave));
+                hr = pcm ? pcm->initialize() : E_OUTOFMEMORY;
+                if (SUCCEEDED(hr)) {
+                    *reader = pcm;
+                } else if (pcm) {
+                    pcm->Release();
+                }
+            }
+            if (SUCCEEDED(hr)) {
                 if (!logged_first.exchange(true)) {
                     std::fputs("SpiceWMA: decoding WMAv2 keysounds to PCM in memory\n", stderr);
                 }
-                return conv;
+                return hr;
             }
         }
-        if (FAILED(conv) && !logged_fail.exchange(true)) {
+        if (FAILED(hr) && !logged_fail.exchange(true)) {
             std::fprintf(stderr, "SpiceWMA: conversion failed (0x%08lx), falling back to Wine\n",
-                    static_cast<unsigned long>(conv));
+                    static_cast<unsigned long>(hr));
         }
         return create_reader_orig(source, attributes, reader);
     }
