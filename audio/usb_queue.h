@@ -49,8 +49,8 @@ struct usb_queue {
     struct usb_queue_link links[USB_QUEUE_LINKS];  // From the stream to other nodes, one per channel.
     struct usb_queue_size old;
     uint32_t sink_rate;
-    bool known, usb, running, asked, eligible, changed;
-    bool late;  // The game already plays, so the stream may have moved from another card.
+    bool known, usb, asked, eligible, changed;
+    bool late;  // Set this once the game can play. From then on, the stream may have moved from another card.
     unsigned asking;  // Checks left before asking a card that the stream moved to, or 0.
     unsigned reopening;  // Checks left for the card to start again, or 0.
     int sync;
@@ -58,7 +58,6 @@ struct usb_queue {
 
 static inline void usb_queue_done(struct usb_queue *q) {
     q->reopening = 0;
-    q->late = true;
     if (q->settled) {
         q->settled(q->data);
     }
@@ -102,7 +101,7 @@ static inline void usb_queue_leave(struct usb_queue *q) {
     pw_proxy_destroy((struct pw_proxy *)q->sink);
     q->sink = NULL;
     q->sink_id = PW_ID_ANY;
-    q->known = q->usb = q->running = q->asked = q->changed = false;
+    q->known = q->usb = q->asked = q->changed = false;
     q->reopening = q->asking = 0;
 }
 
@@ -134,8 +133,9 @@ static inline void usb_queue_sink_info(void *data, const struct pw_node_info *in
         }
     }
     // Its rate is only known once it runs, and the stream needs a moment to get the new cycle.
-    q->running = info->state == PW_NODE_STATE_RUNNING;
-    if (q->usb && !q->asked && q->running && !q->asking) {
+    if (info->state != PW_NODE_STATE_RUNNING) {
+        q->asking = 0;
+    } else if (q->usb && !q->asked && !q->asking) {
         if (q->late) {
             q->asking = USB_QUEUE_CHECKS / 2u;
         } else {
@@ -295,7 +295,7 @@ static const struct pw_registry_events usb_queue_registry_events = {
 // Call this a few times a second. A card that doesn't start again may not like the new size, or another program took
 // it in the meantime.
 static inline void usb_queue_check(struct usb_queue *q) {
-    if (q->asking && !--q->asking && q->running) {
+    if (q->asking && !--q->asking) {
         usb_queue_ask(q);
     }
     if (!q->reopening || --q->reopening) {

@@ -123,7 +123,7 @@ static void on_settled(void *data) {
     if (p->ready || p->stopping) {
         return;
     }
-    p->ready = true;
+    p->ready = p->usb.late = true;
     pcm_store(&p->settled, pcm_load(&p->ring->callbacks) + 1u);
     pcm_store(&p->ring->magic, PCM_MAGIC);
     puts("ready");
