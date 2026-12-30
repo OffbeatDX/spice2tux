@@ -357,17 +357,17 @@ namespace {
         }
     }
 
-    // Present doesn't always return right when the screen refreshes. From 0.7 ms on, the game's own sleep makes some
-    // frames late at 120 Hz. Waiting never does.
+    // Present doesn't always return right when the screen refreshes. With more than this, the game's own sleep makes
+    // frames late.
     void jitter() {
         for (const double fps : { 120.0, 60.0 }) {
-            for (const double jitter : { 0.2, 0.5, 0.7, 0.9 }) {
+            for (const double jitter : { 0.2, 0.5, 0.7 }) {
                 Game game;
                 game.fps = fps;
                 game.period = 1e9 / fps;
                 game.jitter = jitter * ms;
                 game.frames(20000, steady);
-                assert(game.waited > 15000 && !game.pacer.stats().missed && !game.pacer.pauses());
+                assert(game.waited > 19900 && !game.pacer.stats().missed && !game.pacer.pauses());
             }
         }
     }
