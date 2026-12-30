@@ -240,6 +240,19 @@ namespace {
         assert(!game.wait);
         game.frames(500, steady);
         assert(game.wait > 12 * ms && !game.late);
+        // And back. Two frames at 120 Hz can look like one at 60 Hz if the first one leaves out its sleep.
+        for (const int frames : { 2, 500 }) {
+            Game other;
+            other.fps = 60;
+            other.period = 1e9 / 60;
+            other.frames(frames, steady);
+            other.fps = 120;
+            other.period = 1e9 / 120;
+            other.frames(1, steady);  // This one can still wait for the old rate.
+            other.late = 0;
+            other.frames(1500, steady);
+            assert(other.wait > 3.8 * ms && !other.late);
+        }
     }
 
     void clock_jumps() {

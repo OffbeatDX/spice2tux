@@ -107,7 +107,8 @@ public:
             } else if (due_ > earliest + ms + start_noise) {
                 due_ = earliest + ms;
             }
-        } else if (const ns least = now - start_ + rest; !period_ || least > period_ + ms / 4) {
+        } else if (const ns least = now - start_ + rest;
+                !period_ || least > period_ + ms / 4 || least < period_ * 3 / 5) {
             // Less the rounding, and the time from Present to the start of the frame.
             period_ = 0;
             for (const ns known : {ns(1'000'000'000 / 120), ns(1'000'000'000 / 60)}) {
