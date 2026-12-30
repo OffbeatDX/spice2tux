@@ -219,6 +219,31 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(cli.touch_monitors(moved), "0,0,1920,1080;-1920,200,1920,1080")
         self.assertEqual(cli.touch_monitors({}), "")
 
+    def test_frame_pacing_plugin_needs_vsync(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ):
+            os.environ.pop("SPICE2TUX_FRAME_PACING", None)
+            runtime = Path(tmp)
+            info = game.GameInfo("LDJ", "A", "LDJ", Path("/m"), {"iidxtdj": "", "k": "mine.dll"}, "")
+
+            def used(info=info, arch="x64", synced=True):
+                return cli.uses_frame_pacing(info, arch, runtime, synced)
+
+            self.assertFalse(used())  # Not built.
+            (runtime / "plugins").mkdir()
+            (runtime / "plugins/SpicePacing.dll").touch()
+            self.assertTrue(used())
+            self.assertFalse(used(synced=False))
+            self.assertFalse(used(arch="x86"))
+            self.assertFalse(used(info._replace(model="KFC", profile="KFC")))
+            for value, expected in (("0", False), ("1", True), ("", True)):
+                os.environ["SPICE2TUX_FRAME_PACING"] = value
+                self.assertEqual(used(), expected)
+            args = cli.build_spice_args(["-k", "mine.dll"], info, {}, inject_frame_pacing=True)
+            self.assertEqual([args[i + 1] for i, arg in enumerate(args) if arg == "-k"], ["mine.dll", "SpicePacing.dll"])
+            self.assertNotIn("SpicePacing.dll", cli.build_spice_args([], info, {}))
+            info = info._replace(options={"cfg": ""})
+            self.assertNotIn("SpicePacing.dll", cli.build_spice_args(["-cfg"], info, {}, inject_frame_pacing=True))
+
     def test_one_monitor_uses_the_subscreen_overlay(self):
         one = {"A": display.Monitor(2560, 1440, 0, 0, 120.0)}
         two = one | {"B": display.Monitor(1920, 1080, 2560, 0, 60.0)}
@@ -1236,6 +1261,25 @@ class LaunchScriptTests(unittest.TestCase):
                 self.assertEqual(place.call_args.kwargs["game"], is_game)
                 if is_game:
                     self.assertEqual(build.call_args.kwargs["inject_sub_touch"], loads)
+
+    def test_frame_pacing_follows_vsync(self):
+        plugin = self.root / "runtime/plugins/SpicePacing.dll"
+        plugin.parent.mkdir(parents=True)
+        plugin.touch()
+        # Vsync is on if the screen runs at the game's rate and Wine doesn't scale the picture.
+        for options, synced, size, expected in (
+            ({"iidxtdj": "", "w": ""}, True, (2560, 1440), True), ({"iidxtdj": ""}, True, (2560, 1440), True),
+            ({"iidxtdj": "", "w": ""}, False, (2560, 1440), False), ({"iidxtdj": ""}, True, (3440, 1440), False),
+            ({}, True, (2560, 1440), False), ({"cfg": ""}, True, (2560, 1440), False),
+        ):
+            self.monitors = {"A": display.Monitor(*size, 0, 0, 120.0)}
+            with (self.subTest(options=options, synced=synced, size=size),
+                  mock.patch.object(cli.game, "game_arch", return_value="x64"),
+                  mock.patch.object(cli, "build_spice_args", return_value=[]) as build,
+                  mock.patch.object(display, "temporary_refresh", return_value=contextlib.nullcontext(synced))):
+                self.info = game.GameInfo("LDJ", "A", "LDJ", self.root, options, "")
+                self.launch("--runtime", str(self.root / "runtime"), "--audio", "wasapi", pre=False, post=False)
+                self.assertEqual(build.call_args.kwargs["inject_frame_pacing"], expected)
 
     def test_idle_wine_closes_after_the_screen_turned(self):
         @contextlib.contextmanager

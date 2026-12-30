@@ -1,0 +1,206 @@
+// LDJ reads the controls at the start of a frame, does its work, and only then sleeps until it's nearly time to
+// present. What the player pressed during that sleep has to wait for the next frame. This moves the sleep to
+// before the controls are read, which shows them about 4 ms sooner at 120 Hz.
+//
+// spice2x loads it with -k. It replaces two of bm2dx.dll's imports: SleepEx, which the game only calls right before
+// Present, and PeekMessageA, the first thing it calls after. frame_pacer.h decides how long to wait. When frames
+// aren't regular or need all their time, the game sleeps as usual.
+#define _WIN32_WINNT 0x0602
+#include <windows.h>
+
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+#include "frame_pacer.h"
+
+namespace {
+    using DelayFn = LONG (NTAPI *)(BOOLEAN, PLARGE_INTEGER);
+
+    // Linux wakes a thread up to 0.05 ms after its timer, and Wine needs a moment too.
+    constexpr FramePacer::ns wake_delay = 50'000;
+
+    decltype(&SleepEx) sleep_orig = nullptr;
+    decltype(&PeekMessageA) peek_orig = nullptr;
+    DelayFn delay = nullptr;
+    LONGLONG ticks_per_second = 1;
+    const void *presenter = nullptr;     // Where the game's only SleepEx call returns to.
+
+    // Only the thread that presents uses these.
+    FramePacer pacer;
+    const void *loop_start = nullptr;    // Where the main loop's PeekMessageA call returns to.
+    bool presented = false;
+    std::atomic<DWORD> game_thread { 0 };
+
+    FramePacer::ns now() {
+        LARGE_INTEGER ticks;
+        QueryPerformanceCounter(&ticks);
+        constexpr LONGLONG second = 1'000'000'000;
+        return ticks.QuadPart / ticks_per_second * second + ticks.QuadPart % ticks_per_second * second / ticks_per_second;
+    }
+
+    DWORD WINAPI hooked_sleep(DWORD ms, BOOL alertable) {
+        if (__builtin_return_address(0) == presenter) {
+            const DWORD thread = GetCurrentThreadId();
+            if (game_thread.load(std::memory_order_relaxed) != thread) {
+                pacer = {};
+                game_thread.store(thread, std::memory_order_relaxed);
+            }
+            presented = true;
+            if (pacer.before_present(now(), ms)) {
+                return 0;
+            }
+        }
+        return sleep_orig(ms, alertable);
+    }
+
+    BOOL WINAPI hooked_peek(LPMSG message, HWND window, UINT first, UINT last, UINT remove) {
+        if (game_thread.load(std::memory_order_relaxed) == GetCurrentThreadId()) {
+            // The game calls this elsewhere in a frame too. After a sleep it's always the main loop. When a frame
+            // was too slow for one, go by the place it's called from.
+            const void *caller = __builtin_return_address(0);
+            if (presented || caller == loop_start) {
+                loop_start = caller;
+                presented = false;
+                if (const auto until = pacer.frame_start(now())) {
+                    LARGE_INTEGER wait;
+                    wait.QuadPart = -(until - now() - wake_delay) / 100;
+                    if (wait.QuadPart < 0) {
+                        delay(FALSE, &wait);
+                    }
+                    pacer.wait_done(now());
+                }
+            }
+        }
+        return peek_orig(message, window, first, last, remove);
+    }
+
+    // Where the game keeps the address of an imported function.
+    ULONGLONG *find_import(unsigned char *base, const IMAGE_NT_HEADERS64 *nt, const char *name) {
+        const auto &dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        if (!dir.VirtualAddress) {
+            return nullptr;
+        }
+        for (auto *desc = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR *>(base + dir.VirtualAddress);
+                desc->Name; ++desc) {
+            if (!desc->OriginalFirstThunk || !desc->FirstThunk) {
+                continue;
+            }
+            auto *names = reinterpret_cast<const IMAGE_THUNK_DATA64 *>(base + desc->OriginalFirstThunk);
+            auto *addresses = reinterpret_cast<IMAGE_THUNK_DATA64 *>(base + desc->FirstThunk);
+            for (; names->u1.AddressOfData; ++names, ++addresses) {
+                if (!IMAGE_SNAP_BY_ORDINAL64(names->u1.Ordinal) &&
+                        !std::strcmp(reinterpret_cast<const IMAGE_IMPORT_BY_NAME *>(
+                            base + names->u1.AddressOfData)->Name, name)) {
+                    return &addresses->u1.Function;
+                }
+            }
+        }
+        return nullptr;
+    }
+
+    // Finds the presenter's sleep. Returns where it returns to, or null unless it's the only SleepEx call and its
+    // time was just rounded down from a double: cvttsd2si rcx, xmm; xor edx, edx; call [SleepEx].
+    const void *find_presenter(unsigned char *base, const IMAGE_NT_HEADERS64 *nt, const ULONGLONG *sleep_import) {
+        static constexpr unsigned char convert[] = { 0xf2, 0x48, 0x0f, 0x2c };
+        static constexpr unsigned char no_alert[] = { 0x33, 0xd2 };
+        const unsigned char *found = nullptr;
+        const auto *section = IMAGE_FIRST_SECTION(nt);
+        for (unsigned i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++section) {
+            if (!(section->Characteristics & IMAGE_SCN_MEM_EXECUTE) || section->Misc.VirtualSize < 16) {
+                continue;
+            }
+            const unsigned char *code = base + section->VirtualAddress + 7;
+            const unsigned char *end = base + section->VirtualAddress + section->Misc.VirtualSize - 6;
+            while ((code = static_cast<const unsigned char *>(std::memchr(code, 0xff, end - code)))) {
+                LONG offset;
+                std::memcpy(&offset, code + 2, sizeof(offset));
+                if (code[1] == 0x15 && code + 6 + offset == reinterpret_cast<const unsigned char *>(sleep_import)) {
+                    if (found || std::memcmp(code - 7, convert, sizeof(convert)) ||
+                            std::memcmp(code - 2, no_alert, sizeof(no_alert))) {
+                        return nullptr;
+                    }
+                    found = code + 6;
+                }
+                if (++code >= end) {
+                    break;
+                }
+            }
+        }
+        return found;
+    }
+
+    template<class T>
+    bool replace_import(ULONGLONG *import, T *&original, T *hook) {
+        DWORD old_protect = 0;
+        if (!VirtualProtect(import, sizeof(*import), PAGE_READWRITE, &old_protect)) {
+            return false;
+        }
+        original = reinterpret_cast<T *>(*import);
+        *import = reinterpret_cast<ULONGLONG>(hook);
+        VirtualProtect(import, sizeof(*import), old_protect, &old_protect);
+        return true;
+    }
+
+    bool hook_game() {
+        const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        if (!ntdll || !GetProcAddress(ntdll, "wine_get_version")) {
+            return false;
+        }
+        delay = reinterpret_cast<DelayFn>(reinterpret_cast<void *>(GetProcAddress(ntdll, "NtDelayExecution")));
+        auto *base = reinterpret_cast<unsigned char *>(GetModuleHandleW(L"bm2dx.dll"));
+        LARGE_INTEGER frequency;
+        if (!delay || !base || !QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0) {
+            return false;
+        }
+        ticks_per_second = frequency.QuadPart;
+        const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(base);
+        const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS64 *>(base + dos->e_lfanew);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE || nt->Signature != IMAGE_NT_SIGNATURE ||
+                nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+            return false;
+        }
+        ULONGLONG *sleep_import = find_import(base, nt, "SleepEx");
+        ULONGLONG *peek_import = find_import(base, nt, "PeekMessageA");
+        if (!sleep_import || !peek_import || !(presenter = find_presenter(base, nt, sleep_import))) {
+            std::fputs("SpicePacing: this version of the game isn't supported\n", stderr);
+            return false;
+        }
+        // Without the sleep hook, the other one never does anything.
+        return replace_import(peek_import, peek_orig, hooked_peek) &&
+            replace_import(sleep_import, sleep_orig, hooked_sleep);
+    }
+}
+
+BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(inst);
+        hook_game();
+    }
+    return TRUE;
+}
+
+// The start of spice2x's plugin interface (spicesdk.h, version 0), only used to log how it went.
+static struct {
+    uint32_t size;
+    int(__cdecl *log)(int level, const char *module, const char *message);
+    void *others[12];
+} sdk;
+
+// spice2x calls this when the game closes. It then ends the process without unloading DLLs.
+static void __cdecl stop() {
+    const FramePacer::Stats stats = pacer.stats();
+    char text[160];
+    std::snprintf(text, sizeof(text), "%llu of %llu frames read the controls later, by %.1f ms on average, and %llu were late",
+            static_cast<unsigned long long>(stats.waited), static_cast<unsigned long long>(stats.frames),
+            stats.waited ? static_cast<double>(stats.wait_total) / static_cast<double>(stats.waited) / 1e6 : 0,
+            static_cast<unsigned long long>(stats.missed));
+    sdk.log(1, "SpicePacing", text);
+}
+
+extern "C" __declspec(dllexport) int __cdecl spice_sdk_entry_point(
+        int(__cdecl *init)(uint32_t version, void(__cdecl *destroy)(), void *sdk)) {
+    sdk.size = sizeof(sdk);
+    return presenter && !init(0, stop, &sdk);
+}

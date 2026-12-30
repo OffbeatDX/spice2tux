@@ -13,7 +13,7 @@ OUT := out
 PLUGIN_CACHE := $(or $(XDG_CACHE_HOME),$(HOME)/.cache)/spice2tux-plugins
 PCSC_FILTER := $(OUT)/libspice2tux-pcsc-filter.so
 
-.PHONY: all pipewire pcsc-filter asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll subscreen-touch-dll camera-dll camera-daemon wma-dll play-video-dll encoder plugins install test clean
+.PHONY: all pipewire pcsc-filter asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll subscreen-touch-dll frame-pacing-dll camera-dll camera-daemon wma-dll play-video-dll encoder plugins install test clean
 
 all: pipewire pcsc-filter
 
@@ -77,6 +77,13 @@ $(OUT)/plugins/SpiceTouch.dll: plugins/subscreen_touch/subscreen_touch.cpp
 	$(MINGW_CXX) -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s \
 		plugins/subscreen_touch/subscreen_touch.cpp -o $@ -luser32
 
+frame-pacing-dll: $(OUT)/plugins/SpicePacing.dll
+
+$(OUT)/plugins/SpicePacing.dll: plugins/frame_pacing/frame_pacing.cpp plugins/frame_pacing/frame_pacer.h
+	mkdir -p $(OUT)/plugins
+	$(MINGW_CXX) -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s -Iplugins/frame_pacing \
+		plugins/frame_pacing/frame_pacing.cpp -o $@
+
 camera-dll: $(OUT)/plugins/SpiceCamera.dll
 
 $(OUT)/plugins/SpiceCamera.dll: plugins/camera/camera.cpp plugins/camera/inline_hook.h camera/protocol.h
@@ -106,7 +113,7 @@ test-gpu-video: play-video-dll
 encoder:
 	bash encoder/build.sh
 
-plugins: asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll subscreen-touch-dll camera-dll camera-daemon wma-dll play-video-dll encoder
+plugins: asio-dll dsdmo-dll d3d10warp-dll polaris-chord-dll dancerush-dll subscreen-touch-dll frame-pacing-dll camera-dll camera-daemon wma-dll play-video-dll encoder
 
 install:
 	bash install.sh
@@ -116,6 +123,8 @@ test: pcsc-filter | $(OUT)
 	$(OUT)/test_pcm
 	$(CXX) $(CXXFLAGS) -Iaudio tests/test_pcm_clock.cpp -o $(OUT)/test_pcm_clock
 	$(OUT)/test_pcm_clock
+	$(CXX) $(CXXFLAGS) -Iplugins/frame_pacing tests/test_frame_pacer.cpp -o $(OUT)/test_frame_pacer
+	$(OUT)/test_frame_pacer
 	$(CXX) $(CXXFLAGS) -Iplugins/camera tests/test_inline_hook.cpp -o $(OUT)/test_inline_hook
 	$(OUT)/test_inline_hook
 	$(CC) $(CFLAGS) -shared -fPIC -Wl,-soname,libpcsclite.so.1 pcsc/mock_pcsc.c -o $(OUT)/mock_pcsc.so
