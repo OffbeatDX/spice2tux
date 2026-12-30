@@ -298,7 +298,10 @@ namespace spice_dsdmo {
                 if (flags & DMO_INPLACE_ZERO) {
                     std::memset(data, 0, size);
                 }
-                render(data, size);
+                {
+                    const FlushDenormals flush;
+                    render(data, size);
+                }
                 if (!processed && size) {
                     ++stat.processing;
                     processed = true;
@@ -346,7 +349,7 @@ namespace spice_dsdmo {
                     for (unsigned i = 0; i < channels; ++i) {
                         Sample value {};
                         std::memcpy(&value, data + pos + i * sizeof(Sample), sizeof(value));
-                        frame[i] = static_cast<float>(value / scale);
+                        frame[i] = finite_or_zero(static_cast<float>(value / scale));
                     }
                     if (channels != dsp.channels) {
                         frame[1] = frame[0];
