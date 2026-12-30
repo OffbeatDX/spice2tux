@@ -22,7 +22,7 @@ $(OUT):
 
 pipewire: $(OUT)/spice2tux-pipewire
 
-$(OUT)/spice2tux-pipewire: audio/pipewire_daemon.c audio/pcm_ring.h | $(OUT)
+$(OUT)/spice2tux-pipewire: audio/pipewire_daemon.c audio/pcm_ring.h audio/priority.h audio/usb_queue.h audio/usb_queue_size.h | $(OUT)
 	$(CC) $(CFLAGS) $(PW_CFLAGS) audio/pipewire_daemon.c $(PW_LIBS) -o $@
 
 pcsc-filter: $(PCSC_FILTER)
@@ -32,7 +32,7 @@ $(PCSC_FILTER): pcsc/pcsc_filter.c pcsc/pcsc_filter.h | $(OUT)
 
 asio-dll: $(OUT)/plugins/SpicePipeWireASIO.dll
 
-$(OUT)/plugins/SpicePipeWireASIO.dll: audio/asio_dll.cpp audio/asio_driver.h audio/pcm_clock.h audio/pcm_ring.h
+$(OUT)/plugins/SpicePipeWireASIO.dll: audio/asio_dll.cpp audio/asio_driver.h audio/audio_threads.h audio/pcm_clock.h audio/pcm_ring.h
 	mkdir -p $(OUT)/plugins
 	$(MINGW_CXX) -std=c++20 -O2 -Wall -Wextra -Werror -shared -static -s -Iaudio \
 		audio/asio_dll.cpp -o $@ -luuid -lole32
@@ -114,6 +114,8 @@ install:
 test: pcsc-filter | $(OUT)
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Iaudio audio/test_pcm.c -o $(OUT)/test_pcm
 	$(OUT)/test_pcm
+	$(CC) $(CFLAGS) -Iaudio audio/test_bridge.c -pthread -o $(OUT)/test_bridge
+	$(OUT)/test_bridge
 	$(CXX) $(CXXFLAGS) -Iaudio tests/test_pcm_clock.cpp -o $(OUT)/test_pcm_clock
 	$(OUT)/test_pcm_clock
 	$(CXX) $(CXXFLAGS) -Iplugins/camera tests/test_inline_hook.cpp -o $(OUT)/test_inline_hook

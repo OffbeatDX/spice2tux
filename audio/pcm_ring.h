@@ -16,7 +16,10 @@
 #define PCM_MIN_BLOCK 16u
 #define PCM_MAX_BLOCK 1024u
 #define PCM_DEFAULT_RATE 44100u
-#define PCM_MAGIC 0x53505702u
+#define PCM_MAGIC 0x53505703u
+
+// What the threads that make the sound call themselves, so that the bridge finds them. Up to 15 characters.
+#define PCM_THREAD_NAME "s2t-sound-%05x"
 
 #if (PCM_CAPACITY & (PCM_CAPACITY - 1)) != 0
 #error PCM_CAPACITY must be a power of two
@@ -63,7 +66,9 @@ struct pcm_ring {
     uint32_t request;
     uint32_t peak_request;
     uint32_t output_delay; // estimated downstream delay in stream frames
-    uint32_t reserved[9];
+    uint32_t priority_requests; // threads that asked for a higher priority so far
+    uint32_t thread_tag; // tells the threads of this launch from others
+    uint32_t reserved[7];
     struct stereo_frame samples[PCM_CAPACITY];
 };
 
@@ -127,7 +132,11 @@ static inline void pcm_pull(struct pcm_ring *r, bool *started, void *out, uint32
             pcm_store(&r->running, 0u);
         }
     } else {
-        if (available >= pcm_target(r, n)) {
+        // Fill the whole queue at the start. After a dropout, a cycle and a spare block are enough to go on, because
+        // the producer catches up faster than sound plays.
+        const uint32_t target = pcm_target(r, n);
+        const uint32_t resume = n + r->block;
+        if (available >= (pcm_load(&r->underruns) && resume < target ? resume : target)) {
             *started = true;
         }
         if (*started) {
@@ -141,9 +150,11 @@ static inline void pcm_pull(struct pcm_ring *r, bool *started, void *out, uint32
             pcm_store(&r->consumed, read + take);
             if (take < n) {
                 pcm_store(&r->underruns, pcm_load(&r->underruns) + 1u);
-                pcm_store(&r->missing, pcm_load(&r->missing) + (n - take));
                 *started = false;
             }
+        }
+        if (take < n && pcm_load(&r->underruns)) {
+            pcm_store(&r->missing, pcm_load(&r->missing) + (n - take));
         }
     }
 

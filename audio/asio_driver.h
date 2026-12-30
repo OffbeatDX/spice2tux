@@ -5,6 +5,7 @@
 #include <cstring>
 #include <thread>
 
+#include "audio_threads.h"
 #include "pcm_clock.h"
 
 // Minimal ABI-compatible ASIO COM interface definitions (Steinberg ASIO 2.x).
@@ -164,6 +165,7 @@ namespace spice_pw_asio {
 
         ~Driver() {
             stop();
+            set_priority_ring(nullptr);
             UnmapViewOfFile(ring);
         }
 
@@ -172,6 +174,7 @@ namespace spice_pw_asio {
             LARGE_INTEGER frequency {};
             QueryPerformanceFrequency(&frequency);
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+            request_priority();
             stereo_frame scratch[PCM_MAX_BLOCK];
             const uint32_t block = ring->block;
             uint64_t frame = 0;
@@ -222,10 +225,12 @@ namespace spice_pw_asio {
                 return nullptr;
             }
             if (pcm_load(&r->magic) != PCM_MAGIC || !pcm_block_valid(r->block) ||
-                    r->reserve != pcm_reserve(r->block) || !pcm_rate_valid(r->rate)) {
+                    r->reserve < 2u * PCM_MIN_BLOCK || r->reserve > PCM_CAPACITY / 2u || !pcm_rate_valid(r->rate)) {
                 UnmapViewOfFile(r);
                 return nullptr;
             }
+            set_priority_ring(r);
+            watch_mixer(GetModuleHandleW(L"bm2dx.dll"));
             return new Driver(r);
         }
 
