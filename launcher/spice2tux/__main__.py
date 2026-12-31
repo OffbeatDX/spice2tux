@@ -307,6 +307,7 @@ def build_spice_args(
     inject_xif_fixes: bool = False,
     inject_rec_fixes: bool = False,
     inject_sub_touch: bool = False,
+    inject_frame_pacing: bool = False,
 ) -> list[str]:
     """Compose spice2x arguments without clobbering user settings."""
     given = info.options.keys()
@@ -338,6 +339,8 @@ def build_spice_args(
     if ("cfg" not in given and inject_sub_touch and (info.has_subscreen or info.profile == "LDJ")
             and (len(monitors) > 1 or (windowed and info.profile == "KFC"))):
         defaults.extend(("-k", "SpiceTouch.dll"))
+    if "cfg" not in given and inject_frame_pacing and info.model == "LDJ":
+        defaults.extend(("-k", "SpicePacing.dll"))
 
     if info.model in ("MDX", "L44") and "cfg" not in given and audio.use_bridge("auto", info.options):
         # Wine finds the default sound device by comparing pointers, but spice2x wraps each device
@@ -814,6 +817,17 @@ def uses_wma_hook(info: game.GameInfo, arch: str, runtime: Path, opts: dict) -> 
         and not opts.get("wine-keysounds")
         and "audiohookdisable" not in info.options
         and config.runtime_file(runtime, "plugins", "SpiceWMA.dll") is not None
+    )
+
+
+def uses_frame_pacing(info: game.GameInfo, arch: str, runtime: Path, synced: bool) -> bool:
+    """Whether SpicePacing.dll has the game read the controls later in each frame. It only helps with vsync."""
+    return (
+        synced
+        and info.model == "LDJ"
+        and arch == "x64"
+        and os.environ.get("SPICE2TUX_FRAME_PACING") != "0"  # For comparisons.
+        and config.runtime_file(runtime, "plugins", "SpicePacing.dll") is not None
     )
 
 
@@ -1861,12 +1875,13 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
 
         # At desktop size TDJ can sync the main display and present the touchscreen independently.
         fullscreen_resolution = tdj_fullscreen_resolution(info, monitors) if synced_refresh else None
+        # Vsync runs slow while Wine scales a full screen game (58 FPS instead of 60 or 120).
+        synced = synced_refresh and (windowed or fullscreen_resolution is not None)
         env = build_environment(
             opts, prefix, log_dir, runtime, info,
             linked_dlls=[*linked, *_game_d3dx9_24(info, game_dir, arch)],
             load_recorder_dll=load_recorder_dll,
-            # Vsync runs slow while Wine scales a full screen game (58 FPS instead of 60 or 120).
-            synced_refresh=synced_refresh and (windowed or fullscreen_resolution is not None),
+            synced_refresh=synced,
             refresh_hz=refresh_hz,
             host_rotated=host_rotated,
             asio_ring_path=asio_ring_path,
@@ -1886,6 +1901,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             inject_xif_fixes=config.runtime_file(runtime, "plugins", "SpiceXIF.dll") is not None,
             inject_rec_fixes=config.runtime_file(runtime, "plugins", "SpiceREC.dll") is not None,
             inject_sub_touch=arch == "x64" and config.runtime_file(runtime, "plugins", "SpiceTouch.dll") is not None,
+            inject_frame_pacing=uses_frame_pacing(info, arch, runtime, synced),
         )
         env["SPICE_TOUCH_MONITORS"] = "" if windowed or not info.has_subscreen else touch_monitors(monitors)
         cmd = [wine, exe_name, *final_args]
