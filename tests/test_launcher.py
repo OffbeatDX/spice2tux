@@ -58,7 +58,7 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(os.environ["LD_PRELOAD"], original)
             os.environ["SPICE2TUX_ALLOW_YUBIKEY"] = "1"
             os.environ["LD_PRELOAD"] = "first.so second.so"
-            self.assertEqual(environment()["LD_PRELOAD"], "first.so second.so")
+            self.assertEqual(environment()["LD_PRELOAD"], f"{lib}:first.so:second.so")
 
     def test_pcsc_inspect_separates_ignored_readers_in_order(self):
         names = ["Vendor YUBIKEY 00", "ACS ACR122U 00 00", "yubico CCID", "Sony PaSoRi"]

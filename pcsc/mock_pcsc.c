@@ -42,3 +42,28 @@ pcsc_long SCardFreeMemory(pcsc_long context, const void *ptr) {
     mock_allocation = NULL;
     return SCARD_S_SUCCESS;
 }
+
+pcsc_dword mock_event[2];  // What each reader reports now.
+pcsc_dword mock_known[2];  // The states the last caller said it knew.
+pcsc_long mock_status;
+void (*mock_during_wait)(void);
+
+pcsc_long SCardGetStatusChange(pcsc_long context, pcsc_dword timeout, pcsc_reader_state *states, pcsc_dword count) {
+    (void)timeout;
+    assert(context && count <= 2);
+    if (!states && count) return SCARD_E_INVALID_PARAMETER;
+    bool changed = false;
+    for (pcsc_dword i = 0; i < count; ++i) {
+        mock_known[i] = states[i].current_state;
+        bool differs = states[i].current_state != mock_event[i];
+        states[i].event_state = mock_event[i] | (differs ? SCARD_STATE_CHANGED : 0);
+        changed |= differs;
+    }
+    if (mock_during_wait) mock_during_wait();
+    if (mock_status) return mock_status;
+    return changed ? SCARD_S_SUCCESS : SCARD_E_TIMEOUT;
+}
+
+pcsc_long SCardReleaseContext(pcsc_long context) {
+    return context ? SCARD_S_SUCCESS : SCARD_E_NO_SERVICE;
+}
