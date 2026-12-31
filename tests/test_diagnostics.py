@@ -1288,7 +1288,7 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                     used.append((sizes["quantum"], sizes["block"]))
                     given.append(queues)
                     monitor.first, monitor.last, monitor.events = heard
-                    if len(used) == 4:
+                    if len(used) in (4, 5):
                         monitor.card, monitor.queue, monitor.lengthened = 7, 1, True
                         monitor.gaps = [dropouts(300, 9)]
                     yield "Z:/ring"
@@ -1310,11 +1310,13 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                     after, trial, *_ = cli.audio_health.sessions(state)
                     self.assertEqual((trial.trial, trial.size, trial.dropouts, trial.starting), ("balanced", (64, 64), 2, 1))
                     self.assertEqual(after.trial, "")
+                    self.assertNotIn("ran dry too often", (state / "logs/launcher.log").read_text())
+                    cli.run(opts, [])  # Again, so it's remembered.
                     self.assertRegex((state / "logs/launcher.log").read_text(),
                                      r"\nDropouts at \d\d:\d\d:\d\d \(1\), \d\d:\d\d:\d\d \(2\)\n"
                                      r"USB sound card gaps at \d\d:\d\d:\d\d \(9\)\nThe USB sound card ran dry too often")
                     cli.run(opts, [])
-                    self.assertEqual(given, [{}, {}, {}, {}, {7: 1}])
+                    self.assertEqual(given, [{}, {}, {}, {}, {}, {7: 2}])  # It crackled with the longer one too.
                 self.assertEqual((explicit.trial, tried.trial), ("safe", "balanced"))
                 self.assertIn("didn’t start", tried.reason)
                 (state / "audio.json").unlink()

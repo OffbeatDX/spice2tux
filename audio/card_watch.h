@@ -13,6 +13,8 @@
 
 #define CARD_WINDOW 40u  // Looks, so 10 seconds.
 #define CARD_WINDOW_GAPS 5u
+#define CARD_WINDOWS 12u  // The last 2 minutes.
+#define CARD_WINDOWS_WITH_GAPS 6u
 
 struct card_watch {
     char path[64];  // Empty if the card isn't known.
@@ -23,6 +25,7 @@ struct card_watch {
 struct card_trouble {
     unsigned looks, gaps;
     bool before;  // The last window was bad too.
+    unsigned recent;  // Which of the last windows had any gap, one bit each.
 };
 
 static inline void card_watch_start(struct card_watch *w, uint32_t card, uint32_t device, uint32_t subdevice) {
@@ -58,14 +61,16 @@ static inline bool card_watch_look(struct card_watch *w) {
     return again;
 }
 
-// Call this after each look. Returns true once two windows in a row were bad.
+// Call this after each look. Returns true once two windows in a row were bad, or half of the recent ones had a gap.
 static inline bool card_trouble_look(struct card_trouble *t, bool gap) {
     t->gaps += gap;
     if (++t->looks < CARD_WINDOW) {
         return false;
     }
     const bool bad = t->gaps >= CARD_WINDOW_GAPS;
-    const bool lasting = bad && t->before;
-    *t = (struct card_trouble){ .before = bad && !lasting };
+    const unsigned recent = (t->recent << 1 | (t->gaps > 0)) & ((1u << CARD_WINDOWS) - 1u);
+    const bool lasting = (bad && t->before)
+        || (t->gaps && (unsigned)__builtin_popcount(recent) >= CARD_WINDOWS_WITH_GAPS);
+    *t = lasting ? (struct card_trouble){0} : (struct card_trouble){ .before = bad, .recent = recent };
     return lasting;
 }
