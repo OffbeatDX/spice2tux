@@ -93,7 +93,7 @@ public:
 
     // The wait that frame_start asked for is over.
     void wait_done(ns now) {
-        waited_ = now - start_;
+        waited_ = now - work_start_;
         work_start_ = now;
         ++stats_.waited;
         stats_.wait_total += waited_;

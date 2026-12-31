@@ -31,6 +31,7 @@ namespace {
         FramePacer pacer;
         int waited = 0, late = 0, count = 0;
         double wait = 0;            // Of the last frame.
+        double wait_total = 0;
 
         // `work` is how long the frame takes.
         void frame(double work, double noise = 0) {
@@ -46,6 +47,7 @@ namespace {
                 poll = static_cast<double>(until) + 0.02 * ms;
                 pacer.wait_done(static_cast<ns>(poll));
                 wait = poll - start;
+                wait_total += wait;
                 ++waited;
             }
             double present = poll + work;
@@ -582,6 +584,8 @@ namespace {
                 two.frame(1.3 * ms, i % 2 ? gap * ms : 0);
             }
             assert(two.waited > (gap < 3 ? 4900 : 2400) && !two.late);
+            // Nor is it part of the wait that ends up in the log.
+            assert(std::abs(static_cast<double>(two.pacer.stats().wait_total) - two.wait_total) < 0.01 * ms);
         }
 
         // Anything at all, on a screen with a fixed or variable rate.
