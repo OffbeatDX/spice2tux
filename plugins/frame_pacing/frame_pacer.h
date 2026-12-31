@@ -155,8 +155,8 @@ private:
         const bool first = start_ == 0;
         const bool had_waited = waiting_;
         const bool work_known = work_known_;
-        // Too slow for the game to want any sleep, or to be on time even without a wait if its work is known.
-        const bool long_work = work_known ? work_ > period_ - ms : !slept_;
+        // Too slow for the game to want any sleep. If its work is known, late and too slow to be on time without a wait.
+        const bool long_work = work_known ? work_ > period_ - ms / 2 && interval > period_ * 5 / 4 : !slept_;
         start_ = now;
         work_start_ = begin;
         slept_ = waiting_ = work_known_ = false;

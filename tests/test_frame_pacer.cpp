@@ -575,6 +575,28 @@ namespace {
         heavy.frames(100, steady);
         assert(!heavy.late && !heavy.pacer.pauses() && heavy.waited == before_heavy + 101);
 
+        // One that only just fits without a wait is late once, and then it leaves enough room.
+        for (const double work : { 7.4, 7.7 }) {
+            Game close = sleepless(120);
+            close.frames(1000, steady);
+            for (int i = 0; i < 20; ++i) {
+                close.frame(work * ms);
+                close.frames(300, steady);
+            }
+            assert(close.late == 1 && close.pacer.stats().missed == 1);
+            close.frames(1000, steady);
+            assert(close.wait > 3 * ms);
+        }
+
+        // On time after a short wait, so the next frames only have no room to wait.
+        Game tight = sleepless(120);
+        tight.frames(1000, [](int i) { return (i < 500 ? 5.7 : 6.3) * ms; });
+        assert(tight.wait > 0.4 * ms && tight.wait < 0.9 * ms);
+        tight.frame(7.35 * ms);
+        tight.frame(1.3 * ms);
+        assert(!tight.late && tight.pacer.pauses() == 1);
+        assert(tight.pacer.pause(0).cause == FramePacer::Cause::no_room);
+
         // It remembers how long the frame really took, so the same again soon after isn't late.
         Game spikes = sleepless(120);
         spikes.frames(1000, steady);
