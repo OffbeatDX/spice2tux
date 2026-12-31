@@ -110,6 +110,36 @@ static void test_flush_and_underrun(void) {
     assert(pcm_queued(&ring) == 0);
 }
 
+static void test_resume(void) {
+    memset(&ring, 0, sizeof(ring));
+    ring.block = 16;
+    ring.reserve = pcm_reserve(ring.block);
+    pcm_store(&ring.running, 1);
+    bool started = false;
+    struct stereo_frame in[64], out[16];
+    fill_ramp(in, 64, 1);
+
+    // The first start waits for the whole queue, and that silence isn't a dropout.
+    pcm_push(&ring, in, 48);
+    pcm_pull(&ring, &started, out, 16);
+    assert(!started && !pcm_load(&ring.missing));
+    pcm_push(&ring, in + 48, 16);
+    for (int i = 0; i < 4; ++i) {
+        pcm_pull(&ring, &started, out, 16);
+        assert(started && out[0].left == 1 + 16 * i);
+    }
+
+    // After a dropout a cycle and a block are enough. Silence until then counts as missing.
+    pcm_pull(&ring, &started, out, 16);
+    assert(!started && pcm_load(&ring.underruns) == 1 && pcm_load(&ring.missing) == 16);
+    pcm_push(&ring, in, 16);
+    pcm_pull(&ring, &started, out, 16);
+    assert(!started && !out[0].left && pcm_load(&ring.underruns) == 1 && pcm_load(&ring.missing) == 32);
+    pcm_push(&ring, in + 16, 16);
+    pcm_pull(&ring, &started, out, 16);
+    assert(started && out[0].left == 1 && pcm_load(&ring.missing) == 32);
+}
+
 static void test_reserve(void) {
     assert(pcm_reserve(16) == 64 && pcm_reserve(32) == 128 && pcm_reserve(1024) == 128);
     memset(&ring, 0, sizeof(ring));
@@ -129,6 +159,7 @@ int main(void) {
     test_basic_push_pull();
     test_wraparound();
     test_flush_and_underrun();
+    test_resume();
     test_reserve();
     return 0;
 }

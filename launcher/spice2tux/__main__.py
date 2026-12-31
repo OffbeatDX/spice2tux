@@ -1780,7 +1780,14 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
                 time.time(), backend, reason, *audio_size, **counts, trial="" if preset == saved.audio_preset else preset)
             with contextlib.suppress(OSError):
                 print(f"Audio: {session.details()}", file=log, flush=True)
-                audio_health.record(state_dir, session)
+                for name, events in (("Dropouts", audio_monitor.events), ("USB sound card gaps", audio_monitor.gaps)):
+                    if events:
+                        print(f"{name} at {audio_monitor.times(events)}", file=log, flush=True)
+                once = audio_size != audio_health.saved_size(state_dir, info.profile, saved)
+                if audio_health.record(state_dir, session, once=once):
+                    print("The USB sound card ran dry too often, so it gets a longer queue from now on, with a few "
+                          "milliseconds more delay. To try the short one again, choose another buffer and then go back.",
+                          file=log, flush=True)
 
         if tuned:
             stack.callback(finish_audio)  # Runs once the bridge has stopped.
@@ -1814,6 +1821,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
                                     label=info.display_name,
                                     measure_delay=(info.profile == "LDJ"),
                                     monitor=audio_monitor,
+                                    queues=audio_health.queues(state_dir, audio_size),
                                     log=log,
                                 )
                             )

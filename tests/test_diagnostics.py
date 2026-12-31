@@ -1283,9 +1283,13 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                 self.assertEqual(cli.audio_health.next_preset(state, "KFC", config.GameConfig()), "balanced")
 
                 @contextlib.contextmanager
-                def play(*_args, monitor, **sizes):
+                def play(*_args, monitor, queues, **sizes):
                     used.append((sizes["quantum"], sizes["block"]))
+                    given.append(queues)
                     monitor.first, monitor.last, monitor.events = heard
+                    if len(used) == 4:
+                        monitor.card, monitor.queue, monitor.lengthened = 7, 1, True
+                        monitor.gaps = [dropouts(300, 9)]
                     yield "Z:/ring"
 
                 with (mock.patch.object(cli.audio, "find_pipewire_daemon", return_value=self.root),
@@ -1293,10 +1297,11 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                       mock.patch.object(cli.audio, "register_asio_dll", return_value=True),
                       mock.patch.object(cli.audio, "run_pipewire_daemon", play),
                       mock.patch.object(cli.game, "game_arch", return_value="x64")):
-                    used, heard = [], (None, 0, [])
+                    dropouts = cli.audio_health.Dropouts
+                    used, given, heard = [], [], (None, 0, [])
                     cli.run(opts, [])
                     self.assertEqual(cli.audio_health.sessions(state)[0].backend, "Not PipeWire")
-                    heard = (100, 700, [(110, 1), (400, 2)])
+                    heard = (100, 700, [dropouts(110, 1, 0), dropouts(400, 2, 32)])
                     cli.run(opts | {"asio-buffer": "256"}, [])
                     cli.run(opts, [])  # The trial.
                     cli.run(opts, [])
@@ -1304,6 +1309,11 @@ class LauncherDiagnosticsTests(unittest.TestCase):
                     after, trial, *_ = cli.audio_health.sessions(state)
                     self.assertEqual((trial.trial, trial.size, trial.dropouts, trial.starting), ("balanced", (64, 64), 2, 1))
                     self.assertEqual(after.trial, "")
+                    self.assertRegex((state / "logs/launcher.log").read_text(),
+                                     r"\nDropouts at \d\d:\d\d:\d\d \(1\), \d\d:\d\d:\d\d \(2\)\n"
+                                     r"USB sound card gaps at \d\d:\d\d:\d\d \(9\)\nThe USB sound card ran dry too often")
+                    cli.run(opts, [])
+                    self.assertEqual(given, [{}, {}, {}, {}, {7: 1}])
                 self.assertEqual((explicit.trial, tried.trial), ("safe", "balanced"))
                 self.assertIn("didn’t start", tried.reason)
                 (state / "audio.json").unlink()

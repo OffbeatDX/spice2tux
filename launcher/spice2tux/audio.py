@@ -111,6 +111,7 @@ def run_pipewire_daemon(
     label: str,
     measure_delay: bool,
     monitor: audio_health.Monitor,
+    queues: dict[int, int],
     log,
 ):
     """Spawn spice2tux-pipewire backed by a private tmpfs ring and yield its Wine Z: path."""
@@ -130,6 +131,8 @@ def run_pipewire_daemon(
             ]
             if measure_delay:
                 cmd.append("--measure-delay")
+            for card, queue in queues.items():
+                cmd += ["--usb-queue", f"{card}:{queue}"]
             proc = sp.Popen(cmd, pass_fds=(ring.fileno(),), stdout=sp.PIPE, stderr=log)
             try:
                 assert proc.stdout is not None
