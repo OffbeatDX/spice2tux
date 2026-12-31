@@ -9,6 +9,10 @@
 // Present, and PeekMessageA, the first thing it calls after. frame_pacer.h decides how long to wait. When frames
 // aren't regular or need all their time, the game sleeps as usual. In M39 and KFC it replaces PeekMessageA too, and
 // follows Direct3D from the game's import to the main screen's Present.
+//
+// KFC only uses vsync if the main screen offers 1080x1920 at 120 Hz, which a monitor that isn't rotated doesn't. Without
+// that mode it waits for its own timer before Present, which leaves no time to wait here. So offer it. The screen never
+// changes to it, because spice2x runs the game in a window.
 #define _WIN32_WINNT 0x0602
 #include <windows.h>
 #include <d3d9.h>
@@ -34,6 +38,7 @@ namespace {
     const void *presenter = nullptr;     // Where the game's only SleepEx call returns to.
 
     int screen_rate = 0;                 // Only for a game that doesn't sleep.
+    bool offer_portrait = false;         // Only for KFC at 120 Hz.
     bool hooked = false;
 
     // Only the thread that presents changes this. The lock is for the one that reads it when the game closes.
@@ -137,12 +142,14 @@ namespace {
     }
 
     // The places of these methods in their interfaces.
-    constexpr int create_device_ex = 20, get_swap_chain = 14, swap_chain_present = 3;
+    constexpr int enum_adapter_modes = 7, create_device_ex = 20, get_swap_chain = 14, swap_chain_present = 3;
+    using EnumAdapterModesFn = HRESULT WINAPI(IDirect3D9Ex *, UINT, D3DFORMAT, UINT, D3DDISPLAYMODE *);
     using CreateDeviceExFn = HRESULT WINAPI(IDirect3D9Ex *, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS *,
                                             D3DDISPLAYMODEEX *, IDirect3DDevice9Ex **);
     using GetSwapChainFn = HRESULT WINAPI(IDirect3DDevice9Ex *, UINT, IDirect3DSwapChain9 **);
     using PresentFn = HRESULT WINAPI(IDirect3DSwapChain9 *, const RECT *, const RECT *, HWND, const RGNDATA *, DWORD);
     decltype(&Direct3DCreate9Ex) create_orig = nullptr;
+    EnumAdapterModesFn *enum_modes_orig = nullptr;
     CreateDeviceExFn *create_device_orig = nullptr;
     GetSwapChainFn *get_swap_chain_orig = nullptr;
     PresentFn *present_orig = nullptr;
@@ -183,10 +190,24 @@ namespace {
         return result;
     }
 
+    // The game looks for its favourite mode in the whole list first, so it doesn't matter which one this replaces.
+    HRESULT WINAPI hooked_enum_modes(IDirect3D9Ex *d3d, UINT adapter, D3DFORMAT format, UINT index, D3DDISPLAYMODE *mode) {
+        const HRESULT result = enum_modes_orig(d3d, adapter, format, index, mode);
+        if (SUCCEEDED(result) && !adapter && !index && mode) {
+            mode->Width = 1080;
+            mode->Height = 1920;
+            mode->RefreshRate = 120;
+        }
+        return result;
+    }
+
     HRESULT WINAPI hooked_create(UINT version, IDirect3D9Ex **d3d) {
         const HRESULT result = create_orig(version, d3d);
         if (SUCCEEDED(result) && d3d && *d3d) {
             replace_method(*d3d, create_device_ex, create_device_orig, hooked_create_device);
+            if (offer_portrait) {
+                replace_method(*d3d, enum_adapter_modes, enum_modes_orig, hooked_enum_modes);
+            }
         }
         return result;
     }
@@ -277,6 +298,8 @@ namespace {
             if (screen_rate != 60 && screen_rate != 120) {
                 return false;
             }
+            offer_portrait = screen_rate == 120 && base == reinterpret_cast<unsigned char *>(
+                GetModuleHandleW(L"soundvoltex.dll"));
             ULONGLONG *create_import = find_import(base, nt, "Direct3DCreate9Ex");
             if (!peek_import || !create_import) {
                 std::fputs("SpicePacing: this version of the game isn't supported\n", stderr);
