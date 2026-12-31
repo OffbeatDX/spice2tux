@@ -230,7 +230,8 @@ namespace spice_pw_asio {
                 return nullptr;
             }
             set_priority_ring(r);
-            watch_mixer(GetModuleHandleW(L"bm2dx.dll"));
+            const HMODULE ldj = GetModuleHandleW(L"bm2dx.dll");
+            watch_mixer(ldj ? ldj : GetModuleHandleW(L"popn.dll"));
             return new Driver(r);
         }
 

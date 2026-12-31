@@ -10,6 +10,9 @@
 // instead of after gives the same frame with newer input. But a frame that takes longer than expected then has
 // no sleep left to use up, so the wait leaves room for the slowest recent frame and a margin on top.
 //
+// M39 doesn't sleep: it calls Present right after its work, and Present waits for the screen. Its frame rate has to be
+// known beforehand, but it's clear when Present returned.
+//
 // All times are in nanoseconds. Nothing here allocates, locks or knows about Windows.
 class FramePacer {
 public:
@@ -30,6 +33,10 @@ public:
     static constexpr int calm_frames = 64;          // Regular frames in a row before waiting.
     static constexpr int min_hold = 512;            // After an early frame, about 4 seconds at 120 Hz.
     static constexpr int max_hold = 512 * 512;      // Over half an hour.
+
+    FramePacer() = default;
+    // For a game that doesn't sleep, on a screen with this many refreshes a second.
+    explicit FramePacer(int rate) : period_(rate == 120 || rate == 60 ? ns(1'000'000'000 / rate) : 0) {}
 
     struct Stats {
         std::uint64_t frames = 0;
@@ -116,6 +123,15 @@ public:
             }
         }
         return waiting_;
+    }
+
+    // The same for a game that doesn't sleep. Its frames must start at the time when Present returned.
+    void before_present(ns now) {
+        work_ = now - work_start_;
+        slept_ = now - start_ < period_ - ms;  // Would a game that sleeps have done so?
+        if (calm_ && due_ < start_) {
+            due_ += (start_ - due_) / 16;
+        }
     }
 
     const Stats &stats() const { return stats_; }

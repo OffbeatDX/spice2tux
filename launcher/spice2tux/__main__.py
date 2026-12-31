@@ -339,7 +339,7 @@ def build_spice_args(
     if ("cfg" not in given and inject_sub_touch and (info.has_subscreen or info.profile == "LDJ")
             and (len(monitors) > 1 or (windowed and info.profile == "KFC"))):
         defaults.extend(("-k", "SpiceTouch.dll"))
-    if "cfg" not in given and inject_frame_pacing and info.model == "LDJ":
+    if "cfg" not in given and inject_frame_pacing and info.model in ("LDJ", "M39"):
         defaults.extend(("-k", "SpicePacing.dll"))
 
     if info.model in ("MDX", "L44") and "cfg" not in given and audio.use_bridge("auto", info.options):
@@ -825,7 +825,7 @@ def uses_frame_pacing(info: game.GameInfo, arch: str, runtime: Path, synced: boo
     """Whether SpicePacing.dll has the game read the controls later in each frame. It only helps with vsync."""
     return (
         synced
-        and info.model == "LDJ"
+        and info.model in ("LDJ", "M39")
         and arch == "x64"
         and os.environ.get("SPICE2TUX_FRAME_PACING") != "0"  # For comparisons.
         and config.runtime_file(runtime, "plugins", "SpicePacing.dll") is not None
@@ -1905,6 +1905,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             inject_frame_pacing=uses_frame_pacing(info, arch, runtime, synced),
         )
         env["SPICE_TOUCH_MONITORS"] = "" if windowed or not info.has_subscreen else touch_monitors(monitors)
+        env["SPICE_SCREEN_RATE"] = str(refresh_hz) if synced_refresh else ""  # SpicePacing.dll needs it for M39.
         cmd = [wine, exe_name, *final_args]
         print("Launching:", " ".join(privacy.mask_args(cmd)), file=log, flush=True)
 

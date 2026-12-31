@@ -235,6 +235,9 @@ class LauncherTests(unittest.TestCase):
             self.assertFalse(used(synced=False))
             self.assertFalse(used(arch="x86"))
             self.assertFalse(used(info._replace(model="KFC", profile="KFC")))
+            m39 = game.GameInfo("M39", "A", "M39", Path("/m"), {}, "")
+            self.assertTrue(used(m39))
+            self.assertIn("SpicePacing.dll", cli.build_spice_args([], m39, {}, inject_frame_pacing=True))
             for value, expected in (("0", False), ("1", True), ("", True)):
                 os.environ["SPICE2TUX_FRAME_PACING"] = value
                 self.assertEqual(used(), expected)

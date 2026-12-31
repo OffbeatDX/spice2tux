@@ -27,6 +27,7 @@ namespace {
         double take_time = 0.3 * ms;  // How long before that the picture has to be there.
         double jitter = 0;          // How much later than the refresh Present can return.
         double hiccup = 0;          // The same, but only once.
+        bool sleeps = true;         // LDJ does, M39 leaves all the waiting to Present.
         FramePacer pacer;
         int waited = 0, late = 0, count = 0;
         double wait = 0;            // Of the last frame.
@@ -36,19 +37,21 @@ namespace {
             const double back = returned + jitter * ::noise(count++) + hiccup;
             hiccup = 0;
             const double start = back + noise;
-            const ns until = pacer.frame_start(static_cast<ns>(start));
+            const ns until = pacer.frame_start(static_cast<ns>(sleeps ? start : back));
             double poll = start;
             wait = 0;
             if (until) {
-                assert(until > start);
-                poll = static_cast<double>(until) + 0.02 * ms;
+                assert(until > (sleeps ? start : back));
+                poll = std::max(start, static_cast<double>(until) + 0.02 * ms);
                 pacer.wait_done(static_cast<ns>(poll));
                 wait = poll - start;
                 ++waited;
             }
             double present = poll + work;
             const double rest = 1000 / fps - (present - back) / ms - 1;
-            if (rest > 0 && !pacer.before_present(static_cast<ns>(present), static_cast<unsigned>(rest))) {
+            if (!sleeps) {
+                pacer.before_present(static_cast<ns>(present));
+            } else if (rest > 0 && !pacer.before_present(static_cast<ns>(present), static_cast<unsigned>(rest))) {
                 present += std::floor(rest) * ms + 0.06 * ms;
             }
             double next = returned + period;
@@ -504,6 +507,84 @@ namespace {
         }
     }
 
+    Game sleepless(int fps) {
+        Game game;
+        game.sleeps = false;
+        game.fps = fps;
+        game.period = 1e9 / fps;
+        game.pacer = FramePacer(fps);
+        return game;
+    }
+
+    // A game that doesn't sleep before Present, such as M39.
+    void no_sleep() {
+        for (const int fps : { 120, 60 }) {
+            for (const double real : { 1.0, 0.9999, 1.001 }) {
+                Game game = sleepless(fps);
+                game.period *= real;
+                game.frames(40, steady);
+                assert(!game.waited);
+                game.frames(1000, steady);
+                assert(game.waited > 950 && !game.late);
+                assert(std::abs(game.wait - (game.period - 4.2 * ms)) < 0.1 * ms);
+                const double before = game.wait;
+
+                // Heavier and lighter again, with time taken between Present and the start of a frame.
+                for (int i = 0; i < 20000; ++i) {
+                    game.frame((1.0 + 0.7 * noise(i) + (i % 97 == 0 ? 1.2 : 0)) * ms, 0.5 * ms * noise(i * 7));
+                    assert(game.wait > 0);
+                }
+                assert(!game.late && !game.pacer.pauses());
+
+                // Too heavy to gain anything, and then loading.
+                game.frames(1000, [&](int i) { return 2.8 * ms + (game.period - 3.8 * ms) * i / 1000; });
+                assert(!game.wait && !game.late);
+                game.frames(5, [](int) { return 200 * ms; });
+                game.late = 0;
+                game.frames(3000, steady);
+                assert(std::abs(game.wait - before) < 0.3 * ms && !game.late);
+
+                // Present returns late now and then, or later from now on.
+                for (int i = 0; i < 20; ++i) {
+                    game.hiccup = 2 * ms;
+                    game.frames(150, steady);
+                }
+                assert(!game.late);
+                game.returned += 1 * ms;
+                game.frames(500, steady);
+                assert(std::abs(game.wait - before) < 0.3 * ms && !game.late);
+            }
+        }
+        // Missing one refresh makes it careful, not slow.
+        Game game = sleepless(120);
+        game.frames(1000, steady);
+        game.frame(5 * ms);
+        game.frame(1.3 * ms);
+        assert(game.late == 1 && !game.wait);
+        game.frames(1000, steady);
+        assert(game.wait && game.late == 1);
+    }
+
+    // It must never make such a game slower or faster than it would be on its own.
+    void no_sleep_at_another_rate() {
+        for (const double hz : { 240.0, 165.0, 144.0, 100.0, 60.0 }) {
+            Game game = sleepless(120);
+            game.period = 1e9 / hz;
+            game.frames(3000, steady);
+            assert(!game.waited);
+        }
+        for (const double work : { 0.4, 1.3, 6.0 }) {
+            Game game = sleepless(120);
+            game.vsync = false;
+            game.frames(3000, [&](int i) { return (work + 0.1 * noise(i)) * ms; });
+            assert(!game.waited);
+        }
+        Game unknown = sleepless(120);
+        unknown.pacer = FramePacer(0);
+        unknown.frames(3000, steady);
+        assert(!unknown.waited);
+    }
+
     // It must never ask to wait past the time the game would have presented at.
     void never_too_long() {
         Game game;
@@ -539,5 +620,7 @@ int main() {
     variable_rate();
     pauses();
     slow_frames_end();
+    no_sleep();
+    no_sleep_at_another_rate();
     never_too_long();
 }
