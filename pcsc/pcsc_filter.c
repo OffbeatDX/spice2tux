@@ -93,9 +93,11 @@ pcsc_long SCardListReaders(pcsc_long context, const char *groups, char *readers,
 static struct {
     pcsc_long context;
     char reader[128];
-    pcsc_dword state;
+    pcsc_dword state;  // Zero if this slot is free.
 } seen[16];
 static unsigned next_seen;
+static unsigned released;  // How many contexts were closed or failed.
+static bool wine_is_fixed;
 static mtx_t seen_lock;
 static once_flag seen_ready = ONCE_FLAG_INIT;
 
@@ -107,41 +109,51 @@ static int find_seen(pcsc_long context, const char *reader) {
     return -1;
 }
 
+static void remember(pcsc_long context, const char *reader, pcsc_dword state) {
+    if (!reader || strlen(reader) >= sizeof(seen->reader)) return;
+    int slot = find_seen(context, reader);
+    for (int i = 0; slot < 0 && i < 16; ++i)
+        if (!seen[i].state) slot = i;
+    if (slot < 0) slot = (int)(next_seen++ % 16);
+    seen[slot].context = context;
+    strcpy(seen[slot].reader, reader);
+    seen[slot].state = state;
+}
+
 static void forget_context(pcsc_long context) {
     for (int i = 0; i < 16; ++i)
         if (seen[i].context == context) seen[i].state = 0;
+    ++released;
 }
 
 pcsc_long SCardGetStatusChange(pcsc_long context, pcsc_dword timeout, pcsc_reader_state *states, pcsc_dword count) {
     call_once(&resolved, resolve_pcsc);
     if (!real_status) return SCARD_E_NO_SERVICE;
+    if (!states) return real_status(context, timeout, states, count);
     call_once(&seen_ready, init_seen);
 
+    mtx_lock(&seen_lock);
+    unsigned before = released;
+    // A Wine that does pass the state on needs no help, and a zero from it is meant.
+    for (pcsc_dword i = 0; i < count; ++i)
+        if (states[i].current_state) wine_is_fixed = true;
+    bool help = !wine_is_fixed;
     // Without a timeout, the caller wants the state as it is now.
-    if (timeout && states) {
-        mtx_lock(&seen_lock);
-        for (pcsc_dword i = 0; i < count; ++i) {
-            int known = states[i].current_state ? -1 : find_seen(context, states[i].reader);
-            if (known >= 0) states[i].current_state = seen[known].state;
-        }
-        mtx_unlock(&seen_lock);
+    for (pcsc_dword i = 0; help && timeout && i < count; ++i) {
+        int known = find_seen(context, states[i].reader);
+        if (known >= 0) states[i].current_state = seen[known].state;
     }
+    mtx_unlock(&seen_lock);
 
     pcsc_long status = real_status(context, timeout, states, count);
-    if (status == SCARD_E_TIMEOUT) return status;
+    if (!help || status == SCARD_E_TIMEOUT) return status;
 
     mtx_lock(&seen_lock);
-    if (status != SCARD_S_SUCCESS) forget_context(context);
-    for (pcsc_dword i = 0; status == SCARD_S_SUCCESS && states && i < count; ++i) {
-        const char *reader = states[i].reader;
-        if (!reader || strlen(reader) >= sizeof(seen->reader)) continue;
-        int slot = find_seen(context, reader);
-        if (slot < 0) {
-            slot = (int)(next_seen++ % 16);
-            seen[slot].context = context;
-            strcpy(seen[slot].reader, reader);
-        }
-        seen[slot].state = states[i].event_state & ~SCARD_STATE_CHANGED;
+    if (status != SCARD_S_SUCCESS) {
+        forget_context(context);
+    } else if (before == released) {  // Otherwise this context may be gone by now.
+        for (pcsc_dword i = 0; i < count; ++i)
+            remember(context, states[i].reader, states[i].event_state & ~SCARD_STATE_CHANGED);
     }
     mtx_unlock(&seen_lock);
     return status;
@@ -151,8 +163,10 @@ pcsc_long SCardReleaseContext(pcsc_long context) {
     call_once(&resolved, resolve_pcsc);
     if (!real_release) return SCARD_E_NO_SERVICE;
     call_once(&seen_ready, init_seen);
+    // Forget it only now, because a wait on this context can still finish until it's closed.
+    pcsc_long status = real_release(context);
     mtx_lock(&seen_lock);
     forget_context(context);
     mtx_unlock(&seen_lock);
-    return real_release(context);
+    return status;
 }
