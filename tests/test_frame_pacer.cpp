@@ -567,6 +567,14 @@ namespace {
         game.frames(1000, steady);
         assert(game.wait && game.late == 1);
 
+        // A heavier frame that's still on time doesn't stop it. The next ones only wait less.
+        Game heavy = sleepless(120);
+        heavy.frames(1000, steady);
+        const int before_heavy = heavy.waited;
+        heavy.frame(3.6 * ms);
+        heavy.frames(100, steady);
+        assert(!heavy.late && !heavy.pacer.pauses() && heavy.waited == before_heavy + 101);
+
         // It remembers how long the frame really took, so the same again soon after isn't late.
         Game spikes = sleepless(120);
         spikes.frames(1000, steady);

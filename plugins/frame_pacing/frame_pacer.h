@@ -132,7 +132,6 @@ public:
     void before_present(ns now) {
         work_ = now - work_start_;
         work_known_ = true;
-        slept_ = now - start_ < period_ - ms;  // Would a game that sleeps have done so?
         if (calm_ && due_ < start_) {
             due_ += (start_ - due_) / 16;
         }
@@ -154,9 +153,10 @@ private:
     ns plan(ns begin, ns now, Cause &cause) {
         const ns interval = now - start_;
         const bool first = start_ == 0;
-        const bool long_work = !slept_;  // Too slow for the game to want any sleep.
         const bool had_waited = waiting_;
         const bool work_known = work_known_;
+        // Too slow for the game to want any sleep, or to be on time even without a wait if its work is known.
+        const bool long_work = work_known ? work_ > period_ - ms : !slept_;
         start_ = now;
         work_start_ = begin;
         slept_ = waiting_ = work_known_ = false;
@@ -166,13 +166,11 @@ private:
             return 0;
         }
 
-        // Frames that are too slow even without a wait, such as on loading screens, say nothing about the next ones. If
-        // the frame had waited, that's only clear when its work is known.
-        const bool too_slow = work_known ? work_ > period_ - ms : long_work && !had_waited;
-        const bool loading = interval > period_ * 5 / 2 || too_slow;
+        // Frames that are too slow even without a wait, such as on loading screens, say nothing about the next ones.
+        const bool loading = interval > period_ * 5 / 2 || (long_work && (work_known || !had_waited));
         if (!loading) {
             // LDJ only leaves out its sleep in the last millisecond, so then assume it took all there was.
-            add_work(long_work && !work_known ? period_ - waited_ : work_);
+            add_work(long_work ? period_ - waited_ : work_);
             if (had_waited && interval > period_ * 3 / 2) {
                 ++stats_.missed;
                 margin_ = std::min(margin_ + missed_step, max_margin);
@@ -263,7 +261,7 @@ private:
     int hold_ = 0;          // Frames left before it may wait again.
     int next_hold_ = min_hold;
     bool slept_ = false;
-    bool work_known_ = false;  // Even if it didn't sleep.
+    bool work_known_ = false;  // For a game that doesn't sleep.
     bool waiting_ = false;
     Stats stats_;
     Pause pauses_[max_pauses] {};
