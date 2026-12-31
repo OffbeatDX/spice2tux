@@ -519,7 +519,8 @@ def build_environment(
     env["DXVK_LOG_PATH"] = str(log_dir)
     env.setdefault("WINEDEBUG", "-all")
 
-    if pcsc.filter_enabled() and (pcsc_filter := _pcsc_filter_path(runtime)):
+    # It also makes card reads work under Wine, so SPICE2TUX_ALLOW_YUBIKEY is left for the filter itself to check.
+    if pcsc_filter := _pcsc_filter_path(runtime):
         existing = env.get("LD_PRELOAD", "").replace(":", " ").split()
         env["LD_PRELOAD"] = ":".join([pcsc_filter] + [p for p in existing if p != pcsc_filter])
 

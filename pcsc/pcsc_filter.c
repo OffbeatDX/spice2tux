@@ -6,27 +6,34 @@
 #include "pcsc_filter.h"
 
 pcsc_long SCardListReaders(pcsc_long context, const char *groups, char *readers, pcsc_dword *length);
+pcsc_long SCardGetStatusChange(pcsc_long context, pcsc_dword timeout, pcsc_reader_state *states, pcsc_dword count);
+pcsc_long SCardReleaseContext(pcsc_long context);
 
 static once_flag resolved = ONCE_FLAG_INIT;
 static pcsc_list_fn real_list;
 static pcsc_free_fn real_free;
+static pcsc_status_fn real_status;
+static pcsc_release_fn real_release;
 
-static void resolve_pcsc(void) {
-    real_list = dlsym(RTLD_NEXT, "SCardListReaders");
-    real_free = dlsym(RTLD_NEXT, "SCardFreeMemory");
+// The real function, skipping our own copy of it.
+static void *resolve(const char *name, const void *own) {
+    static void *lib;
+    void *fn = dlsym(RTLD_NEXT, name);
+    if (fn && fn != own) return fn;
 
     // Wine loads winscard.so with RTLD_LOCAL, so its dependencies can be
     // invisible to RTLD_NEXT. Keep one reference for the cached functions.
-    if (!real_list || real_list == SCardListReaders || !real_free) {
-        void *lib = dlopen("libpcsclite.so.1", RTLD_LAZY | RTLD_NOLOAD);
-        if (!lib) lib = dlopen("libpcsclite.so.1", RTLD_LAZY | RTLD_LOCAL);
-        if (lib) {
-            if (!real_list || real_list == SCardListReaders)
-                real_list = dlsym(lib, "SCardListReaders");
-            if (!real_free) real_free = dlsym(lib, "SCardFreeMemory");
-        }
-    }
-    if (real_list == SCardListReaders) real_list = NULL;
+    if (!lib) lib = dlopen("libpcsclite.so.1", RTLD_LAZY | RTLD_NOLOAD);
+    if (!lib) lib = dlopen("libpcsclite.so.1", RTLD_LAZY | RTLD_LOCAL);
+    fn = lib ? dlsym(lib, name) : NULL;
+    return fn == own ? NULL : fn;
+}
+
+static void resolve_pcsc(void) {
+    real_list = resolve("SCardListReaders", SCardListReaders);
+    real_free = resolve("SCardFreeMemory", NULL);
+    real_status = resolve("SCardGetStatusChange", SCardGetStatusChange);
+    real_release = resolve("SCardReleaseContext", SCardReleaseContext);
 }
 
 pcsc_long SCardListReaders(pcsc_long context, const char *groups, char *readers, pcsc_dword *length) {
@@ -78,4 +85,74 @@ pcsc_long SCardListReaders(pcsc_long context, const char *groups, char *readers,
     }
     *length = filtered;
     return filtered ? status : SCARD_E_NO_READERS_AVAILABLE;
+}
+
+// Wine doesn't pass on dwCurrentState, so waiting for a card returns at once every time. spice2x then only
+// looks every 25 ms or so. Some readers show a card for about 100 ms at a time and only answer a read that
+// starts right away, so most taps fail. Fill in what the last call reported, so that waiting works again.
+static struct {
+    pcsc_long context;
+    char reader[128];
+    pcsc_dword state;
+} seen[16];
+static unsigned next_seen;
+static mtx_t seen_lock;
+static once_flag seen_ready = ONCE_FLAG_INIT;
+
+static void init_seen(void) { mtx_init(&seen_lock, mtx_plain); }
+
+static int find_seen(pcsc_long context, const char *reader) {
+    for (int i = 0; reader && i < 16; ++i)
+        if (seen[i].state && seen[i].context == context && !strcmp(seen[i].reader, reader)) return i;
+    return -1;
+}
+
+static void forget_context(pcsc_long context) {
+    for (int i = 0; i < 16; ++i)
+        if (seen[i].context == context) seen[i].state = 0;
+}
+
+pcsc_long SCardGetStatusChange(pcsc_long context, pcsc_dword timeout, pcsc_reader_state *states, pcsc_dword count) {
+    call_once(&resolved, resolve_pcsc);
+    if (!real_status) return SCARD_E_NO_SERVICE;
+    call_once(&seen_ready, init_seen);
+
+    // Without a timeout, the caller wants the state as it is now.
+    if (timeout && states) {
+        mtx_lock(&seen_lock);
+        for (pcsc_dword i = 0; i < count; ++i) {
+            int known = states[i].current_state ? -1 : find_seen(context, states[i].reader);
+            if (known >= 0) states[i].current_state = seen[known].state;
+        }
+        mtx_unlock(&seen_lock);
+    }
+
+    pcsc_long status = real_status(context, timeout, states, count);
+    if (status == SCARD_E_TIMEOUT) return status;
+
+    mtx_lock(&seen_lock);
+    if (status != SCARD_S_SUCCESS) forget_context(context);
+    for (pcsc_dword i = 0; status == SCARD_S_SUCCESS && states && i < count; ++i) {
+        const char *reader = states[i].reader;
+        if (!reader || strlen(reader) >= sizeof(seen->reader)) continue;
+        int slot = find_seen(context, reader);
+        if (slot < 0) {
+            slot = (int)(next_seen++ % 16);
+            seen[slot].context = context;
+            strcpy(seen[slot].reader, reader);
+        }
+        seen[slot].state = states[i].event_state & ~SCARD_STATE_CHANGED;
+    }
+    mtx_unlock(&seen_lock);
+    return status;
+}
+
+pcsc_long SCardReleaseContext(pcsc_long context) {
+    call_once(&resolved, resolve_pcsc);
+    if (!real_release) return SCARD_E_NO_SERVICE;
+    call_once(&seen_ready, init_seen);
+    mtx_lock(&seen_lock);
+    forget_context(context);
+    mtx_unlock(&seen_lock);
+    return real_release(context);
 }

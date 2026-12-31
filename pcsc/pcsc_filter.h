@@ -9,11 +9,25 @@ typedef unsigned long pcsc_dword;
 typedef pcsc_long (*pcsc_list_fn)(pcsc_long, const char *, char *, pcsc_dword *);
 typedef pcsc_long (*pcsc_free_fn)(pcsc_long, const void *);
 
+typedef struct {
+    const char *reader;
+    void *user_data;
+    pcsc_dword current_state;
+    pcsc_dword event_state;
+    pcsc_dword atr_len;
+    unsigned char atr[33];
+} pcsc_reader_state;
+typedef pcsc_long (*pcsc_status_fn)(pcsc_long, pcsc_dword, pcsc_reader_state *, pcsc_dword);
+typedef pcsc_long (*pcsc_release_fn)(pcsc_long);
+
+#define SCARD_STATE_CHANGED 2UL
+
 #define SCARD_AUTOALLOCATE ((pcsc_dword)-1)
 #define SCARD_S_SUCCESS 0L
 #define SCARD_E_INVALID_PARAMETER ((pcsc_long)0x80100004L)
 #define SCARD_E_NO_MEMORY ((pcsc_long)0x80100006L)
 #define SCARD_E_INSUFFICIENT_BUFFER ((pcsc_long)0x80100008L)
+#define SCARD_E_TIMEOUT ((pcsc_long)0x8010000AL)
 #define SCARD_E_NO_SERVICE ((pcsc_long)0x8010001DL)
 #define SCARD_E_NO_READERS_AVAILABLE ((pcsc_long)0x8010002EL)
 

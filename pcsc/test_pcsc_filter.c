@@ -85,6 +85,48 @@ static void test_opt_out(pcsc_list_fn list) {
     assert(list(1, YUBIKEY, buf, &len) == SCARD_E_NO_READERS_AVAILABLE);
 }
 
+// Wine always says it knows nothing about the reader, which would make every wait return at once.
+static void test_waiting(void *lib) {
+    pcsc_status_fn wait = dlsym(RTLD_DEFAULT, "SCardGetStatusChange");
+    pcsc_release_fn release = dlsym(RTLD_DEFAULT, "SCardReleaseContext");
+    pcsc_dword *event = dlsym(lib, "mock_event"), *known = dlsym(lib, "mock_known");
+    pcsc_long *failure = dlsym(lib, "mock_status");
+    assert(wait && release && event && known && failure);
+    assert(wait != dlsym(lib, "SCardGetStatusChange") && release != dlsym(lib, "SCardReleaseContext"));
+
+    const pcsc_dword empty = 0x10010, present = 0x20020;
+    pcsc_reader_state state = {.reader = "ACS ACR122U 00 00"};
+    *event = empty;
+    assert(wait(1, 100, &state, 1) == SCARD_S_SUCCESS && *known == 0);
+    assert(state.event_state == (empty | SCARD_STATE_CHANGED));
+    state.current_state = 0;
+    assert(wait(1, 100, &state, 1) == SCARD_E_TIMEOUT && *known == empty);
+    *event = present;
+    state.current_state = 0;
+    assert(wait(1, 100, &state, 1) == SCARD_S_SUCCESS && *known == empty);
+    assert(state.event_state == (present | SCARD_STATE_CHANGED));
+
+    // Leave a caller alone that does say what it knows, or only wants the state as it is now.
+    state.current_state = empty;
+    assert(wait(1, 100, &state, 1) == SCARD_S_SUCCESS && *known == empty);
+    state.current_state = 0;
+    assert(wait(1, 0, &state, 1) == SCARD_S_SUCCESS && *known == 0);
+
+    // Other readers and connections start from nothing, and so does one that failed or was closed.
+    pcsc_reader_state other = {.reader = "Sony"};
+    assert(wait(1, 100, &other, 1) == SCARD_S_SUCCESS && *known == 0);
+    assert(wait(2, 100, &state, 1) == SCARD_S_SUCCESS && *known == 0);
+    *failure = SCARD_E_NO_SERVICE;
+    state.current_state = 0;
+    assert(wait(2, 100, &state, 1) == SCARD_E_NO_SERVICE && *known == present);
+    *failure = SCARD_S_SUCCESS;
+    state.current_state = 0;
+    assert(wait(2, 100, &state, 1) == SCARD_S_SUCCESS && *known == 0);
+    assert(release(1) == SCARD_S_SUCCESS);
+    state.current_state = 0;
+    assert(wait(1, 100, &state, 1) == SCARD_S_SUCCESS && *known == 0);
+}
+
 int main(int argc, char **argv) {
     assert(argc == 2);
     unsetenv("SPICE2TUX_ALLOW_YUBIKEY");
@@ -99,6 +141,7 @@ int main(int argc, char **argv) {
     test_autoallocate(list, lib);
     test_hotplug(list, lib);
     test_opt_out(list);
+    test_waiting(lib);
     dlclose(lib);
     return 0;
 }
