@@ -643,6 +643,9 @@ dialog p:empty { display: none }
               <label><input type="checkbox" name="wine_keysounds"><span>Use Wine’s music decoder
                 <small>Try this if notes play silently.</small>
               </span></label>
+              <label><input type="checkbox" name="no_frame_pacing"><span>Disable frame pacing optimizations
+                <small>Try this if the game stutters. The picture may be slightly more delayed.</small>
+              </span></label>
               <label><input type="checkbox" name="guest"><span>Offline guest mode
                 <small>Saved earlier. Turn this off to manage it in Configure.</small>
               </span></label>
@@ -1648,6 +1651,7 @@ function updateSettings(game) {
   controls.gpu_profile.closest("label").hidden = !hasAmdgpu && controls.gpu_profile.value === "auto";
   controls.wine_effects.closest("label").hidden = !["JDZ", "KDZ", "LDJ", "KFC"].includes(game.model) && !controls.wine_effects.checked;
   controls.wine_keysounds.closest("label").hidden = !iidx && !controls.wine_keysounds.checked;
+  controls.no_frame_pacing.closest("label").hidden = !["LDJ", "KFC", "M39"].includes(game.model) && !controls.no_frame_pacing.checked;
   $("wine-prefix").textContent = game.config.wine_prefix;
   $("own-prefix").hidden = !game.config.wine_prefix;
   syncFlagControls();

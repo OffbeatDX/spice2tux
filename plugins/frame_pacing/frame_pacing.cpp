@@ -2,13 +2,13 @@
 // present. What the player pressed during that sleep has to wait for the next frame. This moves the sleep to
 // before the controls are read, which shows them about 4 ms sooner at 120 Hz.
 //
-// M39 has no such sleep. It waits inside Present instead, which delays the notes on the screen: they're placed right
-// after Present returns, and shown when the screen takes the next picture. So wait at the same point there.
+// M39 and KFC have no such sleep. They wait inside Present instead, which delays the notes on the screen: they're placed
+// right after Present returns, and shown when the screen takes the next picture. So wait at the same point there.
 //
 // spice2x loads it with -k. In LDJ it replaces two of bm2dx.dll's imports: SleepEx, which the game only calls right before
 // Present, and PeekMessageA, the first thing it calls after. frame_pacer.h decides how long to wait. When frames
-// aren't regular or need all their time, the game sleeps as usual. In M39 it replaces PeekMessageA too, and follows
-// Direct3D from popn.dll's import to the main screen's Present.
+// aren't regular or need all their time, the game sleeps as usual. In M39 and KFC it replaces PeekMessageA too, and
+// follows Direct3D from the game's import to the main screen's Present.
 #define _WIN32_WINNT 0x0602
 #include <windows.h>
 #include <d3d9.h>
@@ -254,8 +254,10 @@ namespace {
         delay = reinterpret_cast<DelayFn>(reinterpret_cast<void *>(GetProcAddress(ntdll, "NtDelayExecution")));
         auto *base = reinterpret_cast<unsigned char *>(GetModuleHandleW(L"bm2dx.dll"));
         const bool sleeps = base;
-        if (!base) {
-            base = reinterpret_cast<unsigned char *>(GetModuleHandleW(L"popn.dll"));
+        for (const wchar_t *name : { L"popn.dll", L"soundvoltex.dll" }) {
+            if (!base) {
+                base = reinterpret_cast<unsigned char *>(GetModuleHandleW(name));
+            }
         }
         LARGE_INTEGER frequency;
         if (!delay || !base || !QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0) {
@@ -276,8 +278,12 @@ namespace {
                 return false;
             }
             ULONGLONG *create_import = find_import(base, nt, "Direct3DCreate9Ex");
+            if (!peek_import || !create_import) {
+                std::fputs("SpicePacing: this version of the game isn't supported\n", stderr);
+                return false;
+            }
             // Without the Direct3D hook, the other one never does anything.
-            return peek_import && create_import && replace(peek_import, peek_orig, hooked_peek) &&
+            return replace(peek_import, peek_orig, hooked_peek) &&
                 replace(create_import, create_orig, hooked_create);
         }
         ULONGLONG *sleep_import = find_import(base, nt, "SleepEx");

@@ -143,6 +143,7 @@ class GameConfig:
     post_exit: str = ""
     wine_effects: bool = False
     wine_keysounds: bool = False
+    no_frame_pacing: bool = False
     exe: str = ""
     extra_spice_args: list[str] = field(default_factory=list)
     name: str = ""

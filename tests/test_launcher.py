@@ -225,8 +225,8 @@ class LauncherTests(unittest.TestCase):
             runtime = Path(tmp)
             info = game.GameInfo("LDJ", "A", "LDJ", Path("/m"), {"iidxtdj": "", "k": "mine.dll"}, "")
 
-            def used(info=info, arch="x64", synced=True):
-                return cli.uses_frame_pacing(info, arch, runtime, synced)
+            def used(info=info, arch="x64", synced=True, opts={}):
+                return cli.uses_frame_pacing(info, arch, runtime, opts, synced)
 
             self.assertFalse(used())  # Not built.
             (runtime / "plugins").mkdir()
@@ -234,10 +234,12 @@ class LauncherTests(unittest.TestCase):
             self.assertTrue(used())
             self.assertFalse(used(synced=False))
             self.assertFalse(used(arch="x86"))
-            self.assertFalse(used(info._replace(model="KFC", profile="KFC")))
-            m39 = game.GameInfo("M39", "A", "M39", Path("/m"), {}, "")
-            self.assertTrue(used(m39))
-            self.assertIn("SpicePacing.dll", cli.build_spice_args([], m39, {}, inject_frame_pacing=True))
+            self.assertFalse(used(opts={"no-frame-pacing": True}))
+            self.assertFalse(used(info._replace(model="MDX", profile=None)))
+            for model in ("KFC", "M39"):
+                other = game.GameInfo(model, "A", model, Path("/m"), {}, "")
+                self.assertTrue(used(other))
+                self.assertIn("SpicePacing.dll", cli.build_spice_args([], other, {}, inject_frame_pacing=True))
             for value, expected in (("0", False), ("1", True), ("", True)):
                 os.environ["SPICE2TUX_FRAME_PACING"] = value
                 self.assertEqual(used(), expected)
