@@ -10,6 +10,9 @@
 // instead of after gives the same frame with newer input. But a frame that takes longer than expected then has
 // no sleep left to use up, so the wait leaves room for the slowest recent frame and a margin on top.
 //
+// M39 doesn't sleep: it calls Present right after its work, and Present waits for the screen. Its frame rate has to be
+// known beforehand, but it's clear when Present returned.
+//
 // All times are in nanoseconds. Nothing here allocates, locks or knows about Windows.
 class FramePacer {
 public:
@@ -30,6 +33,10 @@ public:
     static constexpr int calm_frames = 64;          // Regular frames in a row before waiting.
     static constexpr int min_hold = 512;            // After an early frame, about 4 seconds at 120 Hz.
     static constexpr int max_hold = 512 * 512;      // Over half an hour.
+
+    FramePacer() = default;
+    // For a game that doesn't sleep, on a screen with this many refreshes a second.
+    explicit FramePacer(int rate) : period_(rate == 120 || rate == 60 ? ns(1'000'000'000 / rate) : 0) {}
 
     struct Stats {
         std::uint64_t frames = 0;
@@ -60,12 +67,15 @@ public:
 
     // A frame starts: Present has returned and the controls haven't been read yet.
     // Returns the time to wait until, or 0 to let the game do its own sleep.
-    ns frame_start(ns now) {
+    ns frame_start(ns now) { return frame_start(now, now); }
+
+    // The same if it's known when Present returned. The game can do something else before a frame starts.
+    ns frame_start(ns now, ns returned) {
         const bool had_waited = waiting_;
-        const ns interval = now - start_;
-        const ns work = slept_ ? work_ : now - work_start_;
+        const ns interval = returned - start_;
+        const ns work = slept_ || work_known_ ? work_ : now - work_start_;
         Cause cause = Cause::loading;
-        const ns until = plan(now, cause);
+        const ns until = plan(now, returned, cause);
         if (until) {
             pause_ = nullptr;
             return until;
@@ -83,7 +93,7 @@ public:
 
     // The wait that frame_start asked for is over.
     void wait_done(ns now) {
-        waited_ = now - start_;
+        waited_ = now - work_start_;
         work_start_ = now;
         ++stats_.waited;
         stats_.wait_total += waited_;
@@ -118,6 +128,16 @@ public:
         return waiting_;
     }
 
+    // The same for a game that doesn't sleep.
+    void before_present(ns now) {
+        work_ = now - work_start_;
+        work_known_ = true;
+        slept_ = now - start_ < period_ - ms;  // Would a game that sleeps have done so?
+        if (calm_ && due_ < start_) {
+            due_ += (start_ - due_) / 16;
+        }
+    }
+
     const Stats &stats() const { return stats_; }
     std::uint64_t pause_count(Cause cause) const { return cause_counts_[static_cast<int>(cause)]; }
 
@@ -130,13 +150,16 @@ private:
     static constexpr int block_frames = 64;
     static constexpr ns start_noise = 300'000;
 
-    ns plan(ns now, Cause &cause) {
+    // `now` is when Present returned, as far as that's known, and `begin` when the frame starts.
+    ns plan(ns begin, ns now, Cause &cause) {
         const ns interval = now - start_;
         const bool first = start_ == 0;
         const bool long_work = !slept_;  // Too slow for the game to want any sleep.
         const bool had_waited = waiting_;
-        start_ = work_start_ = now;
-        slept_ = waiting_ = false;
+        const bool work_known = work_known_;
+        start_ = now;
+        work_start_ = begin;
+        slept_ = waiting_ = work_known_ = false;
         ++stats_.frames;
         if (first || !period_) {
             calm_ = 0;
@@ -146,8 +169,8 @@ private:
         // Frames that are too slow even without a wait, such as on loading screens, say nothing about the next ones.
         const bool loading = interval > period_ * 5 / 2 || (long_work && !had_waited);
         if (!loading) {
-            // The game only leaves out its sleep in the last millisecond, so then assume it took all there was.
-            add_work(long_work ? period_ - waited_ : work_);
+            // LDJ only leaves out its sleep in the last millisecond, so then assume it took all there was.
+            add_work(long_work && !work_known ? period_ - waited_ : work_);
             if (had_waited && interval > period_ * 3 / 2) {
                 ++stats_.missed;
                 margin_ = std::min(margin_ + missed_step, max_margin);
@@ -198,7 +221,7 @@ private:
         const ns needed = std::max(slowest() + work_headroom, min_work) + margin_;
         room_ = std::max(needed, room_ - room_relax);
         const ns until = due_ + average_ - room_;
-        if (until - now < (had_waited ? min_wait : min_first_wait)) {
+        if (until - begin < (had_waited ? min_wait : min_first_wait)) {
             cause = Cause::no_room;
             return 0;
         }
@@ -238,6 +261,7 @@ private:
     int hold_ = 0;          // Frames left before it may wait again.
     int next_hold_ = min_hold;
     bool slept_ = false;
+    bool work_known_ = false;  // Even if it didn't sleep.
     bool waiting_ = false;
     Stats stats_;
     Pause pauses_[max_pauses] {};

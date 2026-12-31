@@ -2,15 +2,21 @@
 // present. What the player pressed during that sleep has to wait for the next frame. This moves the sleep to
 // before the controls are read, which shows them about 4 ms sooner at 120 Hz.
 //
-// spice2x loads it with -k. It replaces two of bm2dx.dll's imports: SleepEx, which the game only calls right before
+// M39 has no such sleep. It waits inside Present instead, which delays the notes on the screen: they're placed right
+// after Present returns, and shown when the screen takes the next picture. So wait at the same point there.
+//
+// spice2x loads it with -k. In LDJ it replaces two of bm2dx.dll's imports: SleepEx, which the game only calls right before
 // Present, and PeekMessageA, the first thing it calls after. frame_pacer.h decides how long to wait. When frames
-// aren't regular or need all their time, the game sleeps as usual.
+// aren't regular or need all their time, the game sleeps as usual. In M39 it replaces PeekMessageA too, and follows
+// Direct3D from popn.dll's import to the main screen's Present.
 #define _WIN32_WINNT 0x0602
 #include <windows.h>
+#include <d3d9.h>
 
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "frame_pacer.h"
@@ -26,6 +32,9 @@ namespace {
     DelayFn delay = nullptr;
     LONGLONG ticks_per_second = 1;
     const void *presenter = nullptr;     // Where the game's only SleepEx call returns to.
+
+    int screen_rate = 0;                 // Only for a game that doesn't sleep.
+    bool hooked = false;
 
     // Only the thread that presents changes this. The lock is for the one that reads it when the game closes.
     FramePacer pacer;
@@ -46,6 +55,7 @@ namespace {
     // Only the thread that presents uses these.
     const void *loop_start = nullptr;    // Where the main loop's PeekMessageA call returns to.
     bool presented = false;
+    FramePacer::ns returned = 0;         // When Present did, if the game doesn't sleep.
     std::atomic<DWORD> game_thread { 0 };
 
     FramePacer::ns now() {
@@ -55,14 +65,19 @@ namespace {
         return ticks.QuadPart / ticks_per_second * second + ticks.QuadPart % ticks_per_second * second / ticks_per_second;
     }
 
+    // Needs the lock.
+    void set_game_thread() {
+        const DWORD thread = GetCurrentThreadId();
+        if (game_thread.load(std::memory_order_relaxed) != thread) {
+            pacer = FramePacer(screen_rate);
+            game_thread.store(thread, std::memory_order_relaxed);
+        }
+    }
+
     DWORD WINAPI hooked_sleep(DWORD ms, BOOL alertable) {
         if (__builtin_return_address(0) == presenter) {
-            const DWORD thread = GetCurrentThreadId();
             Lock lock;
-            if (game_thread.load(std::memory_order_relaxed) != thread) {
-                pacer = {};
-                game_thread.store(thread, std::memory_order_relaxed);
-            }
+            set_game_thread();
             presented = true;
             if (pacer.before_present(now(), ms)) {
                 return 0;
@@ -78,13 +93,13 @@ namespace {
             // the same for every call, so go by the time too.
             const void *caller = __builtin_return_address(0);
             const auto start = now();
-            if (presented || (caller == loop_start && pacer.slow_frame_over(start))) {
+            if (presented || (presenter && caller == loop_start && pacer.slow_frame_over(start))) {
                 loop_start = caller;
                 presented = false;
                 FramePacer::ns until;
                 {
                     Lock lock;
-                    until = pacer.frame_start(start);
+                    until = presenter ? pacer.frame_start(start) : pacer.frame_start(start, returned);
                 }
                 if (until) {
                     LARGE_INTEGER wait;
@@ -98,6 +113,82 @@ namespace {
             }
         }
         return peek_orig(message, window, first, last, remove);
+    }
+
+    template<class T>
+    bool replace(ULONGLONG *address, T *&original, T *hook) {
+        DWORD old_protect = 0;
+        if (!VirtualProtect(address, sizeof(*address), PAGE_READWRITE, &old_protect)) {
+            return false;
+        }
+        original = reinterpret_cast<T *>(*address);
+        *address = reinterpret_cast<ULONGLONG>(hook);
+        VirtualProtect(address, sizeof(*address), old_protect, &old_protect);
+        return true;
+    }
+
+    // Replaces a method for all objects of the same class. Only once, because another plugin can replace it after that
+    // and call this one. The game's main thread makes all of these calls.
+    template<class T>
+    void replace_method(void *object, int index, T *&original, T *hook) {
+        if (!original) {
+            replace(*static_cast<ULONGLONG **>(object) + index, original, hook);
+        }
+    }
+
+    // The places of these methods in their interfaces.
+    constexpr int create_device_ex = 20, get_swap_chain = 14, swap_chain_present = 3;
+    using CreateDeviceExFn = HRESULT WINAPI(IDirect3D9Ex *, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS *,
+                                            D3DDISPLAYMODEEX *, IDirect3DDevice9Ex **);
+    using GetSwapChainFn = HRESULT WINAPI(IDirect3DDevice9Ex *, UINT, IDirect3DSwapChain9 **);
+    using PresentFn = HRESULT WINAPI(IDirect3DSwapChain9 *, const RECT *, const RECT *, HWND, const RGNDATA *, DWORD);
+    decltype(&Direct3DCreate9Ex) create_orig = nullptr;
+    CreateDeviceExFn *create_device_orig = nullptr;
+    GetSwapChainFn *get_swap_chain_orig = nullptr;
+    PresentFn *present_orig = nullptr;
+    std::atomic<IDirect3DSwapChain9 *> main_screen { nullptr };
+
+    HRESULT WINAPI hooked_present(IDirect3DSwapChain9 *chain, const RECT *source, const RECT *dest, HWND window,
+                                  const RGNDATA *dirty, DWORD flags) {
+        const bool is_main = chain == main_screen.load(std::memory_order_relaxed);
+        if (is_main) {
+            Lock lock;
+            set_game_thread();
+            pacer.before_present(now());
+        }
+        const HRESULT result = present_orig(chain, source, dest, window, dirty, flags);
+        if (is_main && result == D3D_OK) {  // Otherwise it may not have waited for the screen.
+            returned = now();
+            presented = true;
+        }
+        return result;
+    }
+
+    HRESULT WINAPI hooked_get_swap_chain(IDirect3DDevice9Ex *device, UINT index, IDirect3DSwapChain9 **chain) {
+        const HRESULT result = get_swap_chain_orig(device, index, chain);
+        if (SUCCEEDED(result) && !index && chain && *chain) {
+            replace_method(*chain, swap_chain_present, present_orig, hooked_present);
+            main_screen.store(*chain, std::memory_order_relaxed);
+        }
+        return result;
+    }
+
+    HRESULT WINAPI hooked_create_device(IDirect3D9Ex *d3d, UINT adapter, D3DDEVTYPE type, HWND window, DWORD flags,
+                                        D3DPRESENT_PARAMETERS *params, D3DDISPLAYMODEEX *mode,
+                                        IDirect3DDevice9Ex **device) {
+        const HRESULT result = create_device_orig(d3d, adapter, type, window, flags, params, mode, device);
+        if (SUCCEEDED(result) && device && *device) {
+            replace_method(*device, get_swap_chain, get_swap_chain_orig, hooked_get_swap_chain);
+        }
+        return result;
+    }
+
+    HRESULT WINAPI hooked_create(UINT version, IDirect3D9Ex **d3d) {
+        const HRESULT result = create_orig(version, d3d);
+        if (SUCCEEDED(result) && d3d && *d3d) {
+            replace_method(*d3d, create_device_ex, create_device_orig, hooked_create_device);
+        }
+        return result;
     }
 
     // Where the game keeps the address of an imported function.
@@ -155,18 +246,6 @@ namespace {
         return found;
     }
 
-    template<class T>
-    bool replace_import(ULONGLONG *import, T *&original, T *hook) {
-        DWORD old_protect = 0;
-        if (!VirtualProtect(import, sizeof(*import), PAGE_READWRITE, &old_protect)) {
-            return false;
-        }
-        original = reinterpret_cast<T *>(*import);
-        *import = reinterpret_cast<ULONGLONG>(hook);
-        VirtualProtect(import, sizeof(*import), old_protect, &old_protect);
-        return true;
-    }
-
     bool hook_game() {
         const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
         if (!ntdll || !GetProcAddress(ntdll, "wine_get_version")) {
@@ -174,6 +253,10 @@ namespace {
         }
         delay = reinterpret_cast<DelayFn>(reinterpret_cast<void *>(GetProcAddress(ntdll, "NtDelayExecution")));
         auto *base = reinterpret_cast<unsigned char *>(GetModuleHandleW(L"bm2dx.dll"));
+        const bool sleeps = base;
+        if (!base) {
+            base = reinterpret_cast<unsigned char *>(GetModuleHandleW(L"popn.dll"));
+        }
         LARGE_INTEGER frequency;
         if (!delay || !base || !QueryPerformanceFrequency(&frequency) || frequency.QuadPart <= 0) {
             return false;
@@ -185,22 +268,33 @@ namespace {
                 nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
             return false;
         }
-        ULONGLONG *sleep_import = find_import(base, nt, "SleepEx");
         ULONGLONG *peek_import = find_import(base, nt, "PeekMessageA");
+        if (!sleeps) {
+            const char *rate = std::getenv("SPICE_SCREEN_RATE");
+            screen_rate = rate ? std::atoi(rate) : 0;
+            if (screen_rate != 60 && screen_rate != 120) {
+                return false;
+            }
+            ULONGLONG *create_import = find_import(base, nt, "Direct3DCreate9Ex");
+            // Without the Direct3D hook, the other one never does anything.
+            return peek_import && create_import && replace(peek_import, peek_orig, hooked_peek) &&
+                replace(create_import, create_orig, hooked_create);
+        }
+        ULONGLONG *sleep_import = find_import(base, nt, "SleepEx");
         if (!sleep_import || !peek_import || !(presenter = find_presenter(base, nt, sleep_import))) {
             std::fputs("SpicePacing: this version of the game isn't supported\n", stderr);
             return false;
         }
         // Without the sleep hook, the other one never does anything.
-        return replace_import(peek_import, peek_orig, hooked_peek) &&
-            replace_import(sleep_import, sleep_orig, hooked_sleep);
+        return replace(peek_import, peek_orig, hooked_peek) &&
+            replace(sleep_import, sleep_orig, hooked_sleep);
     }
 }
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(inst);
-        hook_game();
+        hooked = hook_game();
     }
     return TRUE;
 }
@@ -261,5 +355,5 @@ static void __cdecl stop() {
 extern "C" __declspec(dllexport) int __cdecl spice_sdk_entry_point(
         int(__cdecl *init)(uint32_t version, void(__cdecl *destroy)(), void *sdk)) {
     sdk.size = sizeof(sdk);
-    return presenter && !init(0, stop, &sdk);
+    return hooked && !init(0, stop, &sdk);
 }

@@ -235,6 +235,9 @@ class LauncherTests(unittest.TestCase):
             self.assertFalse(used(synced=False))
             self.assertFalse(used(arch="x86"))
             self.assertFalse(used(info._replace(model="KFC", profile="KFC")))
+            m39 = game.GameInfo("M39", "A", "M39", Path("/m"), {}, "")
+            self.assertTrue(used(m39))
+            self.assertIn("SpicePacing.dll", cli.build_spice_args([], m39, {}, inject_frame_pacing=True))
             for value, expected in (("0", False), ("1", True), ("", True)):
                 os.environ["SPICE2TUX_FRAME_PACING"] = value
                 self.assertEqual(used(), expected)
@@ -1280,6 +1283,15 @@ class LaunchScriptTests(unittest.TestCase):
                 self.info = game.GameInfo("LDJ", "A", "LDJ", self.root, options, "")
                 self.launch("--runtime", str(self.root / "runtime"), "--audio", "wasapi", pre=False, post=False)
                 self.assertEqual(build.call_args.kwargs["inject_frame_pacing"], expected)
+
+    def test_screen_rate_follows_vsync(self):
+        self.script("wine", 'echo "$SPICE_SCREEN_RATE" > rate\n')
+        for options, synced, expected in (({"w": ""}, True, "120"), ({"w": ""}, False, ""), ({}, True, "")):
+            with (self.subTest(options=options, synced=synced),
+                  mock.patch.object(display, "temporary_refresh", return_value=contextlib.nullcontext(synced))):
+                self.info = game.GameInfo("M39", "A", "M39", self.root, options, "")
+                self.launch("--audio", "wasapi", pre=False, post=False)
+                self.assertEqual((self.root / "rate").read_text().strip(), expected)
 
     def test_idle_wine_closes_after_the_screen_turned(self):
         @contextlib.contextmanager
