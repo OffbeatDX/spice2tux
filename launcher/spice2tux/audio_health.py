@@ -4,8 +4,9 @@ The PipeWire bridge counts every time it runs out of sound to play. Following th
 tells dropouts in play apart from the ones while a game loads or closes, which nobody hears as crackling.
 
 A USB sound card can also run dry after the bridge, when PipeWire is late. The bridge makes the card's queue longer
-if that goes on, and this remembers how long it has to be. It stays that way until the player changes the buffer,
-because the delay shouldn't change by itself.
+if that goes on, and this remembers how long it has to be once it happened in two sessions, because one can have a
+cause that's gone the next day. It stays that way until the player changes the buffer, because the delay shouldn't
+change by itself.
 """
 from __future__ import annotations
 
@@ -70,6 +71,13 @@ class Session:
     @property
     def card_crackled(self) -> bool:
         return self.card_seconds >= MIN_PLAY and _often(self.card_gaps, self.card_seconds)
+
+    @property
+    def queue_needed(self) -> int:
+        """The queue that would have been long enough, or 0 if the one from the start was."""
+        if self.card_crackled and self.queue < len(QUEUES) - 1:
+            return self.queue + 1
+        return self.queue if self.lengthened else 0
 
     def summary(self) -> str:
         if self.backend != PIPEWIRE:
@@ -271,17 +279,14 @@ def record(state_dir: Path, session: Session, *, once: bool = False) -> bool:
 
 
 def _queue_needed(recent: list[Session]) -> int:
-    """The queue the newest session shows its card needs, or 0 if it shows nothing."""
+    """The queue the newest sessions show the card needs, or 0 if it shows nothing."""
     newest = recent[0]
     if not newest.card:
         return 0
-    if newest.lengthened:
-        return newest.queue
-    same = [session for session in recent if session.card_seconds >= MIN_PLAY and
-            (session.card, session.size, session.queue) == (newest.card, newest.size, newest.queue)][:3]
-    if newest.card_crackled and sum(session.card_crackled for session in same) >= 2 and newest.queue < len(QUEUES) - 1:
-        return newest.queue + 1
-    return 0
+    same = [session.queue_needed for session in recent if (session.lengthened or session.card_seconds >= MIN_PLAY) and
+            (session.card, session.size) == (newest.card, newest.size)][:3]
+    # Two of the last three have to agree on it.
+    return min(newest.queue_needed, sorted(same)[-2]) if len(same) > 1 else 0
 
 
 def _queues(data: dict) -> dict[tuple[int, Size], int]:

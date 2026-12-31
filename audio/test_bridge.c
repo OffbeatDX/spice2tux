@@ -112,11 +112,21 @@ static void test_card_trouble(void) {
     struct card_trouble t = {0};
     // One bad moment, or a crackle now and then.
     assert(!look_for(&t, CARD_WINDOW, CARD_WINDOW) && !look_for(&t, CARD_WINDOW, 0));
-    for (int i = 0; i < 10; ++i) {
-        assert(!look_for(&t, CARD_WINDOW, CARD_WINDOW_GAPS - 1));
+    t = (struct card_trouble){0};
+    for (unsigned i = 0; i < 10 * CARD_WINDOWS; ++i) {
+        assert(!look_for(&t, CARD_WINDOW, i % CARD_WINDOWS < CARD_WINDOWS_WITH_GAPS - 1 ? CARD_WINDOW_GAPS - 1 : 0));
     }
+    t = (struct card_trouble){0};
     assert(!look_for(&t, CARD_WINDOW, CARD_WINDOW_GAPS) && look_for(&t, CARD_WINDOW, CARD_WINDOW_GAPS));
     assert(!look_for(&t, CARD_WINDOW, CARD_WINDOW_GAPS));  // A longer queue gets as much time.
+
+    // A crackle every 20 seconds, for almost 2 minutes.
+    t = (struct card_trouble){0};
+    for (unsigned i = 1; i < CARD_WINDOWS_WITH_GAPS; ++i) {
+        assert(!look_for(&t, CARD_WINDOW, 1) && !look_for(&t, CARD_WINDOW, 0));
+    }
+    assert(look_for(&t, CARD_WINDOW, 1));
+    assert(!look_for(&t, CARD_WINDOW, 1));
 }
 
 static sem_t named;

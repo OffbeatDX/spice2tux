@@ -632,6 +632,23 @@ namespace {
             assert(std::abs(static_cast<double>(two.pacer.stats().wait_total) - two.wait_total) < 0.01 * ms);
         }
 
+        // Present returns late for a while, as when the PC is busy, and then on time again. That looks like an early frame,
+        // but it only takes a moment to get going again, however often it happens.
+        for (const double delay : { 2.0, 2.5 }) {
+            Game shaky = sleepless(120);
+            shaky.frames(1000, steady);
+            const double usual = shaky.wait;
+            for (int i = 0; i < 20; ++i) {
+                for (int j = 0; j < 40; ++j) {
+                    shaky.hiccup = delay * ms;
+                    shaky.frame(1.3 * ms);
+                }
+                shaky.frames(100, steady);
+                assert(std::abs(shaky.wait - usual) < 0.3 * ms);
+            }
+            assert(shaky.pacer.pause_count(FramePacer::Cause::early) == 20 && !shaky.late);
+        }
+
         // Anything at all, on a screen with a fixed or variable rate.
         for (const int fps : { 120, 60 }) {
             for (const bool vrr : { false, true }) {

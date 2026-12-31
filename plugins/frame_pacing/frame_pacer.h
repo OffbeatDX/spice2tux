@@ -31,7 +31,7 @@ public:
     static constexpr ns min_wait = ms / 2;
     static constexpr ns min_first_wait = ms;        // To start again after a pause, so that it doesn't flicker.
     static constexpr int calm_frames = 64;          // Regular frames in a row before waiting.
-    static constexpr int min_hold = 512;            // After an early frame, about 4 seconds at 120 Hz.
+    static constexpr int min_hold = 512;            // After an early frame in LDJ, about 4 seconds at 120 Hz.
     static constexpr int max_hold = 512 * 512;      // Over half an hour.
 
     FramePacer() = default;
@@ -180,8 +180,9 @@ private:
         // one before may have started late too, so compare with when this one was due.
         const ns error = calm_ ? now - due_ - average_ : interval - period_;
         // Present came back early. If the screen is faster than the game, only the game's own sleep keeps the pace.
-        // It can also be a hiccup, so try again later, but less and less often.
-        if (had_waited && interval > 0 && error < -period_ / 8) {
+        // It can also be a hiccup, so try again later, but less and less often. A game that doesn't sleep has nothing to
+        // lose: Present alone keeps its pace, and the launcher checked the screen's rate.
+        if (had_waited && !work_known && interval > 0 && error < -period_ / 8) {
             hold_ = next_hold_;
             next_hold_ = std::min(next_hold_ * 8, max_hold);
         }
