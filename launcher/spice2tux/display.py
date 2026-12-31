@@ -449,8 +449,8 @@ def compute_rotated_layout(before: dict[str, KScreenLayout], name: str, target_r
 
 def _unscaled_layout(before: dict[str, KScreenLayout], full: dict[str, KScreenLayout]) -> dict[str, KScreenLayout]:
     """Move the monitors as far as their full sizes need, so they still touch without overlapping."""
-    def overlap(a: int, a_size: int, b: int, b_size: int) -> bool:
-        return a < b + b_size - 1 and b < a + a_size - 1  # Scaled sizes are rounded up, so ignore a pixel.
+    def overlap(a: int, a_size: int, b: int, b_size: int, margin: int = 1) -> bool:
+        return a < b + b_size - margin and b < a + a_size - margin  # Scaled sizes are rounded up by up to a pixel.
 
     xs: dict[str, int] = {}
     for name, screen in sorted(before.items(), key=lambda item: item[1].x):
@@ -468,7 +468,7 @@ def _unscaled_layout(before: dict[str, KScreenLayout], full: dict[str, KScreenLa
                 continue  # They're side by side.
             if overlap(screen.x, screen.width, old.x, old.width):
                 above.append((max(screen.y - old.y - old.height, 0), end))
-            if overlap(xs[name], full[name].width, xs[other], full[other].width):
+            if overlap(xs[name], full[name].width, xs[other], full[other].width, margin=0):
                 ends.append(end)
         ys[name] = max([sum(min(above)) if above else screen.y, *ends])
     return {name: screen._replace(x=xs[name], y=ys[name]) for name, screen in full.items()}
@@ -619,14 +619,14 @@ def _unscaled_kde(monitors: dict[str, Monitor], refresh_monitors, log):
             after = _unscaled_layout(before, _parse_kde_layout(raw, unscaled=True))
             if before != after:
                 stack.enter_context(_temporary_change(_Change(before, after, _kde_layout, _apply_kde_layout), log))
-            for _ in range(20):
-                current = refresh_monitors() or current
-                if current.keys() == after.keys() and all(mon[:4] == after[name][3:5] + after[name][1:3]
-                                                          for name, mon in current.items()):
-                    break
-                time.sleep(0.1)
-            if log is not None:
-                print("Display scaling: 100 % while the game runs", file=log, flush=True)
+                for _ in range(20):
+                    current = refresh_monitors() or current
+                    if current.keys() == after.keys() and all(mon[:4] == after[name][3:5] + after[name][1:3]
+                                                              for name, mon in current.items()):
+                        break
+                    time.sleep(0.1)
+                if log is not None:
+                    print("Display scaling: 100 % while the game runs", file=log, flush=True)
         except _DISPLAY_ERRORS as err:
             stack.close()
             current = monitors
@@ -807,7 +807,7 @@ def _restore(change: _Change, applied, log) -> None:
         print("Display settings changed externally, leaving new settings.", file=log or sys.stderr)
         return
     previous = change.after
-    if applied is None and now is not None and (not isinstance(now, dict) or now.keys() == change.before.keys()):
+    if applied is None and isinstance(now, dict) and now.keys() == change.before.keys():
         previous = now  # The change may have been made in part.
     if change.wake_xwayland:
         # Hyprland leaves XWayland thinking that the screen is still turned until another setting changes.
