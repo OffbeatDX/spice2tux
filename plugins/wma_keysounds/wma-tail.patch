@@ -1,0 +1,161 @@
+WMAv2: decode the last frame of a stream.
+
+FFmpeg 8.1.4 stops one frame early, which cuts up to 2048 samples off the end
+of a sound. Backported from FFmpeg commit 0e836bff3d (2026-12-20), without the
+other changes in it. This can go once a release has that commit.
+
+--- a/libavcodec/wmadec.c
+--- a/libavcodec/wmadec.c
++++ b/libavcodec/wmadec.c
+@@ -827,13 +827,37 @@
+     return 0;
+ }
+ 
++/* Samples of frame_out that the next block would no longer change. */
++static int wma_completed_samples(const WMACodecContext *s)
++{
++    if (s->frame_len_bits - s->block_len_bits >= s->nb_block_sizes ||
++        s->frame_len_bits - s->next_block_len_bits >= s->nb_block_sizes)
++        return 0;
++    return (s->frame_len - (1 << FFMIN(s->block_len_bits, s->next_block_len_bits))) >> 1;
++}
++
++/* Decode the frame still waiting for a next packet. Return 1 if it was complete. */
++static int wma_decode_pending(WMACodecContext *s, float **samples, int completed)
++{
++    const int channels = s->avctx->ch_layout.nb_channels;
++
++    /* A truncated frame may change the samples that are already complete. */
++    for (int ch = 0; ch < channels; ch++)
++        memcpy(samples[ch], s->frame_out[ch], completed * sizeof(**samples));
++
++    memset(s->last_superframe + s->last_superframe_len, 0, AV_INPUT_BUFFER_PADDING_SIZE);
++    init_get_bits(&s->gb, s->last_superframe, s->last_superframe_len * 8);
++    skip_bits(&s->gb, s->last_bitoffset);
++    return wma_decode_frame(s, samples, s->frame_len) >= 0 && get_bits_left(&s->gb) >= 0;
++}
++
+ static int wma_decode_superframe(AVCodecContext *avctx, AVFrame *frame,
+                                  int *got_frame_ptr, AVPacket *avpkt)
+ {
+     const uint8_t *buf = avpkt->data;
+     int buf_size       = avpkt->size;
+     WMACodecContext *s = avctx->priv_data;
+-    int nb_frames, bit_offset, pos, len, ret;
++    int nb_frames, bit_offset, frame_starts = 1, pos, len, ret;
+     uint8_t *q;
+     float **samples;
+     int samples_offset;
+@@ -844,17 +868,35 @@
+         if (s->eof_done)
+             return 0;
+ 
+-        frame->nb_samples = s->frame_len;
++        s->eof_done = 1;
++        /* Without a reservoir, no frame is waiting. */
++        len = s->use_bit_reservoir ? wma_completed_samples(s) : s->frame_len;
++        frame->nb_samples = 2 * s->frame_len;
+         if ((ret = ff_get_buffer(avctx, frame, 0)) < 0)
+             return ret;
+ 
+-        frame->pts = AV_NOPTS_VALUE;
+-        for (int i = 0; i < s->avctx->ch_layout.nb_channels; i++)
+-            memcpy(frame->extended_data[i], &s->frame_out[i][0],
+-                   frame->nb_samples * sizeof(s->frame_out[i][0]));
+-
++        /* The decoded frame goes after the first frame_len samples, so that
++         * these can hold what to output if it turns out to be incomplete. */
++        samples = (float **) frame->extended_data;
++        if (s->last_superframe_len > 0 && wma_decode_pending(s, samples, len)) {
++            len = s->frame_len + wma_completed_samples(s);
++            for (int i = 0; i < s->avctx->ch_layout.nb_channels; i++) {
++                memmove(samples[i], samples[i] + s->frame_len, s->frame_len * sizeof(**samples));
++                memcpy(samples[i] + s->frame_len, s->frame_out[i],
++                       (len - s->frame_len) * sizeof(**samples));
++            }
++        } else if (s->last_superframe_len <= 0) {
++            for (int i = 0; i < s->avctx->ch_layout.nb_channels; i++)
++                memcpy(samples[i], s->frame_out[i], len * sizeof(**samples));
++        }
+         s->last_superframe_len = 0;
+-        s->eof_done = 1;
++        if (!len) {
++            av_frame_unref(frame);
++            return 0;
++        }
++
++        frame->nb_samples = len;
++        frame->pts = AV_NOPTS_VALUE;
+         *got_frame_ptr = 1;
+         return 0;
+     }
+@@ -872,40 +914,20 @@
+     if (s->use_bit_reservoir) {
+         /* read super frame header */
+         skip_bits(&s->gb, 4); /* super frame index */
+-        nb_frames = get_bits(&s->gb, 4) - (s->last_superframe_len <= 0);
+-        if (nb_frames <= 0) {
+-            int is_error = nb_frames < 0 || get_bits_left(&s->gb) <= 8;
+-            av_log(avctx, is_error ? AV_LOG_ERROR : AV_LOG_WARNING,
+-                   "nb_frames is %d bits left %d\n",
+-                   nb_frames, get_bits_left(&s->gb));
+-            if (is_error)
+-                return AVERROR_INVALIDDATA;
+-
+-            if ((s->last_superframe_len + buf_size - 1) >
+-                MAX_CODED_SUPERFRAME_SIZE) {
+-                ret = AVERROR_INVALIDDATA;
+-                goto fail;
+-            }
+-
+-            q   = s->last_superframe + s->last_superframe_len;
+-            len = buf_size - 1;
+-            while (len > 0) {
+-                *q++ = get_bits (&s->gb, 8);
+-                len --;
+-            }
+-            memset(q, 0, AV_INPUT_BUFFER_PADDING_SIZE);
+-
+-            s->last_superframe_len += 8*buf_size - 8;
+-//             s->reset_block_lengths = 1; //XXX is this needed ?
+-            *got_frame_ptr = 0;
+-            return buf_size;
++        frame_starts = get_bits(&s->gb, 4);
++        if (!frame_starts && s->last_superframe_len <= 0) {
++            av_log(avctx, AV_LOG_ERROR, "Superframe contains no frames\n");
++            return AVERROR_INVALIDDATA;
+         }
++        /* the frames ending here: the pending one and those starting here,
++         * except the last one, which ends in the next superframe */
++        nb_frames = FFMAX(frame_starts - 1, 0) + (s->last_superframe_len > 0);
+     } else
+         nb_frames = 1;
+ 
+     /* get output buffer */
+     frame->nb_samples = nb_frames * s->frame_len;
+-    if ((ret = ff_get_buffer(avctx, frame, 0)) < 0)
++    if (nb_frames && (ret = ff_get_buffer(avctx, frame, 0)) < 0)
+         return ret;
+     samples        = (float **) frame->extended_data;
+     samples_offset = 0;
+@@ -949,6 +971,11 @@
+                 goto fail;
+             samples_offset += s->frame_len;
+             nb_frames--;
++            if (!frame_starts) {
++                s->last_superframe_len = 0;
++                *got_frame_ptr = 1;
++                return buf_size;
++            }
+         }
+ 
+         /* read each frame starting from bit_offset */
+@@ -991,7 +1018,7 @@
+             s->frame_len_bits, s->block_len_bits, s->frame_len, s->block_len,
+             avctx->block_align);
+ 
+-    *got_frame_ptr = 1;
++    *got_frame_ptr = samples_offset > 0;
+ 
+     return buf_size;
+ 

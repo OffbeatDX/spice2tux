@@ -14,10 +14,30 @@
 #define NOMINMAX
 #endif
 #include <dsound.h>
+#ifdef __SSE2__
+#include <xmmintrin.h>
+#endif
 
 namespace spice_dsdmo {
     constexpr double pi = 3.141592653589793;
     constexpr unsigned max_channels = 8;
+
+    // A NaN or infinity would stay in the filters and delay lines for good.
+    inline float finite_or_zero(float x) { return std::isfinite(x) ? x : 0.f; }
+
+    // Fading tails end in denormals, which take some CPUs a hundred times longer.
+    // The 32-bit build computes on the x87, which has no such mode.
+    struct FlushDenormals {
+#ifdef __SSE2__
+        const unsigned saved = _mm_getcsr();
+        FlushDenormals() { _mm_setcsr(saved | 0x8040); }
+        ~FlushDenormals() { _mm_setcsr(saved); }
+#else
+        FlushDenormals() {}
+#endif
+        FlushDenormals(const FlushDenormals &) = delete;
+        FlushDenormals &operator=(const FlushDenormals &) = delete;
+    };
 
     inline float amplitude(float db) {
         return std::pow(10.f, std::clamp(db, -100.f, 60.f) / 20.f);

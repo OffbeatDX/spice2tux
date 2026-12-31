@@ -118,6 +118,8 @@ test: pcsc-filter | $(OUT)
 	$(OUT)/test_pcm_clock
 	$(CXX) $(CXXFLAGS) -Iplugins/camera tests/test_inline_hook.cpp -o $(OUT)/test_inline_hook
 	$(OUT)/test_inline_hook
+	$(CXX) $(CXXFLAGS) -Itests/windows_shim -Iplugins/dsdmo tests/test_dsdmo.cpp -o $(OUT)/test_dsdmo
+	$(OUT)/test_dsdmo
 	$(CC) $(CFLAGS) -shared -fPIC -Wl,-soname,libpcsclite.so.1 pcsc/mock_pcsc.c -o $(OUT)/mock_pcsc.so
 	$(CC) $(CFLAGS) pcsc/test_pcsc_filter.c -o $(OUT)/test_pcsc_filter -ldl
 	LD_PRELOAD=$(PCSC_FILTER) $(OUT)/test_pcsc_filter $(OUT)/mock_pcsc.so
