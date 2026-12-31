@@ -96,7 +96,7 @@ static struct {
     pcsc_dword state;  // Zero if this slot is free.
 } seen[16];
 static unsigned next_seen;
-static unsigned released;  // How many contexts were closed or failed.
+static unsigned released;  // How many contexts were closed.
 static bool wine_is_fixed;
 static mtx_t seen_lock;
 static once_flag seen_ready = ONCE_FLAG_INIT;
@@ -123,7 +123,6 @@ static void remember(pcsc_long context, const char *reader, pcsc_dword state) {
 static void forget_context(pcsc_long context) {
     for (int i = 0; i < 16; ++i)
         if (seen[i].context == context) seen[i].state = 0;
-    ++released;
 }
 
 pcsc_long SCardGetStatusChange(pcsc_long context, pcsc_dword timeout, pcsc_reader_state *states, pcsc_dword count) {
@@ -149,12 +148,11 @@ pcsc_long SCardGetStatusChange(pcsc_long context, pcsc_dword timeout, pcsc_reade
     if (!help || status == SCARD_E_TIMEOUT) return status;
 
     mtx_lock(&seen_lock);
-    if (status != SCARD_S_SUCCESS) {
-        forget_context(context);
-    } else if (before == released) {  // Otherwise this context may be gone by now.
-        for (pcsc_dword i = 0; i < count; ++i)
-            remember(context, states[i].reader, states[i].event_state & ~SCARD_STATE_CHANGED);
-    }
+    // If any context was closed meanwhile, it may have been this one. Forgetting is always safe: the next
+    // wait returns right away with the state as it is then.
+    if (status != SCARD_S_SUCCESS || before != released) forget_context(context);
+    else for (pcsc_dword i = 0; i < count; ++i)
+        remember(context, states[i].reader, states[i].event_state & ~SCARD_STATE_CHANGED);
     mtx_unlock(&seen_lock);
     return status;
 }
@@ -167,6 +165,7 @@ pcsc_long SCardReleaseContext(pcsc_long context) {
     pcsc_long status = real_release(context);
     mtx_lock(&seen_lock);
     forget_context(context);
+    ++released;
     mtx_unlock(&seen_lock);
     return status;
 }

@@ -51,6 +51,7 @@ void (*mock_during_wait)(void);
 pcsc_long SCardGetStatusChange(pcsc_long context, pcsc_dword timeout, pcsc_reader_state *states, pcsc_dword count) {
     (void)timeout;
     assert(context && count <= 2);
+    if (!states && count) return SCARD_E_INVALID_PARAMETER;
     bool changed = false;
     for (pcsc_dword i = 0; i < count; ++i) {
         mock_known[i] = states[i].current_state;

@@ -98,6 +98,7 @@ static pcsc_dword told(pcsc_long context, const char *reader, pcsc_dword timeout
 }
 
 static void close_first_context(void) { assert(release_context(1) == SCARD_S_SUCCESS); }
+static void close_second_context(void) { assert(release_context(2) == SCARD_S_SUCCESS); }
 
 static void test_waiting(void *lib) {
     const char *acr = "ACS ACR122U 00 00", *sony = "Sony";
@@ -138,6 +139,14 @@ static void test_waiting(void *lib) {
     *during_wait = NULL;
     assert(told(1, acr, 100, SCARD_S_SUCCESS) == 0);
 
+    // If another context is closed during a wait, the state from before that wait isn't used again either.
+    event[0] = present;
+    *during_wait = close_second_context;
+    assert(told(1, acr, 100, SCARD_S_SUCCESS) == empty);
+    *during_wait = NULL;
+    event[0] = empty;
+    assert(told(1, acr, 100, SCARD_S_SUCCESS) == 0);
+
     // Contexts that come and go don't push out one that is still in use.
     for (pcsc_long context = 10; context < 50; ++context) {
         assert(told(context, acr, 100, SCARD_S_SUCCESS) == 0);
@@ -156,6 +165,7 @@ static void test_waiting(void *lib) {
     both[0].current_state = both[1].current_state = 0;
     assert(wait_change(3, 100, both, 2) == SCARD_E_TIMEOUT && known[0] == empty && known[1] == present);
     assert(wait_change(3, 100, NULL, 0) == SCARD_E_TIMEOUT);
+    assert(wait_change(3, 100, NULL, 1) == SCARD_E_INVALID_PARAMETER);
 
     // Once Wine passes the state on by itself, a zero is meant. This lasts, so keep it at the end.
     pcsc_reader_state fixed = {.reader = acr, .current_state = present};
