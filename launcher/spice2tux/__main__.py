@@ -1905,7 +1905,7 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             inject_frame_pacing=uses_frame_pacing(info, arch, runtime, synced),
         )
         env["SPICE_TOUCH_MONITORS"] = "" if windowed or not info.has_subscreen else touch_monitors(monitors)
-        env["SPICE_SCREEN_RATE"] = str(refresh_hz) if synced_refresh else ""  # SpicePacing.dll needs it for M39.
+        env["SPICE_SCREEN_RATE"] = str(refresh_hz) if synced else ""  # SpicePacing.dll needs it for M39.
         cmd = [wine, exe_name, *final_args]
         print("Launching:", " ".join(privacy.mask_args(cmd)), file=log, flush=True)
 

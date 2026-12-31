@@ -37,12 +37,13 @@ namespace {
             const double back = returned + jitter * ::noise(count++) + hiccup;
             hiccup = 0;
             const double start = back + noise;
-            const ns until = pacer.frame_start(static_cast<ns>(sleeps ? start : back));
+            const ns until = sleeps ? pacer.frame_start(static_cast<ns>(start))
+                : pacer.frame_start(static_cast<ns>(start), static_cast<ns>(back));
             double poll = start;
             wait = 0;
             if (until) {
-                assert(until > (sleeps ? start : back));
-                poll = std::max(start, static_cast<double>(until) + 0.02 * ms);
+                assert(until > start);
+                poll = static_cast<double>(until) + 0.02 * ms;
                 pacer.wait_done(static_cast<ns>(poll));
                 wait = poll - start;
                 ++waited;
@@ -563,6 +564,40 @@ namespace {
         assert(game.late == 1 && !game.wait);
         game.frames(1000, steady);
         assert(game.wait && game.late == 1);
+
+        // It remembers how long the frame really took, so the same again soon after isn't late.
+        Game spikes = sleepless(120);
+        spikes.frames(1000, steady);
+        spikes.frame(6.5 * ms);
+        assert(spikes.late == 1);
+        spikes.frames(200, steady);
+        spikes.frame(6.5 * ms);
+        assert(spikes.late == 1);
+        assert(spikes.pacer.pause(0).work > 6.4 * ms && spikes.pacer.pause(0).work < 6.6 * ms);
+
+        // The second screen's picture takes a while on every other frame. That isn't part of the frame's work.
+        for (const double gap : { 0.5, 2.0, 3.5, 4.5, 6.0 }) {
+            Game two = sleepless(120);
+            for (int i = 0; i < 5000; ++i) {
+                two.frame(1.3 * ms, i % 2 ? gap * ms : 0);
+            }
+            assert(two.waited > (gap < 3 ? 4900 : 2400) && !two.late);
+        }
+
+        // Anything at all, on a screen with a fixed or variable rate.
+        for (const int fps : { 120, 60 }) {
+            for (const bool vrr : { false, true }) {
+                Game any = sleepless(fps);
+                any.vrr = vrr;
+                any.frames(3000, steady);
+                assert(any.waited > 2900 && !any.late);
+                for (int i = 0; i < 50000; ++i) {
+                    const double r = noise(i), s = noise(i * 31 + 5);
+                    any.frame((s > 0.999 ? 300 * r : s > 0.98 ? 8 * r : 1 + 2 * r) * ms, 0.2 * ms * noise(i * 3));
+                    assert(any.wait < any.period - 4 * ms);
+                }
+            }
+        }
     }
 
     // It must never make such a game slower or faster than it would be on its own.
@@ -573,12 +608,18 @@ namespace {
             game.frames(3000, steady);
             assert(!game.waited);
         }
-        for (const double work : { 0.4, 1.3, 6.0 }) {
-            Game game = sleepless(120);
-            game.vsync = false;
-            game.frames(3000, [&](int i) { return (work + 0.1 * noise(i)) * ms; });
-            assert(!game.waited);
+        for (const int fps : { 120, 60 }) {
+            for (const double work : { 0.4, 1.3, 6.0 }) {
+                Game game = sleepless(fps);
+                game.vsync = false;
+                game.frames(3000, [&](int i) { return (work + 0.1 * noise(i)) * ms; });
+                assert(!game.waited);
+            }
         }
+        Game faster = sleepless(60);
+        faster.period = 1e9 / 120;
+        faster.frames(3000, steady);
+        assert(!faster.waited);
         Game unknown = sleepless(120);
         unknown.pacer = FramePacer(0);
         unknown.frames(3000, steady);

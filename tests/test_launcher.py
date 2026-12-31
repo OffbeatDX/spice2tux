@@ -1284,6 +1284,15 @@ class LaunchScriptTests(unittest.TestCase):
                 self.launch("--runtime", str(self.root / "runtime"), "--audio", "wasapi", pre=False, post=False)
                 self.assertEqual(build.call_args.kwargs["inject_frame_pacing"], expected)
 
+    def test_screen_rate_follows_vsync(self):
+        self.script("wine", 'echo "$SPICE_SCREEN_RATE" > rate\n')
+        for options, synced, expected in (({"w": ""}, True, "120"), ({"w": ""}, False, ""), ({}, True, "")):
+            with (self.subTest(options=options, synced=synced),
+                  mock.patch.object(display, "temporary_refresh", return_value=contextlib.nullcontext(synced))):
+                self.info = game.GameInfo("M39", "A", "M39", self.root, options, "")
+                self.launch("--audio", "wasapi", pre=False, post=False)
+                self.assertEqual((self.root / "rate").read_text().strip(), expected)
+
     def test_idle_wine_closes_after_the_screen_turned(self):
         @contextlib.contextmanager
         def turned(monitors, *_):

@@ -99,7 +99,7 @@ namespace {
                 FramePacer::ns until;
                 {
                     Lock lock;
-                    until = pacer.frame_start(presenter ? start : returned);
+                    until = presenter ? pacer.frame_start(start) : pacer.frame_start(start, returned);
                 }
                 if (until) {
                     LARGE_INTEGER wait;
@@ -127,12 +127,12 @@ namespace {
         return true;
     }
 
-    // Replaces a method for all objects of the same class.
+    // Replaces a method for all objects of the same class. Only once, because another plugin can replace it after that
+    // and call this one. The game's main thread makes all of these calls.
     template<class T>
     void replace_method(void *object, int index, T *&original, T *hook) {
-        ULONGLONG *method = *static_cast<ULONGLONG **>(object) + index;
-        if (*method != reinterpret_cast<ULONGLONG>(hook)) {
-            replace(method, original, hook);
+        if (!original) {
+            replace(*static_cast<ULONGLONG **>(object) + index, original, hook);
         }
     }
 
@@ -157,7 +157,7 @@ namespace {
             pacer.before_present(now());
         }
         const HRESULT result = present_orig(chain, source, dest, window, dirty, flags);
-        if (is_main) {
+        if (is_main && result == D3D_OK) {  // Otherwise it may not have waited for the screen.
             returned = now();
             presented = true;
         }
@@ -272,6 +272,9 @@ namespace {
         if (!sleeps) {
             const char *rate = std::getenv("SPICE_SCREEN_RATE");
             screen_rate = rate ? std::atoi(rate) : 0;
+            if (screen_rate != 60 && screen_rate != 120) {
+                return false;
+            }
             ULONGLONG *create_import = find_import(base, nt, "Direct3DCreate9Ex");
             // Without the Direct3D hook, the other one never does anything.
             return peek_import && create_import && replace(peek_import, peek_orig, hooked_peek) &&
