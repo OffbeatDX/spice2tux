@@ -75,8 +75,8 @@ class Session:
     @property
     def queue_needed(self) -> int:
         """The queue that would have been long enough, or 0 if the one from the start was."""
-        if self.card_crackled:
-            return min(self.queue + 1, len(QUEUES) - 1)
+        if self.card_crackled and self.queue < len(QUEUES) - 1:
+            return self.queue + 1
         return self.queue if self.lengthened else 0
 
     def summary(self) -> str:

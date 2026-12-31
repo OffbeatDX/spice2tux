@@ -285,14 +285,16 @@ class AdviceTests(unittest.TestCase):
         self.assertFalse(play(12, card=8))
         self.assertFalse(play(12, size=(32, 32)))
         self.assertEqual(queues(), {})
-        self.assertTrue(play(12))  # The second bad one of the last three with this card, buffer and queue.
+        self.assertTrue(play(12))  # The second bad one of the last three with this card and buffer.
         self.assertEqual((queues(), queues((32, 32))), ({7: 1}, {}))
         for _ in range(audio_health.KEEP):
             self.assertFalse(play(queue=1))
         self.assertEqual(queues(), {7: 1})  # The delay never changes back by itself.
         play(12, queue=1)
         self.assertTrue(play(12, queue=1))
-        self.assertFalse(play(12, queue=2) or play(12, queue=2))  # There is no longer one.
+        # There is no longer one, also for a card that started with the last one.
+        for card in (7, 7, 4, 4):
+            self.assertFalse(play(12, card=card, queue=2))
         self.assertEqual(queues(), {7: 2})
         # The bridge made it longer during the session. Once can be a passing cause.
         self.assertFalse(play(card=9, queue=1, lengthened=1, seconds=100))
