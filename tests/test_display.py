@@ -589,6 +589,63 @@ class DisplayTests(unittest.TestCase):
             self.assertEqual(state, {"unscaled": False, "seen": False})
             self.assertIn("2560x1440@59.94,0x0,1.333333" if not lua else 'mode="2560x1440@59.94"', self.writes()[-1][-1])
 
+    def kde_screens(self, *screens):
+        """A KDE desktop with (name, scale, x, y, width, height) screens, that applies what it's told."""
+        self.desktop("kscreen-doctor", "")
+        os.environ["XDG_CURRENT_DESKTOP"] = "KDE"
+        outputs = {name: {"name": name, "enabled": True, "scale": scale, "rotation": 1,
+                          "pos": {"x": x, "y": y}, "size": {"width": w, "height": h}}
+                   for name, scale, x, y, w, h in screens}
+
+        def apply(args, **_):
+            for change in args[1:]:
+                _, name, key, value = change.split(".", 3)
+                if key == "scale":
+                    outputs[name]["scale"] = float(value)
+                else:
+                    self.assertEqual(key, "position")
+                    outputs[name]["pos"] = dict(zip("xy", map(int, value.split(","))))
+            return subprocess.CompletedProcess(args, 0)
+
+        self.query.side_effect = lambda args, **_: json.dumps({"outputs": list(outputs.values())})
+        self.run.side_effect = apply
+        return outputs
+
+    def test_kde_monitors_are_at_100_percent_while_a_game_runs(self):
+        # The second screen is right of the scaled one, and the third is below it.
+        outputs = self.kde_screens(("DP-1", 1.35, 0, 0, 1920, 1080), ("DP-2", 1, 1422, 0, 1080, 1920),
+                                   ("DP-3", 1.5, 100, 800, 1920, 1080))
+        before = json.dumps(outputs)
+        self.assertTrue(display.scaled_xwayland())
+        with display.unscaled_xwayland(display.list_monitors(), display.list_monitors, self.log) as monitors:
+            self.assertFalse(display.scaled_xwayland())
+            self.assertEqual({name: mon[:4] for name, mon in monitors.items()}, {
+                "DP-1": (1920, 1080, 0, 0), "DP-2": (1080, 1920, 2020, 0), "DP-3": (1920, 1080, 100, 1080)})
+            self.assertEqual(len(self.writes()), 1)
+        self.assertEqual(json.dumps(outputs), before)
+
+    def test_kde_moves_a_diagonal_neighbour_only_as_far_as_needed(self):
+        layout = display.KScreenLayout
+        before = {"A": layout(1, 0, 0, 1000, 1000, 2), "B": layout(1, 1000, 1000, 500, 500, 1),
+                  "C": layout(1, 2500, 0, 500, 500, 1)}
+        full = before | {"A": layout(1, 0, 0, 2000, 2000, 1)}
+        after = display._unscaled_layout(before, full)
+        self.assertEqual({name: (screen.x, screen.y) for name, screen in after.items()},
+                         {"A": (0, 0), "B": (2000, 2000), "C": (3500, 0)})
+
+    def test_kde_keeps_scaling_it_cannot_change(self):
+        self.kde_screens(("DP-1", 1.5, 0, 0, 1920, 1080))
+        monitors = display.list_monitors()
+        self.run.side_effect = subprocess.CalledProcessError(1, "kscreen-doctor")
+        with display.unscaled_xwayland(monitors, display.list_monitors, self.log) as current:
+            self.assertEqual(current, monitors)
+        self.assertIn("Could not turn off display scaling", self.log.getvalue())
+        self.kde_screens(("DP-1", 1, 0, 0, 1920, 1080))
+        self.assertFalse(display.scaled_xwayland())
+        self.kde_screens(("DP-1", 1.5, 0, 0, 1920, 1080))
+        del os.environ["WAYLAND_DISPLAY"]  # Scaling doesn't change what games see on X11.
+        self.assertFalse(display.scaled_xwayland())
+
     def test_hyprland_keeps_scaling_it_cannot_change(self):
         self.desktop("hyprctl", "")
         self.query.side_effect = lambda args, **_: (json.dumps({"bool": False}) if args[1] == "getoption" else

@@ -401,7 +401,8 @@ class KScreenLayout(NamedTuple):
     scale: float
 
 
-def _kde_layout() -> dict[str, KScreenLayout]:
+def _kde_layout(unscaled: bool = False) -> dict[str, KScreenLayout]:
+    """The monitors as they are, or with the sizes they would have at 100 %."""
     data = json.loads(_query("kscreen-doctor"))
     result: dict[str, KScreenLayout] = {}
     for output in data["outputs"]:
@@ -409,7 +410,7 @@ def _kde_layout() -> dict[str, KScreenLayout]:
             continue
         if output.get("replicationSource"):
             raise ValueError("mirrored displays")
-        pos, size, scale = output["pos"], output["size"], output["scale"]
+        pos, size, scale = output["pos"], output["size"], 1 if unscaled else output["scale"]
         result[output["name"]] = KScreenLayout(
             output["rotation"], pos["x"], pos["y"],
             math.ceil(size["width"] / scale),
@@ -442,12 +443,38 @@ def compute_rotated_layout(before: dict[str, KScreenLayout], name: str, target_r
     return after
 
 
+def _unscaled_layout(before: dict[str, KScreenLayout], full: dict[str, KScreenLayout]) -> dict[str, KScreenLayout]:
+    """Move the monitors as far as their full sizes need, so they still touch without overlapping."""
+    def place(start: str, size: str, across: str, breadth: str) -> dict[str, int]:
+        placed: dict[str, int] = {}
+        for name, screen in sorted(before.items(), key=lambda item: getattr(item[1], start)):
+            position, beside, minimum = getattr(screen, start), [], []
+            for other, new in placed.items():
+                old = before[other]
+                gap = position - getattr(old, start) - getattr(old, size)
+                if gap < -1:  # Sizes are rounded up, so neighbours can seem to overlap by a pixel.
+                    continue
+                end = new + getattr(full[other], size)
+                minimum.append(end)
+                if (getattr(old, across) < getattr(screen, across) + getattr(screen, breadth) - 1
+                        and getattr(screen, across) < getattr(old, across) + getattr(old, breadth) - 1):
+                    beside.append((max(gap, 0), end))
+            # Keep the distance to the nearest one, and only stay clear of the others.
+            placed[name] = max([sum(min(beside)) if beside else position, *minimum])
+        return placed
+
+    xs, ys = place("x", "width", "y", "height"), place("y", "height", "x", "width")
+    return {name: screen._replace(x=xs[name], y=ys[name]) for name, screen in full.items()}
+
+
 def _apply_kde_layout(before: dict[str, KScreenLayout], after: dict[str, KScreenLayout]) -> None:
     changes = []
     for key, new in after.items():
         old = before[key]
         if new.rotation != old.rotation:
             changes.append(f"output.{key}.rotation.{KSCREEN_NAMES[new.rotation]}")
+        if new.scale != old.scale:
+            changes.append(f"output.{key}.scale.{new.scale}")
         if (new.x, new.y) != (old.x, old.y):
             changes.append(f"output.{key}.position.{new.x},{new.y}")
     sp.run(["kscreen-doctor", *changes], check=True, timeout=8, stdout=sp.DEVNULL)
@@ -538,8 +565,21 @@ def _xwayland_unscaled() -> bool:
     return bool(option.get("bool", option.get("int")))
 
 
+def _on_kde_wayland() -> bool:
+    return bool(os.getenv("WAYLAND_DISPLAY") and "kde" in os.getenv("XDG_CURRENT_DESKTOP", "").lower().split(":")
+                and shutil.which("kscreen-doctor"))
+
+
 def scaled_xwayland() -> bool:
-    """Whether Hyprland gives games a smaller screen than the monitor has, and stretches the result."""
+    """Whether display scaling gives games a screen of another size than the monitor has, and resizes the result.
+
+    Hyprland's is smaller. KDE's is larger, on every monitor as soon as one of them is scaled.
+    """
+    if _on_kde_wayland():
+        try:
+            return any(screen.scale != 1 for screen in _kde_layout().values())
+        except _DISPLAY_ERRORS:
+            return False
     if not os.getenv("HYPRLAND_INSTANCE_SIGNATURE") or not shutil.which("hyprctl"):
         return False
     try:
@@ -562,12 +602,40 @@ def _set_xwayland_unscaled(unscaled: bool) -> None:
 
 
 @contextlib.contextmanager
+def _unscaled_kde(monitors: dict[str, Monitor], refresh_monitors, log):
+    """Set every monitor to 100 %, since KDE can't leave only games unscaled."""
+    with contextlib.ExitStack() as stack:
+        current = monitors
+        try:
+            before = _kde_layout()
+            after = _unscaled_layout(before, _kde_layout(unscaled=True))
+            stack.enter_context(_temporary_change(_Change(before, after, _kde_layout, _apply_kde_layout), log))
+            for _ in range(20):
+                current = refresh_monitors() or current
+                if all((mon.width, mon.height) == (after[name].width, after[name].height)
+                       for name, mon in current.items() if name in after):
+                    break
+                time.sleep(0.1)
+            if log is not None:
+                print("Display scaling: 100 % while the game runs", file=log, flush=True)
+        except _DISPLAY_ERRORS as err:
+            stack.close()
+            current = monitors
+            print(f"Could not turn off display scaling for the game ({err}).", file=log or sys.stderr, flush=True)
+        yield current
+
+
+@contextlib.contextmanager
 def unscaled_xwayland(monitors: dict[str, Monitor], refresh_monitors, log):
     """Give games the monitors' real resolution, and yield the monitors.
 
     With a scaled monitor, Hyprland tells them that the screen is smaller. A full screen game stops when that
-    leaves less than the resolution it needs.
+    leaves less than the resolution it needs. KDE makes them draw a larger picture than the screen can show.
     """
+    if _on_kde_wayland():
+        with _unscaled_kde(monitors, refresh_monitors, log) as current:
+            yield current
+        return
     try:
         try:
             _set_xwayland_unscaled(True)

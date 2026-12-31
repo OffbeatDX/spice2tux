@@ -33,6 +33,7 @@ class GameTestCase(unittest.TestCase):
         self.game.mkdir()
         env = mock.patch.dict(os.environ, {
             "XDG_DATA_HOME": str(self.root / "data"), "WINEPREFIX": "", "SPICE2TUX_RUNTIME": "",
+            "WAYLAND_DISPLAY": "",  # Never touch the real monitors.
         })
         env.start()
         self.addCleanup(env.stop)
