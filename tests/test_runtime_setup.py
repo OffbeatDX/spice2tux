@@ -63,7 +63,8 @@ def write(path, data=b""):
     return path
 
 
-os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)  # Launches here mustn't reach a real desktop.
+for _name in ("HYPRLAND_INSTANCE_SIGNATURE", "WAYLAND_DISPLAY"):  # Launches here must not reach a real desktop.
+    os.environ.pop(_name, None)
 
 
 class RuntimeTest(unittest.TestCase):
