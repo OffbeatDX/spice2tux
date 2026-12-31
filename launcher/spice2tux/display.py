@@ -401,9 +401,13 @@ class KScreenLayout(NamedTuple):
     scale: float
 
 
-def _kde_layout(unscaled: bool = False) -> dict[str, KScreenLayout]:
+def _kde_layout() -> dict[str, KScreenLayout]:
+    return _parse_kde_layout(_query("kscreen-doctor"))
+
+
+def _parse_kde_layout(raw: str, unscaled: bool = False) -> dict[str, KScreenLayout]:
     """The monitors as they are, or with the sizes they would have at 100 %."""
-    data = json.loads(_query("kscreen-doctor"))
+    data = json.loads(raw)
     result: dict[str, KScreenLayout] = {}
     for output in data["outputs"]:
         if not output["enabled"]:
@@ -445,25 +449,28 @@ def compute_rotated_layout(before: dict[str, KScreenLayout], name: str, target_r
 
 def _unscaled_layout(before: dict[str, KScreenLayout], full: dict[str, KScreenLayout]) -> dict[str, KScreenLayout]:
     """Move the monitors as far as their full sizes need, so they still touch without overlapping."""
-    def place(start: str, size: str, across: str, breadth: str) -> dict[str, int]:
-        placed: dict[str, int] = {}
-        for name, screen in sorted(before.items(), key=lambda item: getattr(item[1], start)):
-            position, beside, minimum = getattr(screen, start), [], []
-            for other, new in placed.items():
-                old = before[other]
-                gap = position - getattr(old, start) - getattr(old, size)
-                if gap < -1:  # Sizes are rounded up, so neighbours can seem to overlap by a pixel.
-                    continue
-                end = new + getattr(full[other], size)
-                minimum.append(end)
-                if (getattr(old, across) < getattr(screen, across) + getattr(screen, breadth) - 1
-                        and getattr(screen, across) < getattr(old, across) + getattr(old, breadth) - 1):
-                    beside.append((max(gap, 0), end))
-            # Keep the distance to the nearest one, and only stay clear of the others.
-            placed[name] = max([sum(min(beside)) if beside else position, *minimum])
-        return placed
+    def overlap(a: int, a_size: int, b: int, b_size: int) -> bool:
+        return a < b + b_size - 1 and b < a + a_size - 1  # Scaled sizes are rounded up, so ignore a pixel.
 
-    xs, ys = place("x", "width", "y", "height"), place("y", "height", "x", "width")
+    xs: dict[str, int] = {}
+    for name, screen in sorted(before.items(), key=lambda item: item[1].x):
+        # Keep the distance to the nearest monitor on the left, and only stay clear of the others.
+        left = [(max(screen.x - before[other].x - before[other].width, 0), x + full[other].width)
+                for other, x in xs.items() if overlap(screen.y, screen.height, before[other].y, before[other].height)]
+        xs[name] = max([sum(min(left)), *(end for _, end in left)]) if left else screen.x
+
+    ys: dict[str, int] = {}
+    for name, screen in sorted(before.items(), key=lambda item: item[1].y):
+        above, ends = [], []
+        for other, y in ys.items():
+            old, end = before[other], y + full[other].height
+            if overlap(screen.y, screen.height, old.y, old.height):
+                continue  # They're side by side.
+            if overlap(screen.x, screen.width, old.x, old.width):
+                above.append((max(screen.y - old.y - old.height, 0), end))
+            if overlap(xs[name], full[name].width, xs[other], full[other].width):
+                ends.append(end)
+        ys[name] = max([sum(min(above)) if above else screen.y, *ends])
     return {name: screen._replace(x=xs[name], y=ys[name]) for name, screen in full.items()}
 
 
@@ -607,13 +614,15 @@ def _unscaled_kde(monitors: dict[str, Monitor], refresh_monitors, log):
     with contextlib.ExitStack() as stack:
         current = monitors
         try:
-            before = _kde_layout()
-            after = _unscaled_layout(before, _kde_layout(unscaled=True))
-            stack.enter_context(_temporary_change(_Change(before, after, _kde_layout, _apply_kde_layout), log))
+            raw = _query("kscreen-doctor")
+            before = _parse_kde_layout(raw)
+            after = _unscaled_layout(before, _parse_kde_layout(raw, unscaled=True))
+            if before != after:
+                stack.enter_context(_temporary_change(_Change(before, after, _kde_layout, _apply_kde_layout), log))
             for _ in range(20):
                 current = refresh_monitors() or current
-                if all((mon.width, mon.height) == (after[name].width, after[name].height)
-                       for name, mon in current.items() if name in after):
+                if current.keys() == after.keys() and all(mon[:4] == after[name][3:5] + after[name][1:3]
+                                                          for name, mon in current.items()):
                     break
                 time.sleep(0.1)
             if log is not None:
@@ -798,6 +807,8 @@ def _restore(change: _Change, applied, log) -> None:
         print("Display settings changed externally, leaving new settings.", file=log or sys.stderr)
         return
     previous = change.after
+    if applied is None and now is not None and (not isinstance(now, dict) or now.keys() == change.before.keys()):
+        previous = now  # The change may have been made in part.
     if change.wake_xwayland:
         # Hyprland leaves XWayland thinking that the screen is still turned until another setting changes.
         nudged = _nudge_back(change)

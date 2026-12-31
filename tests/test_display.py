@@ -624,14 +624,47 @@ class DisplayTests(unittest.TestCase):
             self.assertEqual(len(self.writes()), 1)
         self.assertEqual(json.dumps(outputs), before)
 
-    def test_kde_moves_a_diagonal_neighbour_only_as_far_as_needed(self):
-        layout = display.KScreenLayout
-        before = {"A": layout(1, 0, 0, 1000, 1000, 2), "B": layout(1, 1000, 1000, 500, 500, 1),
-                  "C": layout(1, 2500, 0, 500, 500, 1)}
-        full = before | {"A": layout(1, 0, 0, 2000, 2000, 1)}
-        after = display._unscaled_layout(before, full)
-        self.assertEqual({name: (screen.x, screen.y) for name, screen in after.items()},
-                         {"A": (0, 0), "B": (2000, 2000), "C": (3500, 0)})
+    def test_kde_monitors_that_touch_still_touch_at_100_percent(self):
+        def layout(*screens):
+            return {name: display.KScreenLayout(1, x, y, w, h, 1) for name, x, y, w, h in screens}
+
+        for before, sizes, expected in (
+            # B is off A's corner, and C is 1500 px right of A.
+            ((("A", 0, 0, 1000, 1000), ("B", 1000, 1000, 500, 500), ("C", 2500, 0, 500, 500)),
+             {"A": (2000, 2000)}, {"A": (0, 0), "B": (1000, 2000), "C": (3500, 0)}),
+            # Growing B under the two others doesn't separate them, and growing R doesn't separate L and B.
+            ((("L", 0, 0, 1920, 1080), ("R", 1920, 0, 1920, 1080), ("B", 0, 1080, 1920, 1080)),
+             {"B": (3840, 2160)}, {"L": (0, 0), "R": (1920, 0), "B": (0, 1080)}),
+            ((("L", 0, 0, 1920, 1080), ("R", 1920, 0, 1920, 1080), ("B", 0, 1080, 1920, 1080)),
+             {"R": (3840, 2160)}, {"L": (0, 0), "R": (1920, 0), "B": (0, 1080)}),
+        ):
+            screens = layout(*before)
+            full = {name: screen._replace(**dict(zip(("width", "height"), sizes.get(name, screen[3:5]))))
+                    for name, screen in screens.items()}
+            after = display._unscaled_layout(screens, full)
+            self.assertEqual({name: (screen.x, screen.y) for name, screen in after.items()}, expected)
+
+    def test_kde_undoes_a_change_made_only_in_part(self):
+        outputs = self.kde_screens(("DP-1", 1.5, 0, 0, 1920, 1080), ("DP-2", 1, 1280, 0, 1920, 1080))
+        monitors, before, apply = display.list_monitors(), json.dumps(outputs), self.run.side_effect
+
+        def partly(args, **_):
+            self.run.side_effect = apply
+            outputs["DP-1"]["scale"], outputs["DP-1"]["pos"] = 1.0, {"x": 40, "y": 0}
+
+        self.run.side_effect = partly
+        with display.unscaled_xwayland(monitors, display.list_monitors, self.log) as current:
+            self.assertEqual(current, monitors)
+            self.assertEqual(json.dumps(outputs), before)
+
+    def test_kde_waits_until_games_see_the_new_positions(self):
+        self.kde_screens(("DP-1", 1.5, 0, 0, 1920, 1080), ("DP-2", 1.5, 100, 720, 1920, 1080))
+        full = {"DP-1": display.Monitor(1920, 1080, 0, 0), "DP-2": display.Monitor(1920, 1080, 100, 1080)}
+        # XWayland already has the full sizes, since it scales everything up.
+        stale = full | {"DP-2": display.Monitor(1920, 1080, 150, 1080)}
+        seen = iter([{}, stale, stale, full])
+        with display.unscaled_xwayland(stale, lambda: next(seen), self.log) as current:
+            self.assertEqual(current, full)
 
     def test_kde_keeps_scaling_it_cannot_change(self):
         self.kde_screens(("DP-1", 1.5, 0, 0, 1920, 1080))

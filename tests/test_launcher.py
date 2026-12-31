@@ -23,7 +23,8 @@ def setUpModule():
 
 
 
-os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)  # Launches here mustn't reach a real desktop.
+for _name in ("HYPRLAND_INSTANCE_SIGNATURE", "WAYLAND_DISPLAY"):  # Launches here must not reach a real desktop.
+    os.environ.pop(_name, None)
 
 
 class LauncherTests(unittest.TestCase):
@@ -638,7 +639,7 @@ class LauncherTests(unittest.TestCase):
                 rotation = mock.MagicMock()
                 rotation.return_value.__enter__.return_value = (monitors, rotates)
                 with (
-                    mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(root / "data"), "WAYLAND_DISPLAY": ""}),
+                    mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(root / "data")}),
                     mock.patch("shutil.which", return_value="/usr/bin/wine"),
                     mock.patch.object(cli.runtime_setup, "select_wine", return_value=("wine", "test")),
                     mock.patch.object(cli.game, "resolve_game", return_value=info),
@@ -683,7 +684,7 @@ class LauncherTests(unittest.TestCase):
                     return wait
 
                 with (
-                    mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(root / "data"), "WAYLAND_DISPLAY": ""}),
+                    mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(root / "data")}),
                     mock.patch("shutil.which", return_value="/usr/bin/wine"),
                     mock.patch.object(cli.runtime_setup, "select_wine", return_value=("wine", "test")),
                     mock.patch.object(cli.game, "resolve_game", return_value=info),
