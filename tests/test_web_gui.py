@@ -697,7 +697,7 @@ class ServerTests(IsolatedLibrary):
         ])
         self.assertCountEqual(re.findall(r'name="(\w+)"', advanced), [
             "audio", "gpu_profile", "keep_refresh", "guest", "fps",
-            "wine_effects", "wine_keysounds", "extra_spice_args", "pre_launch", "post_exit", "wine",
+            "wine_effects", "wine_keysounds", "no_frame_pacing", "extra_spice_args", "pre_launch", "post_exit", "wine",
         ])
         self.assertIn('id="save-status"', page)
         for obsolete in ('id="save"', 'id="dirty"', "Save Settings", "Unsaved changes",
@@ -952,7 +952,7 @@ class ServerTests(IsolatedLibrary):
             "controller_mode": "raw", "panel": "HDMI-1", "gpu_profile": "standard",
             "main_refresh": "60", "sub_refresh": "120",
             "keep_refresh": True, "fps": True, "guest": True, "wine_effects": True,
-            "wine_keysounds": True,
+            "wine_keysounds": True, "no_frame_pacing": True,
             "extra_spice_args": """-scard   -k 'Driver file.dll' -windowpos -1920,0""",
         }
         updated = self.post_game("config", config=settings)
@@ -2626,7 +2626,7 @@ class ServerTests(IsolatedLibrary):
             const $ = id => nodes[id] ??= {querySelector: () => null};
             const field = value => { const label = {}; return {value, label, closest: () => label}; };
             const c = $("settings").elements = {panel: field(""), audio_preset: field(""), sub_refresh: field("keep"),
-                guest: field(""), fps: field(""), gpu_profile: field("auto"), wine_effects: field(""), wine_keysounds: field("")};
+                guest: field(""), fps: field(""), gpu_profile: field("auto"), wine_effects: field(""), wine_keysounds: field(""), no_frame_pacing: field("")};
             let monitors = [{name: "DP-1", width: 2560, height: 1440, refresh_hz: 143.9},
                             {name: "DP-2", width: 1920, height: 1080, refresh_hz: 60},
                             {name: "DP-3", width: 1920, height: 1080, refresh_hz: 75}];
@@ -2641,6 +2641,14 @@ class ServerTests(IsolatedLibrary):
             assert.equal(text("orientation-default"), "Same as desktop (landscape)");
             assert.deepEqual([c.panel.label.hidden, c.audio_preset.label.hidden], [false, false]);
             assert.ok($("panel-hint").hidden);
+            for (const [model, hidden] of [["LDJ", false], ["KFC", false], ["M39", false], ["MDX", true]]) {
+                updateSettings({...game, model});
+                assert.equal(c.no_frame_pacing.label.hidden, hidden, model);
+            }
+            c.no_frame_pacing.checked = true;
+            updateSettings({...game, model: "MDX"});
+            assert.equal(c.no_frame_pacing.label.hidden, false);  // Saved, so it can still be turned off.
+            c.no_frame_pacing.checked = false;
             updateSettings({...game, auto_refresh: 60, refresh_by_mode: true, subscreen_by_mode: true});
             assert.equal(text("refresh-default"), "Automatic (120 Hz in TDJ, 60 Hz in LDJ)");
             assert.ok(!$("panel-hint").hidden);

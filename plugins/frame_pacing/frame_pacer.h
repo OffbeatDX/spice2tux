@@ -10,8 +10,8 @@
 // instead of after gives the same frame with newer input. But a frame that takes longer than expected then has
 // no sleep left to use up, so the wait leaves room for the slowest recent frame and a margin on top.
 //
-// M39 doesn't sleep: it calls Present right after its work, and Present waits for the screen. Its frame rate has to be
-// known beforehand, but it's clear when Present returned.
+// M39 and KFC don't sleep: they call Present right after their work, and Present waits for the screen. The frame rate has
+// to be known beforehand, but it's clear when Present returned.
 //
 // All times are in nanoseconds. Nothing here allocates, locks or knows about Windows.
 class FramePacer {
@@ -166,8 +166,10 @@ private:
             return 0;
         }
 
-        // Frames that are too slow even without a wait, such as on loading screens, say nothing about the next ones.
-        const bool loading = interval > period_ * 5 / 2 || (long_work && !had_waited);
+        // Frames that are too slow even without a wait, such as on loading screens, say nothing about the next ones. If
+        // the frame had waited, that's only clear when its work is known.
+        const bool too_slow = work_known ? work_ > period_ - ms : long_work && !had_waited;
+        const bool loading = interval > period_ * 5 / 2 || too_slow;
         if (!loading) {
             // LDJ only leaves out its sleep in the last millisecond, so then assume it took all there was.
             add_work(long_work && !work_known ? period_ - waited_ : work_);

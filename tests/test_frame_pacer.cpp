@@ -27,7 +27,7 @@ namespace {
         double take_time = 0.3 * ms;  // How long before that the picture has to be there.
         double jitter = 0;          // How much later than the refresh Present can return.
         double hiccup = 0;          // The same, but only once.
-        bool sleeps = true;         // LDJ does, M39 leaves all the waiting to Present.
+        bool sleeps = true;         // LDJ does, M39 and KFC leave all the waiting to Present.
         FramePacer pacer;
         int waited = 0, late = 0, count = 0;
         double wait = 0;            // Of the last frame.
@@ -519,7 +519,7 @@ namespace {
         return game;
     }
 
-    // A game that doesn't sleep before Present, such as M39.
+    // A game that doesn't sleep before Present, such as M39 or KFC.
     void no_sleep() {
         for (const int fps : { 120, 60 }) {
             for (const double real : { 1.0, 0.9999, 1.001 }) {
@@ -576,6 +576,20 @@ namespace {
         spikes.frame(6.5 * ms);
         assert(spikes.late == 1);
         assert(spikes.pacer.pause(0).work > 6.4 * ms && spikes.pacer.pause(0).work < 6.6 * ms);
+
+        // Menus can hitch in frames that no wait could have made late or on time. That doesn't cost anything later.
+        for (const double hitch : { 8.2, 11.0, 18.0, 30.0 }) {
+            Game menus = sleepless(120);
+            menus.frames(1000, steady);
+            const double usual = menus.wait;
+            for (int i = 0; i < 20; ++i) {
+                menus.frame(hitch * ms);
+                menus.frames(100, steady);
+                assert(std::abs(menus.wait - usual) < 0.1 * ms);
+            }
+            assert(!menus.pacer.stats().missed);
+            assert(menus.pacer.pause_count(FramePacer::Cause::loading) == 20);
+        }
 
         // The second screen's picture takes a while on every other frame. That isn't part of the frame's work.
         for (const double gap : { 0.5, 2.0, 3.5, 4.5, 6.0 }) {

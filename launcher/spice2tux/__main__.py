@@ -37,6 +37,7 @@ Launch options:
   --dx-redist DIR         Local directory containing DirectX June 2010 .cab files
   --wine-effects          Use Wine's built-in dsdmo.dll instead of spice2tux's dsdmo.dll
   --wine-keysounds        Disable optional SpiceWMA.dll keysound decoder hook for IIDX
+  --no-frame-pacing       Turn off the lower picture delay in IIDX, SOUND VOLTEX and pop'n music
   --software-recorder     Not needed anymore: IIDX Play Video records unless `-iidxnorec` is on
   --gpu-profile MODE      AMDGPU clock policy during play (`auto`, `standard`, or `peak`)
   --guest                 Enable spice2x's local guest server (`-ea`) instead of the server in prop/.
@@ -90,6 +91,7 @@ VALUE_FLAGS = {
 BOOL_FLAGS = {
     "--save-config", "--list-games", "--list-wine", "--add-game",
     "--refresh-120", "--keep-refresh", "--wine-effects", "--wine-keysounds",
+    "--no-frame-pacing",
     "--software-recorder", "--guest", "--fps", "--install-dxvk", "--install-directx", "--install-lavfilters",
     "--install-spice2x", "--install-nvidia-stubs",
     "--no-profile", "--check", "--diagnostics", "--fix-card-reader", "--gui", "--setup",
@@ -339,7 +341,7 @@ def build_spice_args(
     if ("cfg" not in given and inject_sub_touch and (info.has_subscreen or info.profile == "LDJ")
             and (len(monitors) > 1 or (windowed and info.profile == "KFC"))):
         defaults.extend(("-k", "SpiceTouch.dll"))
-    if "cfg" not in given and inject_frame_pacing and info.model in ("LDJ", "M39"):
+    if "cfg" not in given and inject_frame_pacing and info.model in ("LDJ", "KFC", "M39"):
         defaults.extend(("-k", "SpicePacing.dll"))
 
     if info.model in ("MDX", "L44") and "cfg" not in given and audio.use_bridge("auto", info.options):
@@ -821,12 +823,13 @@ def uses_wma_hook(info: game.GameInfo, arch: str, runtime: Path, opts: dict) -> 
     )
 
 
-def uses_frame_pacing(info: game.GameInfo, arch: str, runtime: Path, synced: bool) -> bool:
+def uses_frame_pacing(info: game.GameInfo, arch: str, runtime: Path, opts: dict, synced: bool) -> bool:
     """Whether SpicePacing.dll has the game read the controls later in each frame. It only helps with vsync."""
     return (
         synced
-        and info.model in ("LDJ", "M39")
+        and info.model in ("LDJ", "KFC", "M39")
         and arch == "x64"
+        and not opts.get("no-frame-pacing")
         and os.environ.get("SPICE2TUX_FRAME_PACING") != "0"  # For comparisons.
         and config.runtime_file(runtime, "plugins", "SpicePacing.dll") is not None
     )
@@ -1902,10 +1905,10 @@ def run(opts: dict, spice_args: list[str], *, show_log: bool = False) -> int:
             inject_xif_fixes=config.runtime_file(runtime, "plugins", "SpiceXIF.dll") is not None,
             inject_rec_fixes=config.runtime_file(runtime, "plugins", "SpiceREC.dll") is not None,
             inject_sub_touch=arch == "x64" and config.runtime_file(runtime, "plugins", "SpiceTouch.dll") is not None,
-            inject_frame_pacing=uses_frame_pacing(info, arch, runtime, synced),
+            inject_frame_pacing=uses_frame_pacing(info, arch, runtime, opts, synced),
         )
         env["SPICE_TOUCH_MONITORS"] = "" if windowed or not info.has_subscreen else touch_monitors(monitors)
-        env["SPICE_SCREEN_RATE"] = str(refresh_hz) if synced else ""  # SpicePacing.dll needs it for M39.
+        env["SPICE_SCREEN_RATE"] = str(refresh_hz) if synced else ""  # SpicePacing.dll needs it for M39 and KFC.
         cmd = [wine, exe_name, *final_args]
         print("Launching:", " ".join(privacy.mask_args(cmd)), file=log, flush=True)
 

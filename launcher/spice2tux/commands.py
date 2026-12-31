@@ -177,6 +177,7 @@ SETTINGS = {
     "fps": Setting("Show DXVK's FPS counter", ("on", "off")),
     "wine-effects": Setting("Wine's own DirectSound effects, if sounds are wrong", ("on", "off")),
     "wine-keysounds": Setting("Wine's own WMA decoder, if IIDX notes are silent", ("on", "off")),
+    "no-frame-pacing": Setting("Turn off the lower picture delay, if the game stutters", ("on", "off")),
     "flags": Setting("spice2x flags to always use, in quotes"),
 }
 _SWITCH = {"on": True, "yes": True, "true": True, "1": True, "off": False, "no": False, "false": False, "0": False}

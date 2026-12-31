@@ -44,7 +44,7 @@ class ConfigTests(GameTestCase):
         cfg = config.GameConfig(
             audio="wineasio", audio_preset="low", gpu_profile="peak", keep_refresh=True,
             fps=True, guest=True, panel="DP-2", controller_mode="mapped",
-            wine="/opt/wine", wine_prefix="/games/pfx", wine_effects=True, wine_keysounds=True, exe="spice.exe",
+            wine="/opt/wine", wine_prefix="/games/pfx", wine_effects=True, wine_keysounds=True, no_frame_pacing=True, exe="spice.exe",
             pre_launch="/games/my script.sh", post_exit="/games/after",
             extra_spice_args=["-windowpos", "-1920,0", "-scard"], name="ゲーム",
         )
